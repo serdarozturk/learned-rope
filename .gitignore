@@ -8,5 +8,6 @@ __pycache__/
 ml/data/
 ml/runs/
 ml/checkpoints/
+public/tensile/
 *.pt
 .DS_Store
