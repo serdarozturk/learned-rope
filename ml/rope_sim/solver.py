@@ -60,8 +60,10 @@ def thinned_radius(a: wp.vec3, b: wp.vec3, L: float, r0: float, nu: float):
 # ----------------------------------------------------------------------------- kernels
 
 @wp.kernel
-def advance_time(t: wp.array(dtype=float), dt: float):
+def advance_time(t: wp.array(dtype=float), disp: wp.array(dtype=float), dt: float, pull_speed: float):
     t[0] = t[0] + dt
+    # clamp displacement is integrated so the pull direction can reverse (cyclic tests)
+    disp[0] = disp[0] + pull_speed * dt
 
 
 @wp.kernel
@@ -69,12 +71,12 @@ def integrate_particles(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3),
                         x_prev: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
                         flag: wp.array(dtype=int), x_rest: wp.array(dtype=wp.vec3),
                         gravity: wp.vec3, dt: float, damp: float,
-                        t: wp.array(dtype=float), pull_speed: float, axis: wp.vec3,
+                        disp: wp.array(dtype=float), pull_speed: float, axis: wp.vec3,
                         z0: float, gauge: float):
     i = wp.tid()
     x_prev[i] = x[i]
     if flag[i] == 2:
-        x[i] = x_rest[i] + axis * (pull_speed * t[0])
+        x[i] = x_rest[i] + axis * disp[0]
         return
     if w[i] == 0.0:
         return
@@ -88,6 +90,20 @@ def integrate_particles(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3),
     vi = v_ref + (v[i] - v_ref) * (1.0 - damp * dt) + gravity * dt
     v[i] = vi
     x[i] = x[i] + vi * dt
+
+
+@wp.kernel
+def shift_affine_velocity(v: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
+                          x_rest: wp.array(dtype=wp.vec3), axis: wp.vec3,
+                          z0: float, gauge: float, dv: float):
+    """Change the homogeneous stretch velocity of the free particles by dv (clamp speed
+    change). With mass scaling, reversing the clamp alone would send a large inertial
+    shock through the specimen."""
+    i = wp.tid()
+    if w[i] == 0.0:
+        return
+    u = wp.clamp((wp.dot(x_rest[i], axis) - z0) / gauge, 0.0, 1.0)
+    v[i] = v[i] + axis * (dv * u)
 
 
 @wp.kernel
@@ -310,7 +326,9 @@ def update_angular(q: wp.array(dtype=wp.quat), q_prev: wp.array(dtype=wp.quat),
 @wp.kernel
 def plasticity_and_breaks(x: wp.array(dtype=wp.vec3), p0: wp.array(dtype=int), p1: wp.array(dtype=int),
                           rest_len: wp.array(dtype=float), yield_strain: wp.array(dtype=float),
-                          hardening: wp.array(dtype=float), eps_p: wp.array(dtype=float),
+                          hardening: wp.array(dtype=float), eps_set: wp.array(dtype=float),
+                          slip_frac: wp.array(dtype=float), slip_strain: wp.array(dtype=float),
+                          eps_slip: wp.array(dtype=float), eps_p: wp.array(dtype=float),
                           break_strain: wp.array(dtype=float),
                           broken: wp.array(dtype=int), break_time: wp.array(dtype=float),
                           t: wp.array(dtype=float)):
@@ -319,14 +337,30 @@ def plasticity_and_breaks(x: wp.array(dtype=wp.vec3), p0: wp.array(dtype=int), p
         return
     eps = wp.length(x[p1[s]] - x[p0[s]]) / rest_len[s] - 1.0
     y = yield_strain[s]
+    ep = eps_set[s]
     if y > 0.0:
-        # 1D return mapping, linear hardening: elastic strain e <= y + h * eps_p
-        ep = eps_p[s]
+        # main branch: 1D return mapping, linear hardening: elastic strain e <= y + h * eps_set
         h = hardening[s]
         e = (1.0 + eps) / (1.0 + ep) - 1.0
         f = e - y - h * ep
         if f > 0.0:
-            eps_p[s] = ep + f / (1.0 + h)
+            ep = ep + f / (1.0 + h)
+            eps_set[s] = ep
+    phi = slip_frac[s]
+    es = 0.0
+    if phi > 0.0:
+        # Jenkins branch: its elastic strain is limited to +-slip_strain, beyond that it slips
+        es = eps_slip[s]
+        ys = slip_strain[s]
+        ef = (1.0 + eps) / (1.0 + es) - 1.0
+        if ef > ys:
+            es = (1.0 + eps) / (1.0 + ys) - 1.0
+        elif ef < -ys:
+            es = (1.0 + eps) / (1.0 - ys) - 1.0
+        eps_slip[s] = es
+    # two parallel linear springs = one spring with the stiffness-weighted rest strain;
+    # eps_p is that effective rest strain, used by the stretch constraint and force readout
+    eps_p[s] = (1.0 - phi) * ep + phi * es
     if eps > break_strain[s]:
         broken[s] = 1
         break_time[s] = t[0]
@@ -557,8 +591,12 @@ class RopeSim:
         self.hardening = f32(hard)
         self.poisson = f32(per_seg("poisson"))
         self.mu = f32(per_seg("friction"))
-        self.eps_p = wp.zeros(len(L), dtype=float, device=d)
-        self.lam_s = wp.zeros(len(L), dtype=wp.vec3, device=d)
+        self.eps_p = wp.zeros(len(L), dtype=float, device=d)     # effective rest strain
+        self.eps_set = wp.zeros(len(L), dtype=float, device=d)   # plastic set of the main branch
+        self.eps_slip = wp.zeros(len(L), dtype=float, device=d)  # slip of the hysteresis branch
+        self.slip_frac = f32(per_seg("slip_fraction"))
+        self.slip_strain = f32(per_seg("slip_strain"))
+        self.lam_s =wp.zeros(len(L), dtype=wp.vec3, device=d)
         self.pa, self.pb, self.ppar = i32(pa), i32(pb), i32(ppar)
         self.prest = wp.array(np.array(prest), dtype=wp.quat, device=d)
         self.pcomp = wp.array(np.array(pcomp), dtype=wp.vec3, device=d)
@@ -572,7 +610,8 @@ class RopeSim:
         self.count = wp.zeros(len(x), dtype=float, device=d)
         self.n_contacts = wp.zeros(1, dtype=int, device=d)
         self.t = wp.zeros(1, dtype=float, device=d)
-        self.force = wp.zeros(1, dtype=float, device=d)
+        self.disp = wp.zeros(1, dtype=float, device=d)   # clamp displacement along axis (m)
+        self.force =wp.zeros(1, dtype=float, device=d)
         self.tension = wp.zeros(len(L), dtype=float, device=d)
         self.grid = wp.HashGrid(64, 64, 64, device=d)
 
@@ -590,9 +629,9 @@ class RopeSim:
     # one substep
     def _substep(self, query_r):
         d, dt, ns, npt = self.device, self.cfg.dt, self.n_segments, self.n_particles
-        wp.launch(advance_time, 1, inputs=[self.t, dt], device=d)
+        wp.launch(advance_time, 1, inputs=[self.t, self.disp, dt, self.pull_speed], device=d)
         wp.launch(integrate_particles, npt, inputs=[self.x, self.v, self.x_prev, self.w, self.flag, self.x_rest,
-                                                    self.gravity, dt, self.damp, self.t, self.pull_speed, self.axis,
+                                                    self.gravity, dt, self.damp, self.disp, self.pull_speed, self.axis,
                                                     self.cfg.clamp_len, self.pull_gauge], device=d)
         wp.launch(integrate_rotations, ns, inputs=[self.q, self.omega, self.q_prev, self.wq, dt, self.damp], device=d)
         wp.launch(zero_vec3, ns, inputs=[self.lam_s], device=d)
@@ -614,11 +653,22 @@ class RopeSim:
         wp.launch(update_velocities, npt, inputs=[self.x, self.x_prev, self.v, self.w, dt], device=d)
         wp.launch(update_angular, ns, inputs=[self.q, self.q_prev, self.omega, self.wq, dt], device=d)
         wp.launch(plasticity_and_breaks, ns, inputs=[self.x, self.p0, self.p1, self.rest_len, self.yield_strain,
-                                                     self.hardening, self.eps_p, self.break_strain,
+                                                     self.hardening, self.eps_set, self.slip_frac,
+                                                     self.slip_strain, self.eps_slip, self.eps_p,
+                                                     self.break_strain,
                                                      self.broken, self.break_time, self.t], device=d)
         wp.launch(clamp_force, ns, inputs=[self.x, self.q, self.p0, self.p1, self.rest_len, self.compliance,
                                            self.stiffening, self.eps_p, self.flag, self.broken, self.axis,
                                            self.force], device=d)
+
+    def set_pull_speed(self, speed):
+        """Change the clamp speed; in a pull test also shift the particles' homogeneous
+        stretch velocity so the change does not shock the (mass-scaled) specimen."""
+        if self.pull_gauge > 0.0 and speed != self.pull_speed:
+            wp.launch(shift_affine_velocity, self.n_particles,
+                      inputs=[self.v, self.w, self.x_rest, self.axis, self.cfg.clamp_len,
+                              self.pull_gauge, speed - self.pull_speed], device=self.device)
+        self.pull_speed = speed
 
     def frame(self, substeps):
         """Advance `substeps` substeps; returns mean clamp force over them (N)."""

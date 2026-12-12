@@ -1,0 +1,94 @@
+"""Load-controlled cyclic test: pull to an upper load, return to a lower load, repeat.
+
+Quasi-static (mass-scaled) like the tensile test, so it measures rate-independent
+hysteresis only: interfiber friction, plasticity and structural settling.
+"""
+import time
+
+import numpy as np
+
+from .geometry import RopeSpec
+from .solver import RopeSim, SimConfig
+
+
+def run_cyclic(spec: RopeSpec, mbl, lo=0.004, hi=0.20, cycles=10, speed=None,
+               substeps_per_frame=100, seed=0, iterations=1, max_frames=20000, verbose=True):
+    """Cycle the clamp between loads lo*mbl and hi*mbl (N).
+
+    speed: clamp speed (m/s); default is the tensile-test speed for this rope, so results
+    are comparable with the calibration runs.
+    """
+    cfg = SimConfig(seed=seed, iterations=iterations)
+    sim = RopeSim(spec, cfg)
+    gauge = spec.length - 2 * cfg.clamp_len
+    if speed is None:
+        max_strain = spec.max_strain or 6.0 * spec.material.break_strain
+        speed = max_strain * gauge / (96000 * cfg.dt)
+    sim.pull_gauge = gauge
+    if speed > 0.1 * sim.min_wave_speed:
+        print(f"  WARNING: speed {speed:.3g} m/s is not << slowest wave speed {sim.min_wave_speed:.3g} m/s")
+
+    rec = dict(strain=[], force=[], cycle=[], direction=[], n_broken=[], eps_p_mean=[])
+    direction, cycle = 1, 0
+    t0 = time.time()
+    for f in range(max_frames):
+        sim.set_pull_speed(direction * speed)
+        d0 = float(sim.disp.numpy()[0])
+        force = sim.frame(substeps_per_frame)
+        d1 = float(sim.disp.numpy()[0])
+        strain = d1 / gauge
+        # the force is the mean over the frame: pair it with the mid-frame strain, otherwise
+        # loading and unloading branches shift apart and the loop area is biased
+        strain_mid = 0.5 * (d0 + d1) / gauge
+        broken = int(sim.broken.numpy().sum())
+        rec["strain"].append(strain_mid)
+        rec["force"].append(force)
+        rec["cycle"].append(cycle)
+        rec["direction"].append(direction)
+        rec["n_broken"].append(broken)
+        rec["eps_p_mean"].append(float(sim.eps_p.numpy().mean()))
+        if direction > 0 and force >= hi * mbl:
+            direction = -1
+            if verbose:
+                print(f"  cycle {cycle:2d} top    strain {strain:7.4f} force {force:8.1f} N broken {broken}")
+        elif direction < 0 and force <= lo * mbl:
+            if verbose:
+                print(f"  cycle {cycle:2d} bottom strain {strain:7.4f} force {force:8.1f} N")
+            cycle += 1
+            direction = 1
+            if cycle >= cycles:
+                break
+        elif direction < 0 and strain <= 0.0:
+            # the rope went slack before reaching the lower load: start the next cycle
+            cycle += 1
+            direction = 1
+            if cycle >= cycles:
+                break
+    out = {k: np.array(v) for k, v in rec.items()}
+    out.update(name=spec.name, gauge=gauge, mbl=mbl, lo=lo, hi=hi, speed=speed,
+               mass_scale=sim.mass_scale, elapsed=time.time() - t0,
+               x_final=sim.x.numpy(), eps_p_final=sim.eps_p.numpy())
+    return out
+
+
+def cycle_metrics(res):
+    """Per cycle: strain at top and bottom, secant stiffness (EA/MBL), loading work and loop
+    area (both per unit gauge length and per MBL, i.e. in units of MBL*strain)."""
+    eps, F, cyc, mbl = res["strain"], res["force"] / res["mbl"], res["cycle"], res["mbl"]
+    rows = []
+    for c in np.unique(cyc):
+        m = cyc == c
+        e, f, d = eps[m], F[m], res["direction"][m]
+        if (d < 0).sum() < 2:
+            continue
+        top = np.argmax(e)
+        up, down = slice(0, top + 1), slice(top, len(e))
+        w_load = np.trapezoid(f[up], e[up])
+        w_unload = -np.trapezoid(f[down], e[down])
+        rows.append(dict(
+            cycle=int(c), strain_top=float(e[top]), strain_bottom=float(e[-1]),
+            krd=float((f[top] - f[-1]) / max(e[top] - e[-1], 1e-9)),
+            work_load=float(w_load), loop=float(w_load - w_unload),
+            loss=float((w_load - w_unload) / max(w_load, 1e-12)),
+        ))
+    return rows

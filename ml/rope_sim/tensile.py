@@ -20,8 +20,8 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=96000, substeps_
     if max_strain is None:
         max_strain = spec.max_strain or 6.0 * spec.material.break_strain
     n_frames = substeps_total // substeps_per_frame
-    sim.pull_speed = max_strain * gauge / (substeps_total * cfg.dt)
     sim.pull_gauge = gauge
+    sim.set_pull_speed(max_strain * gauge / (substeps_total * cfg.dt))
     if sim.pull_speed > 0.1 * sim.min_wave_speed:
         print(f"  WARNING: pull speed {sim.pull_speed:.3g} m/s is not << slowest wave speed "
               f"{sim.min_wave_speed:.3g} m/s; the test is not quasi-static")
@@ -31,7 +31,7 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=96000, substeps_
     t0 = time.time()
     for f in range(n_frames):
         force = sim.frame(substeps_per_frame)
-        disp = sim.pull_speed * float(sim.t.numpy()[0])
+        disp = float(sim.disp.numpy()[0])
         broken = sim.broken.numpy()
         frames["strain"].append(disp / gauge)
         frames["force"].append(force)

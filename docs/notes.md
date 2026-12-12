@@ -2,6 +2,44 @@
 
 Scope, scenario list and the model design decisions: [roadmap.md](roadmap.md).
 
+## Phase 1d: hysteresis and bedding-in (2026-12-13)
+
+Run: `cd ml && uv run python scripts/cyclic.py` (after `calibrate.py`, which provides the
+simulated break load). Load-controlled cycles 0.4 -> 20 % of break load, like the bedding-in
+protocol of Weller et al. 2015 (44 mm nylon 6 rope, see [literature.md](literature.md)).
+
+![cyclic](cyclic.png)
+
+First result with the purely elastic nylon fit: loading and unloading curves coincided, no
+loop, 0.7 % residual strain and no stiffening after bedding. Interfiber friction alone gives
+almost no hysteresis, so it has to come from the yarn material itself.
+
+Nylon yarn model now (`materials.NYLON`): plastic set on first loading (yield 0.3 %, post-yield
+tangent 0.32 E), E 5 GPa on unloading with strong strain stiffening, and a Jenkins
+(spring + slider) branch with 20 % of the stiffness that slips beyond 0.4 % strain. Break
+strain refitted to 0.27 so the break load stays at the datasheet value.
+
+| 6 mm 3-strand nylon, 25 cm, 10 cycles | Reference | Simulation |
+| --- | --- | --- |
+| Break load | 8.34 kN avg (Marlow) | 8.11 kN |
+| Elongation at 50 % of break load | ~20 % (Marlow) | 21.9 % |
+| Strain range, first cycle | 14.7 % (Weller, parallel-strand rope) | 11.7 % |
+| Strain range, bedded cycles | ~4.0 % (Weller Krd law integrated over 0.4-20 % MBL) | 3.7-4.4 % |
+| Secant stiffness Krd, bedded | ~4.9 | 4.6-5.9 (mean 5.2) |
+| Residual strain | 5.8 % after 10.8 h recovery at low load | 8.4 % right after cycling |
+| Energy loss per bedded cycle | ~6 % (low-amplitude mooring) to 10-20 % (informal) | 10 % +- 6 % |
+| Energy loss, first cycle | "well over half" in a drop test (Leuthäusser) | 69 % |
+
+Notes: the residual strain is higher because recovery over time is not modelled; the bottom
+strain creeps ~0.7 % over 10 cycles (ratcheting). Rope-level loop areas are noisy (+-6 % per
+cycle) because of contact stick-slip, so the loss is averaged over cycles 2-9.
+
+Solver changes: the clamp displacement is integrated (it can reverse); changing the clamp
+speed also shifts the specimen's homogeneous stretch velocity, which removes the inertial
+shock of mass-scaled specimens at reversals (and the start-up transient of tensile tests);
+cycle loops pair the frame-mean force with the mid-frame strain (otherwise the loop area is
+biased negative). Polyester and rubber have no hysteresis yet (no usable data for rubber).
+
 ## Phase 1c: calibration against datasheets (2026-12-12)
 
 Full table and sources: [calibration.md](calibration.md). 25 cm specimens of four real products,
@@ -9,7 +47,7 @@ mass per metre matched to the datasheet.
 
 | Product | Datasheet | Simulation |
 | --- | --- | --- |
-| 6 mm 3-strand nylon (Marlow) | 8.34 kN avg; 20 % at 50 % load | 8.72 kN (+5 %); 18.8 % |
+| 6 mm 3-strand nylon (Marlow) | 8.34 kN avg; 20 % at 50 % load | 8.11 kN (-3 %); 21.9 % (with the phase 1d hysteresis model) |
 | 8 mm polyester 8-plait (Marlow) | 8.7 kN avg; 1.7 / 2.8 % at 10 / 20 %; 13 % at break | 8.92 kN (+3 %); 1.3 / 2.7 %; 13 % |
 | 8 mm shock cord (Marlow) | 48-70 N at 100 % | 59 N |
 | 3 mm 1x7 galvanised steel (retail listing) | 8.69 kN | 6.75 kN (-22 %) |

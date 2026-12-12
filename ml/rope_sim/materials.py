@@ -10,7 +10,10 @@ Each rope is made of fibers (wires or yarns) modelled as Cosserat rods. Axial la
     the discretisation. Yarn data is usually measured on a 250 mm gauge (ASTM D885).
   * `poisson` thins the fiber as it stretches (contact radius r0 * (1+eps)^-poisson);
     rubber (0.5) keeps its volume, which lets a braided sheath close down on the core.
-Creep / rate effects, wet strength loss and temperature are not modelled.
+  * optional rate-independent hysteresis: `slip_fraction` of the stiffness in a Jenkins
+    (spring + slider) branch that slips beyond `slip_strain` (closed loop every cycle).
+Creep / rate effects, recovery of the set over time, wet strength loss and temperature are
+not modelled.
 
 Sources (see docs/calibration.md for the rope-level comparison):
   steel: wire grade 1770 MPa (EN 12385 / EN 10264 grades), ductile cold-drawn wire.
@@ -37,6 +40,11 @@ class Material:
     tangent_ratio: float = 1.0    # post-yield tangent stiffness / E
     poisson: float = 0.0
     ref_length: float = 0.25      # length the break strain statistics refer to (m)
+    # Rate-independent hysteresis (Jenkins element in parallel with the main spring): a
+    # fraction `slip_fraction` of the stiffness sits in a branch that slips once its strain
+    # exceeds `slip_strain`, giving a closed loop on every cycle (friction-like loss).
+    slip_fraction: float = 0.0
+    slip_strain: float = 0.0
 
     @property
     def hardening(self) -> float:
@@ -60,11 +68,22 @@ STEEL = Material("steel", E=200e9, G=80e9, density=7850, break_strain=0.02, weib
 # Nylon 6.6 high-tenacity raw yarn: 0.14 GPa at 4 %, 1.08 GPa at 18.8 % (S-shaped, stiffening).
 NYLON_YARN = Material("nylon_yarn", E=3.55e9, G=1.0e9, density=1140, break_strain=0.188, weibull_m=15,
                       friction=0.25, stiffening=17.5, poisson=0.4)
-# Effective twisted rope yarn, FITTED to the 6 mm 3-strand rope (average break load 8.3 kN,
-# ~20 % elongation at 50 % of break load; Marlow datasheet). Same curve shape as the raw
-# yarn, E and break strain fitted: twisting makes rope yarns softer and weaker (0.72 GPa).
-NYLON = Material("nylon", E=1.58e9, G=0.5e9, density=1140, break_strain=0.233, weibull_m=15,
-                 friction=0.25, stiffening=17.5, poisson=0.4)
+# Effective twisted rope yarn, FITTED to two sources:
+#  * monotonic: 6 mm 3-strand rope (average break 8.3 kN, ~20 % elongation at 50 % of break
+#    load; Marlow datasheet); break strain 0.27 (with the plastic set the fiber stress at a
+#    given total strain is lower than in the elastic fit, so the break strain is higher).
+#  * cyclic: bedding-in of nylon rope (Weller et al. 2015, 10 cycles 0.4-20 % MBL): permanent
+#    set on first loading (yield 0.3 %, post-yield tangent 0.32 E), the bedded rope is ~3x
+#    stiffer than on first loading (strain range ~4 %, Krd ~ 0.45 F% + 1.55), and a
+#    friction-like loop (Jenkins branch, 20 % of the stiffness, slips beyond 0.4 %) gives
+#    ~10 % energy loss per bedded cycle. Strong stiffening because the elastic strain is now
+#    only part of the total.
+NYLON = Material("nylon", E=5.0e9, G=0.5e9, density=1140, break_strain=0.27, weibull_m=15,
+                 friction=0.25, stiffening=120.0, yield_strain=0.003, tangent_ratio=0.32,
+                 poisson=0.4, slip_fraction=0.2, slip_strain=0.004)
+# Previous monotonic-only fit (no set, no loop), kept for comparison.
+NYLON_ELASTIC = Material("nylon_elastic", E=1.58e9, G=0.5e9, density=1140, break_strain=0.233,
+                         weibull_m=15, friction=0.25, stiffening=17.5, poisson=0.4)
 # Polyester (PET) high-tenacity raw continuous filament: 14.6 GPa initial, 1.11 GPa at 13.5 %.
 POLYESTER_YARN = Material("polyester_yarn", E=14.6e9, G=1.5e9, density=1380, break_strain=0.135,
                           weibull_m=15, friction=0.2, yield_strain=0.03, tangent_ratio=0.44, poisson=0.4)

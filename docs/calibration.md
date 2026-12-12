@@ -12,9 +12,9 @@ Source: [GS Products (retail listing)](https://www.gsproducts.co.uk/3mm-1-7-galv
 | --- | --- | --- | --- |
 | Diameter | 3.0 mm | 2.8 mm | |
 | Mass | 35.0 g/m | 35.0 g/m | (fitted) |
-| Break load (minimum) | 8.69 kN | 6.75 kN | -22 % |
-| Peak / strain at peak (raw) | | 6.75 kN at 1.5% | |
-| Run time | | 10 s, 1456 segments | |
+| Break load (minimum) | 8.69 kN | 6.76 kN | -22 % |
+| Peak / strain at peak (raw) | | 6.76 kN at 1.5% | |
+| Run time | | 14 s, 1456 segments | |
 
 ### 6 mm 3-strand nylon
 
@@ -24,11 +24,11 @@ Source: [Marlow Ropes datasheet (BS EN ISO 1140)](https://shop.marlowropes.com/c
 | --- | --- | --- | --- |
 | Diameter | 6.0 mm | 5.9 mm | |
 | Mass | 23.0 g/m | 23.0 g/m | (fitted) |
-| Break load (average) | 8.34 kN | 8.72 kN | +5 % |
+| Break load (average) | 8.34 kN | 8.11 kN | -3 % |
 | Break load (minimum) | 7.36 kN | | |
-| Elongation at 50% of break load | 20.0% | 18.8% | -1.2 pt |
-| Peak / strain at peak (raw) | | 8.72 kN at 31.9% | |
-| Run time | | 228 s, 4368 segments | |
+| Elongation at 50% of break load | 20.0% | 21.9% | +1.9 pt |
+| Peak / strain at peak (raw) | | 8.11 kN at 37.1% | |
+| Run time | | 35 s, 4368 segments | |
 
 ### 8 mm polyester 8-plait matt (filament core, spun cover)
 
@@ -38,13 +38,13 @@ Source: [Marlow Ropes datasheet MA-DA-006](https://www.shopusa.marlowropes.com/c
 | --- | --- | --- | --- |
 | Diameter | 8.0 mm | 8.8 mm | |
 | Mass | 40.0 g/m | 40.0 g/m | (fitted) |
-| Break load (average) | 8.70 kN | 8.92 kN | +3 % |
+| Break load (average) | 8.70 kN | 9.37 kN | +8 % |
 | Break load (minimum) | 8.00 kN | | |
 | Elongation at 10% of break load | 1.7% | 1.3% | -0.4 pt |
-| Elongation at 20% of break load | 2.8% | 2.7% | -0.1 pt |
-| Elongation at break | 13.0% | 13.0% | -0.0 pt |
-| Peak / strain at peak (raw) | | 8.92 kN at 13.2% | |
-| Run time | | 148 s, 3584 segments | |
+| Elongation at 20% of break load | 2.8% | 2.9% | +0.1 pt |
+| Elongation at break | 13.0% | 12.8% | -0.2 pt |
+| Peak / strain at peak (raw) | | 9.37 kN at 13.2% | |
+| Run time | | 171 s, 3584 segments | |
 
 ### 8 mm polyester-covered shock cord (natural rubber core)
 
@@ -54,6 +54,6 @@ Source: [Marlow Ropes datasheet MA-DA-014](https://www.shopusa.marlowropes.com/c
 | --- | --- | --- | --- |
 | Diameter | 8.0 mm | 9.0 mm | |
 | Mass | 48.0 g/m | 48.0 g/m | (fitted) |
-| Load at 100% elongation | 48-70 N | 59 N | inside the range |
-| Peak / strain at peak (raw) | | 3.18 kN at 237.4% | |
-| Run time | | 88 s, 9750 segments | |
+| Load at 100% elongation | 48-70 N | 57 N | inside the range |
+| Peak / strain at peak (raw) | | 3.18 kN at 240.1% | |
+| Run time | | 89 s, 9750 segments | |
