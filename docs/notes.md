@@ -17,6 +17,20 @@ checked against the standard texts): guy strand 14 d (ASTM A475 <= 16 d, CSA G12
 PC strand 16 d (EN 10138-3 14-18 d, ASTM A416 12-16 d), 3-strand nylon 3.3 d (2.8-3.5 d),
 8-plait 3.75 d (3.5-4.5 d). All inside. The earlier 3 mm steel strand used 7.7 d, far outside.
 
+Verified from the standard text, ASTM A416/A416M-99 (seven-wire prestressing strand,
+[PDF](https://www.universaltestmachine.com/uploads/ASTM%20A416%20PDF.pdf)):
+- pitch 12-16 x nominal diameter (3.1.1), right or left lay;
+- yield = load at 1 % extension >= 90 % of the minimum breaking strength (low-relaxation),
+  85 % (stress-relieved) (6.3) -> a strand-level check for the simulator;
+- total elongation >= 3.5 % on >= 600 mm gauge (6.4);
+- centre wire larger than any outer wire by 0.025-0.10 mm (Table 3; 0.051 mm at 9.5 mm,
+  ~1.6 % of the wire diameter);
+- Table 1, e.g. grade 1860, 9.53 mm: 102.3 kN, 54.8 mm2, 432 kg/km; grade 1725, 9.5 mm:
+  89.0 kN, 51.6 mm2, 405 kg/km.
+Not usable: the guneycelik.com.tr EN 10138 file is the 2002 draft of Part 1 (general
+requirements) and only its contents page has a text layer; the Studocu ASTM A475 page is a
+paywalled preview.
+
 **Steel validation** ([steel_check.md](steel_check.md)) against two primary datasheets:
 CSA G12 1x7 guy strand (Super Metal Products: wire diameter, area, mass, minimum break load
 for grades 1100/1300/1500) and Bekaert prEN 10138-3 7-wire PC strand (area, mass, min/max
