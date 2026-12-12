@@ -83,6 +83,20 @@ These fix the data format; changing them later means regenerating data and retra
      would make the model forget the old behaviour).
    - Validation stays per family and per scenario even though the model is shared.
 5. **Rate and hysteresis** must be in the material model before the dynamic data is made.
+   Literature (Weller 2015, Leuthäusser 2015): rope energy loss is mostly friction-like and
+   nearly frequency-independent, not viscous; model it as rate-independent hysteresis plus a
+   smaller rate term.
+
+Additions from the literature review ([literature.md](literature.md), design lessons table):
+- Energy convex in the elastic strains and C²-smooth (softplus/SiLU); train on forces and
+  stiffness as well as energy, so the real-time solver stays stable.
+- Keep the tension-twist coupling of laid ropes (chirality); do not symmetrise it away.
+- Damage softening needs a length scale tied to the segment length, otherwise failure
+  depends on the discretisation.
+- Random strength output: Weibull scale and shape conditioned on construction and damage,
+  sampled once per segment with weakest-link length scaling.
+- Generate data along loading paths (unload/reload, combined bend-twist-tension), not only
+  single states; clamp inputs to the training range in the browser with an analytic fallback.
 6. **Size budget**: the model runs per segment per substep in the browser. A 3-4 layer MLP of
    width 64-128 is cheap on WebGPU for thousands of segments; it can be larger than NeDO's
    48-wide network because ropes have far fewer degrees of freedom than cloth.
@@ -114,7 +128,8 @@ scale with the full fiber simulation.
 2. Phase 2a: reference simulator extensions: rigid obstacles (cylinders, edges) with
    friction, pre-cut fibers, imposed twist, unloading and cyclic loading, real-mass
    dynamic mode, rate-dependent and hysteretic materials.
-3. Phase 2b: validate each extension against published data (list above).
+3. Phase 2b: validate each extension against published data (targets with sources in
+   [literature.md](literature.md)).
 4. Phase 2c: decide the items in "Decisions" and generate the dataset
    (homogenised to coarse segments, many seeds and parameters).
 5. Phase 3: train the material model (PyTorch), export weights to the browser format.
