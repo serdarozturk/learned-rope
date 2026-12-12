@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# large generated data and checkpoints stay local
+ml/data/
+ml/runs/
+ml/checkpoints/
+*.pt
+.DS_Store
