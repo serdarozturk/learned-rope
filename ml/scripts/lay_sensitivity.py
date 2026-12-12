@@ -28,11 +28,16 @@ ROOT = Path(__file__).resolve().parents[2]
 FACTORS = [float(v) for v in os.environ.get("LAY_FACTORS", "0.75,1,1.25").split(",")]
 LENGTH = float(os.environ.get("LAY_LENGTH", 0.25))
 
-STEEL_R, STEEL_LAY = 0.444e-3, 0.023
+# steel: the calibrated CSA G12 5 mm guy strand (7 x 1.70 mm wires, lay 14 d assumed)
+STEEL_R, STEEL_LAY = 0.85e-3, P.GUY_LAY_FACTOR * 5.0e-3
 
 
 def steel(k, length):
-    return g.steel_cable(length=length, seg=1.2e-3, r=STEEL_R, lay=STEEL_LAY * k)
+    spec = P.guy_strand_5mm(length)
+    mat = spec.material
+    spec = g.steel_cable(length=length, seg=1.5e-3, r=STEEL_R, lay=STEEL_LAY * k)
+    spec.material, spec.materials = mat, [mat] * len(spec.materials)
+    return spec
 
 
 def rope3(k, length):
@@ -74,9 +79,11 @@ def crossing(x, y, level):
     return float(np.interp(level, [y[i - 1], y[i]], [x[i - 1], x[i]])) if i else float(x[0])
 
 
-def tensile_metrics(res):
+def tensile_metrics(res, min_strain=0.002):
+    """min_strain skips start-up transients of soft ropes; steel reaches 40 % of its peak
+    below 0.3 % strain, so it must use 0 (the first steel table used 0.002 and was wrong)."""
     s, f = res["strain"], res["force"]
-    start = int(np.argmax(s >= 0.002))
+    start = int(np.argmax(s >= min_strain))
     s, f = s[start:], f[start:]
     ip = int(np.argmax(f))
     peak = float(f[ip])
@@ -92,8 +99,9 @@ def tensile_metrics(res):
 
 
 def steel_analytic_kN(k):
-    R = 2 * STEEL_R * g.GAP                       # helix radius of the outer wires
-    alpha = np.arctan(2 * np.pi * R / (STEEL_LAY * k))
+    lay = STEEL_LAY * k
+    R = 2 * STEEL_R * g.tight_strand_gap(STEEL_R, STEEL_R, lay)  # helix radius of the outer wires
+    alpha = np.arctan(2 * np.pi * R / lay)
     A = np.pi * STEEL_R ** 2
     return STEEL.E * A * (1 + 6 * np.cos(alpha) ** 3) / 1e3, float(np.degrees(alpha))
 
@@ -109,7 +117,7 @@ def main():
         for k in FACTORS:
             spec = BUILDERS[name](k, LENGTH)
             res = run_tensile(spec, verbose=False)
-            m = tensile_metrics(res)
+            m = tensile_metrics(res, min_strain=0.0 if name == "steel" else 0.002)
             m["elapsed"] = res["elapsed"]
             if name == "steel":
                 m["EA_analytic_kN"], m["lay_angle_deg"] = steel_analytic_kN(k)

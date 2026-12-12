@@ -86,15 +86,39 @@ def _around(center, z, R, lay, phase, hand):
     return center + R * (np.cos(psi)[:, None] * radial + np.sin(psi)[:, None] * binormal)
 
 
-def steel_cable(length=0.06, seg=1.2e-3, r=0.5e-3, lay=0.023):
-    """1x7 wire strand: straight core wire and 6 helical outer wires."""
+def steel_cable(length=0.06, seg=1.2e-3, r=0.5e-3, lay=0.023, core_r=None, gap=None):
+    """1x7 wire strand: straight core wire (radius core_r, default r) and 6 helical outer wires
+    at helix radius (core_r + r) * gap.
+
+    A radial gap lets the outer wires settle onto the core under load, which costs strand
+    stiffness (structural stretch). Real steel strand is laid tight on the core; use a gap just
+    above the value at which neighbouring outer wires would touch (their cross-section in a
+    plane normal to the axis is stretched by 1/cos(lay angle)), or a slightly larger core
+    wire as ASTM A416 requires for prestressing strand. gap=None picks that tight value;
+    the old GAP = 1.06 made a 9.3 mm strand 20 % too soft (docs/notes.md, phase 1e).
+    """
+    core_r = core_r or r
+    if gap is None:
+        gap = tight_strand_gap(r, core_r, lay)
     spec = RopeSpec("steel_cable_1x7", STEEL, length)
     n = int(round(length / seg)) + 1
     z = _z(n, length)
-    spec.add(np.stack([np.zeros(n), np.zeros(n), z], -1), r, 0)
+    spec.add(np.stack([np.zeros(n), np.zeros(n), z], -1), core_r, 0)
     for k in range(6):
-        spec.add(_helix(z, 2 * r * GAP, lay, k * np.pi / 3, +1), r, 1 + k)
+        spec.add(_helix(z, (core_r + r) * gap, lay, k * np.pi / 3, +1), r, 1 + k)
     return spec
+
+
+def tight_strand_gap(r, core_r, lay, clearance=0.003):
+    """Smallest helix-radius factor for which neighbouring outer wires of a 1x7 strand stay
+    `clearance` (relative) apart, never below 1 + clearance."""
+    gap = 1.0 + clearance
+    for _ in range(20):  # fixed point: the lay angle depends on the helix radius
+        R = (core_r + r) * gap
+        cos_a = lay / np.hypot(lay, 2 * np.pi * R)
+        # chord between neighbouring wire centres is R; they need 2 r / cos_a
+        gap = max(1.0 + clearance, (1.0 + clearance) * 2 * r / cos_a / (core_r + r))
+    return gap
 
 
 def three_strand(length=0.06, seg=1.2e-3, r=0.4e-3, rope_lay=0.022, strand_lay=0.012):

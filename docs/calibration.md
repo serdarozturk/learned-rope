@@ -10,11 +10,11 @@ Source: [Super Metal Products datasheet](https://www.supermetalproducts.ca/files
 
 | Quantity | Datasheet | Simulation | Difference |
 | --- | --- | --- | --- |
-| Diameter | 5.0 mm | 5.3 mm | |
-| Mass | 130.0 g/m | 126.1 g/m | (fitted) |
-| Break load (minimum) | 22.50 kN | 21.65 kN | -4 % |
-| Peak / strain at peak (raw) | | 21.65 kN at 1.2% | |
-| Run time | | 9 s, 1169 segments | |
+| Diameter | 5.0 mm | 5.2 mm | |
+| Mass | 130.0 g/m | 126.0 g/m | (fitted) |
+| Break load (minimum) | 22.50 kN | 21.97 kN | -2 % |
+| Peak / strain at peak (raw) | | 21.97 kN at 1.2% | |
+| Run time | | 8 s, 1169 segments | |
 
 ### 6 mm 3-strand nylon
 

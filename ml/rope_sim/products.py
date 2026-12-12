@@ -57,9 +57,10 @@ def guy_strand_5mm(length, grade=1500):
 
 def pc_strand_9_3mm(length, grade=1770):
     """Bekaert prEN 10138-3 7-wire prestressing strand Y1770S7, 9.3 mm, 52 mm2, 406 g/m.
-    Equal wires (the real centre wire is slightly larger)."""
-    r = (52e-6 / 7 / 3.141592653589793) ** 0.5
-    spec = g.steel_cable(length=length, seg=2.0e-3, r=r, lay=PC_LAY_FACTOR * 9.3e-3)
+    Centre wire 1.6 % larger than the outer wires (ASTM A416 Table 3: 0.051 mm at 9.5 mm)."""
+    core_ratio = 1.016
+    r = (52e-6 / 3.141592653589793 / (6 + core_ratio ** 2)) ** 0.5
+    spec = g.steel_cable(length=length, seg=2.0e-3, r=r, lay=PC_LAY_FACTOR * 9.3e-3, core_r=r * core_ratio)
     spec.name = f"pc_strand_9_3mm_y{grade}"
     return _with_material(spec, steel_grade(grade))
 

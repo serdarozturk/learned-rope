@@ -7,7 +7,8 @@ Scope, scenario list and the model design decisions: [roadmap.md](roadmap.md).
 **Lay length sensitivity** ([lay_sensitivity.md](lay_sensitivity.md)): all lay lengths x0.75 /
 x1 / x1.25. Stiffness-type results depend strongly on the lay: nylon bedded Krd 3.6 / 5.5 / 7.0,
 shock cord load at 100 % 42 / 59 / 113 N, nylon elongation at 50 % load 27 / 23 / 21 %. Break
-loads less so (steel -5 %, nylon -9 % / +5 %), except the braid: -27 % with the shorter lay.
+loads less so (nylon -9 % / +5 %; steel guy strand -1 % / +0.5 % after the gap fix below),
+except the braid: -27 % with the shorter lay.
 The fitted fiber parameters are therefore tied to the assumed lay lengths, and the lay must
 be a model input with a wide range in the dataset. Run-to-run spread from non-deterministic
 GPU summation is ~3 % (nylon 8.11 vs 8.34 kN with the same seed).
@@ -35,17 +36,55 @@ paywalled preview.
 CSA G12 1x7 guy strand (Super Metal Products: wire diameter, area, mass, minimum break load
 for grades 1100/1300/1500) and Bekaert prEN 10138-3 7-wire PC strand (area, mass, min/max
 break load, 0.1 % proof load, E = 195 GPa).
-- Break loads 3-5 % below the CSA minimums; efficiency 0.90-0.92 vs 0.94-0.95 implied by the
-  table (the old 3 mm strand with 7.7 d lay gave 0.85-0.88).
-- The core wire breaks first (11 of 12 runs). At the peak the core is ~14 % more strained than
-  the outer wires, and the 95th percentile segment strain is ~45 % above the core mean: with a
-  post-yield tangent of 9 % of E, small force variations along a wire (friction load transfer)
-  become large strain variations, so a weak segment is reached early.
-- **Open issue: PC strand modulus 157 GPa vs 195 GPa (-19 %)**; the guy strand gives
-  177-193 GPa vs ~193 GPa analytic. To investigate before using steel data for training
-  (solver convergence over long, stiff wires, initial wire-core gap, secant measurement).
-- Proof / break 0.92 vs ~0.88; seed scatter of the break load < 1 % (the table min-max range
-  of 15 % covers production variation that the model does not have).
+First run (outer wires at helix radius 2 r x 1.06): PC strand modulus 157 GPa vs 195 GPa,
+guy strand 177-193 GPa, core wire first to break in 11 of 12 runs.
+
+**Root cause: the 6 % radial gap between the outer wires and the core**
+(`scripts/steel_modulus_diag.py`, 9.3 mm PC strand, 0.5 m). Under load the outer wires settle
+onto the core; while they do, they stretch less than the core (outer / core strain 0.77 at
+40 % of the peak instead of cos^2(lay angle) = 0.98), so the strand is soft and the straight
+core is overloaded. More solver iterations (174 GPa) or a shorter specimen (153 GPa) do not
+fix it; a tight geometry does:
+
+| Variant | E 10-40 % of peak | outer / core strain |
+| --- | --- | --- |
+| gap 1.06 (old) | 157 GPa | 0.77 |
+| gap 1.06, 4 iterations | 174 GPa | 0.78 |
+| gap 1.06, 0.25 m | 153 GPa | 0.77 |
+| tight (gap 1.012, neighbours just clear) | 188.5 GPa | 0.96 |
+| tight, core wire +2 % | 185 GPa | 0.97 |
+| analytic E (1 + 6 cos^3 a) / 7 | 195.7 GPa | 0.98 |
+
+Real steel strand is laid tight on the core (A416 even requires a larger centre wire so the
+outer wires do not touch each other), so `steel_cable()` now defaults to the tightest helix
+radius at which neighbouring outer wires stay clear (`tight_strand_gap`), and the PC strand
+uses a 1.6 % larger centre wire (A416 Table 3). The synthetic ropes keep GAP = 1.06: there the
+gap stands in for real constructional stretch and is part of their calibration.
+
+Also fixed: the steel secant stiffness in `lay_sensitivity.py` and the steel elongations in
+`calibrate.py` skipped strains below 0.2 %, where steel carries 40-50 % of its break load
+(that produced the meaningless 2686 kN "EA" in the first sensitivity table).
+
+**After the fix** ([steel_check.md](steel_check.md), 3 seeds each):
+
+| Case | Table | Simulation |
+| --- | --- | --- |
+| CSA 5 mm guy strand, grades 1100 / 1300 / 1500 | min 16.5 / 19.5 / 22.5 kN | 16.1 / 18.8 / 22.0 kN (-2 to -4 %) |
+| | E ~194 GPa (analytic) | 186-196 GPa |
+| Bekaert 9.3 mm Y1770S7 | Fm 92.0 (max 106) kN | 84.9 kN (-8 %) |
+| | E 195 GPa | 189 GPa (-3 %) |
+| | Fp0.1 / Fm 0.88 | 0.91 |
+| A416 load at 1 % extension / break | >= 0.90 | 0.92-0.93 |
+| Lay x0.75 / 1 / 1.25 (guy strand), EA sim / analytic | | -3.4 % / -1.4 % / +2.2 % |
+
+- Efficiency (break load / (metallic area x grade)) is 0.91-0.93 in every case. For the guy
+  strand the table implies 0.94-0.95. For the PC strand the gap is larger because prEN 10138
+  and A416 define the grade on the strand area (Fm = Rm x Sn exactly: 1770 x 52 = 92.0 kN):
+  the wires of a real Y1770 strand must be ~1900 MPa. Our wires use the grade as their mean
+  strength, so a -8 % there is a definition gap, not a mechanics error.
+- The outer wires now break first (most runs) instead of the overloaded core.
+- Seed scatter of the break load < 2 %; the table min-max range (15 %) is production
+  variation that the model does not have.
 
 The steel product used by `calibrate.py` is now the 5 mm CSA guy strand, grade 1500.
 

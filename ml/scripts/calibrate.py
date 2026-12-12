@@ -35,8 +35,9 @@ def first_crossing(x, y, level):
 
 def evaluate(res, target):
     s, f = res["strain"], res["force"]
-    # skip the start-up transient (contact settling in the first frames)
-    start = int(np.argmax(s >= 0.002))
+    # skip the start-up transient (contact settling in the first frames); not for steel,
+    # which reaches half its break load below 0.5 % strain
+    start = 0 if "steel" in res["material"] else int(np.argmax(s >= 0.002))
     s, f = s[start:], f[start:]
     ip = int(np.argmax(f))
     peak = float(f[ip])

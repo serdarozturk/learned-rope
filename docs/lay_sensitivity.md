@@ -6,9 +6,9 @@ All lay lengths of a product scaled by k (k = 1 is the calibrated geometry); mas
 
 | k | break load kN | EA sim kN | EA analytic kN | lay angle deg |
 | --- | --- | --- | --- | --- |
-| 0.75 | 6.38 | 2686 | 753 | 18.9 |
-| 1 | 6.75 | 781 | 799 | 14.4 |
-| 1.25 | 6.78 | 746 | 822 | 11.6 |
+| 0.75 | 21.69 | 2906 | 3009 | 11.8 |
+| 1 | 21.97 | 3039 | 3083 | 8.8 |
+| 1.25 | 22.09 | 3185 | 3117 | 7.0 |
 
 ## rope3
 
