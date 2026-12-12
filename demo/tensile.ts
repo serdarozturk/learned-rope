@@ -26,13 +26,29 @@ export async function startTensileViewer(renderer: THREE.WebGPURenderer, ui: HTM
   sun.position.set(1, 2, 1.5);
   scene.add(sun);
 
+  // Everything of the test lives in `rig`, in rig coordinates with the rope axis along +y.
+  // Vertical view: rig as is (jaws top and bottom). Horizontal view: rig turned so +y points
+  // right; the rope is pinned to a fixed left panel and pulled by a right panel on a rail.
+  // There is no gravity in the test, so both views show the same physics.
+  const rig = new THREE.Group();
+  scene.add(rig);
   const clampMat = new THREE.MeshStandardMaterial({ color: 0x555a60, metalness: 0.6, roughness: 0.4 });
   const clampTop = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 32), clampMat);
   const clampBottom = clampTop.clone();
-  scene.add(clampTop, clampBottom);
+  rig.add(clampTop, clampBottom);
+  const panelMat = new THREE.MeshStandardMaterial({ color: 0x3b4f6b, metalness: 0.3, roughness: 0.6 });
+  const panelFixed = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), panelMat);
+  const panelMoving = panelFixed.clone();
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ color: 0x2a2d31, metalness: 0.5, roughness: 0.5 }));
+  const arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(), 0.1, 0xe0b060);
+  rig.add(panelFixed, panelMoving, rail, arrow);
+  let horizontal = true;
+  let panelSize = 0.2, extent = { lo: 0, hi: 0.6 };
 
   ui.innerHTML = `
     <div class="row"><select id="rope"></select>
+      <select id="view"><option value="h">Yatay · iki panel</option><option value="v">Dikey · çeneler</option></select>
       <button id="play">▶</button>
       <input id="frame" type="range" min="0" value="0" style="flex:1">
     </div>
@@ -40,6 +56,7 @@ export async function startTensileViewer(renderer: THREE.WebGPURenderer, ui: HTM
     <canvas id="chart" width="320" height="150"></canvas>
     <div class="legend"><span>gerinim / kopma gerinimi:</span><span class="bar"></span><span>0 → 1</span></div>`;
   const sel = ui.querySelector<HTMLSelectElement>('#rope')!;
+  const viewSel = ui.querySelector<HTMLSelectElement>('#view')!;
   const playBtn = ui.querySelector<HTMLButtonElement>('#play')!;
   const slider = ui.querySelector<HTMLInputElement>('#frame')!;
   const stats = ui.querySelector<HTMLDivElement>('#stats')!;
@@ -63,25 +80,55 @@ export async function startTensileViewer(renderer: THREE.WebGPURenderer, ui: HTM
       const a = meta.p0[s] * 3, b = meta.p1[s] * 3;
       rest[s] = Math.hypot(pos[b] - pos[a], pos[b + 1] - pos[a + 1], pos[b + 2] - pos[a + 2]);
     }
-    if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); }
+    if (mesh) { rig.remove(mesh); mesh.geometry.dispose(); }
     const geo = new THREE.CylinderGeometry(1, 1, 1, 10, 1, false);
     geo.translate(0, 0.5, 0);
     mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.2 }), meta.segments);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false;
-    scene.add(mesh);
+    rig.add(mesh);
     const r = Math.max(...meta.radius) * SCALE * 6;
     clampTop.scale.set(r / 0.06, 1, r / 0.06);
     clampBottom.scale.copy(clampTop.scale);
     slider.max = String(meta.frames - 1);
     frame = 0; playing = true; playBtn.textContent = '⏸';
-    // frame the rope as it is at the end of the test (it can be twice as long by then)
+    // the rope can be twice as long at the end of the test: size the rig to the last frame
     show(meta.frames - 1);
-    const h = Math.max(clampTop.position.y - clampBottom.position.y, 0.6);
-    controls.target.set(0, (clampTop.position.y + clampBottom.position.y) / 2, 0);
-    camera.position.set(h * 1.45, controls.target.y + h * 0.2, h * 1.45);
-    controls.update();
+    extent = { lo: clampBottom.position.y, hi: clampTop.position.y };
     show(0);
+    extent.lo = Math.min(extent.lo, clampBottom.position.y);
+    panelSize = Math.max(r * 5, 0.12);
+    layout();
+  }
+
+  // place the rig for the current view and frame the camera on the whole test
+  function layout() {
+    const h = Math.max(extent.hi - extent.lo, 0.6);
+    const mid = (extent.hi + extent.lo) / 2;
+    const t = 0.012;
+    panelFixed.visible = panelMoving.visible = rail.visible = arrow.visible = horizontal;
+    panelFixed.scale.set(panelSize, t, panelSize);
+    panelMoving.scale.copy(panelFixed.scale);
+    // rail under the panels (rig +x is world down once the rig is turned)
+    rail.scale.set(0.02, extent.hi - extent.lo + 0.2 * panelSize + 2 * t, panelSize * 0.6);
+    rail.position.set(panelSize / 2 + 0.01, mid, 0);
+    if (horizontal) {
+      rig.rotation.set(0, 0, -Math.PI / 2);   // rig +y -> world +x
+      rig.position.set(-mid, 0, 0);           // centre the test on the origin
+      // fit the whole travel (panel to panel at the end of the test) into the view width,
+      // aim slightly above so the test sits below the control panel
+      const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+      const dist = Math.max(h * 1.1, (0.62 * h) / tanH);
+      controls.target.set(0, dist * 0.1, 0);
+      camera.position.set(0, dist * 0.3, dist);
+    } else {
+      rig.rotation.set(0, 0, 0);
+      rig.position.set(0, 0, 0);
+      controls.target.set(0, mid, 0);
+      camera.position.set(h * 1.45, mid + h * 0.2, h * 1.45);
+    }
+    controls.update();
+    show(frame);
   }
 
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
@@ -123,6 +170,12 @@ export async function startTensileViewer(renderer: THREE.WebGPURenderer, ui: HTM
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     clampBottom.position.set(0, zmin + 0.012, 0);
     clampTop.position.set(0, zmax - 0.012, 0);
+    if (horizontal) {
+      panelFixed.position.set(0, zmin - 0.006, 0);
+      panelMoving.position.set(0, zmax + 0.006, 0);
+      arrow.position.set(0, zmax + 0.02, 0);
+      arrow.setLength(Math.max(panelSize * 0.6, 0.06), 0.025, 0.018);
+    }
     slider.value = String(f);
     const F = meta.force[f];
     stats.textContent = `${meta.material} · uzama %${(meta.strain[f] * 100).toFixed(2)} · kuvvet ${F >= 1000 ? (F / 1000).toFixed(2) + ' kN' : F.toFixed(1) + ' N'} · kopan segment ${meta.n_broken[f]}`;
@@ -149,6 +202,7 @@ export async function startTensileViewer(renderer: THREE.WebGPURenderer, ui: HTM
   }
 
   sel.onchange = () => load(sel.value);
+  viewSel.onchange = () => { horizontal = viewSel.value === 'h'; layout(); };
   playBtn.onclick = () => { playing = !playing; playBtn.textContent = playing ? '⏸' : '▶'; };
   slider.oninput = () => { playing = false; playBtn.textContent = '▶'; show(+slider.value); };
 
@@ -166,6 +220,6 @@ export async function startTensileViewer(renderer: THREE.WebGPURenderer, ui: HTM
       controls.update();
       renderer.render(scene, camera);
     },
-    resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); },
+    resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (meta) layout(); },
   };
 }

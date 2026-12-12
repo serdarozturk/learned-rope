@@ -108,6 +108,12 @@ POLYESTER = Material("polyester", E=7.0e9, G=1.0e9, density=1380, break_strain=0
 POLYESTER_SPUN = Material("polyester_spun", E=6e9, G=1.0e9, density=1380, break_strain=0.10,
                           weibull_m=10, friction=0.3, yield_strain=0.02, tangent_ratio=0.45,
                           poisson=0.4)
-# Natural rubber thread: E ~1.5 MPa, mild stiffening, ~500 % at break.
-RUBBER = Material("rubber", E=1.5e6, G=0.5e6, density=950, break_strain=5.0, weibull_m=8,
-                  friction=0.6, stiffening=0.05, poisson=0.5, ref_length=0.05)
+# Natural rubber thread: mild stiffening, ~500 % at break. Rate-independent hysteresis
+# (Jenkins branch, 15 % of the stiffness, slips at +-15 % strain) gives ~14.5 % loop loss per
+# cycle to 100 % on the 8 mm shock cord (sheath friction alone: ~2.6 %). Target ~15 %, PROVISIONAL:
+# 27 % from one used 19 mm bungee-jumping cord (Fabris et al. 2012), 12-20 % for braided
+# elastic cords from an unverified summary. E refitted to keep 48-70 N at 100 % (Marlow).
+# No Mullins softening: the first cycle is not lossier than later ones.
+RUBBER = Material("rubber", E=1.85e6, G=0.6e6, density=950, break_strain=5.0, weibull_m=8,
+                  friction=0.6, stiffening=0.05, poisson=0.5, ref_length=0.05,
+                  slip_fraction=0.15, slip_strain=0.15)

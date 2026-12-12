@@ -2,6 +2,63 @@
 
 Scope, scenario list and the model design decisions: [roadmap.md](roadmap.md).
 
+## Phase 1f: shock cord validation, rubber hysteresis, measured lay lengths (2026-12-13)
+
+**Shock cord sources**
+- Marlow standard shock cord datasheet, all sizes 3-10 mm (copy hosted by
+  [Shelter Bay Marina](https://shelterbaymarina.com/wp-content/uploads/2025/10/standard-shockcord-poly-2024-data-sheet.pdf)):
+  g/m and min/max load at 100 % elongation per diameter (8 mm: 48 g/m, 48-70 N). Parallel
+  natural rubber threads, 12-24 plait polyester cover. No break load.
+- [Southern Ropes shock cord](https://southernropes.co.uk/wp-content/uploads/2025/09/shockcord.pdf)
+  (image-only PDF): break load 120 kg for 3-5 mm, 300 kg for 6-7 mm, 500 kg for 8-10 mm.
+  Coarse classes (8 and 10 mm identical), so a weak check only.
+- Fabris et al. 2012 (UBC MTRL 585 student report re-analysing D.R.H. Jones' bungee accident
+  investigation): three 19 mm cords, braided sheath over many fine parallel rubber filaments,
+  tested to 100 % (1324 N per cord at 100 %). Loading work 27.7 kJ, loop 7.6 kJ: **~27 % loss
+  per cycle**. One used cord from an accident, much thicker than ours.
+- PSU elastic hysteresis interactive (rubber band, ~5x stretch): model form only, no numbers.
+- A second AI summary quoted 10-16 % (stable cycles) / 18-25 % (first cycle) for braided
+  shock cord, 5-8 % for unfilled and 10-15 % for filled natural rubber at 100 %. Its sources
+  could not be checked (Wiley page behind a bot check; the Sage link is a journal home page,
+  not an article): **unverified**.
+
+**Size scaling** ([shockcord_check.md](shockcord_check.md)): the 8 mm construction scaled
+geometrically to 6 and 10 mm, mass per metre from the Marlow table, no refit:
+
+| d | load at 100 %: Marlow | sim | break: Southern Ropes | sim |
+| --- | --- | --- | --- | --- |
+| 6 mm | 27-40 N | 39 N | 2.94 kN | 2.08 kN |
+| 8 mm | 48-70 N | 56 N | 4.90 kN | 3.14 kN |
+| 10 mm | 80-120 N | 96 N | 4.90 kN | 5.22 kN |
+
+The stiffness check passes at all three sizes (only 8 mm was fitted). Break loads are the
+right order of magnitude (-30 % to +7 %) against a coarse source; not fitted.
+
+**Rubber hysteresis.** Without it the cord lost only ~2.6 % per cycle to 100 % (sheath / core
+Coulomb friction). Added the Jenkins branch to RUBBER (slip_fraction 0.15, slip_strain 0.15,
+E refitted 1.5 -> 1.85 MPa to keep the load at 100 %). Target ~15 % (between the unverified
+10-16 % and Fabris' 27 %), **provisional**. Result: 14.5 % mean over 4 cycles in the tuning run,
+13 / 12 / 7.5 % in shockcord_check (cycle-to-cycle noise ~+-4 %). Load at 100 %: 56-59 N.
+Limitations: no Mullins effect (first cycle not lossier), no rate dependence, and the slider
+leaves 8-17 % strain at the 2 N lower load where a real cord recovers with time.
+
+**Measured lay lengths of 3-strand ropes** (Halabi et al. 2023, Sci Rep 13:17768,
+[open access](https://www.nature.com/articles/s41598-023-44816-x), Fig. 2, measured per
+ISO 2307): nylon 4 / 8 / 12 / 16 / 20 mm: pitch 18 / 35 / 40 / 50 / 60 mm (p/D 4.5 / 4.4 /
+3.3 / 3.1 / 3.0); bulk polyester 20 / 30 / 40 / 50 / 55 mm; high-strength polyester 21-22 / 24 /
+42 / 55 / 60 mm. So the unverified "2.8-3.5 D" only holds from 12 mm up; thin ropes are laid
+longer. Our 6 mm nylon uses 20 mm (3.3 D); ~26 mm (4.4 D) is more likely (different maker),
+i.e. the lay x1.25 case of the sensitivity study (bedded Krd 7.0 vs 5.5): **to recalibrate**.
+The same paper: bedding-in (3-5 cycles to 20 % MBL) lowers the nylon break strain by ~10 % on
+average and barely changes the break load; pull speed 250 mm/min (ISO 2307).
+
+ISO 9554:2019 has a clause 4.2.6 "Lay length or braid pitch" (seen in the contents of the free
+sample; its text is not in the sample). An AI summary says it sets no numeric limit, only a
+constant lay ratio per production lot: unverified. Another AI summary says ISO 2307 beds in
+with 10 cycles to 50 % MBL; Halabi (citing ISO 2307) used 3-5 cycles to 20 %: unresolved.
+The ropes cannot be measured here, so the assumed lays stay, results carry the sensitivity
+band, and the lay is a model input that can be set once a real value is known.
+
 ## Phase 1e: lay length sensitivity and steel validation (2026-12-13)
 
 **Lay length sensitivity** ([lay_sensitivity.md](lay_sensitivity.md)): all lay lengths x0.75 /

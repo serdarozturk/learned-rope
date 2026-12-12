@@ -54,6 +54,6 @@ Source: [Marlow Ropes datasheet MA-DA-014](https://www.shopusa.marlowropes.com/c
 | --- | --- | --- | --- |
 | Diameter | 8.0 mm | 9.0 mm | |
 | Mass | 48.0 g/m | 48.0 g/m | (fitted) |
-| Load at 100% elongation | 48-70 N | 57 N | inside the range |
-| Peak / strain at peak (raw) | | 3.18 kN at 240.1% | |
+| Load at 100% elongation | 48-70 N | 59 N | inside the range |
+| Peak / strain at peak (raw) | | 3.07 kN at 237.0% | |
 | Run time | | 89 s, 9750 segments | |

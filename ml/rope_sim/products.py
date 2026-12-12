@@ -92,17 +92,31 @@ def polyester_8plait_8mm(length):
 SHOCK_CORE_MASS_FRACTION = 0.75   # assumption
 
 
-def shockcord_8mm(length):
+# Marlow standard shock cord (MA-DA-014): diameter mm -> (g/m, load at 100 % min N, max N)
+SHOCKCORD_TABLE = {3: (7, 7, 11), 4: (12.5, 13, 20), 5: (20, 20, 33), 6: (33, 27, 40),
+                   7: (40, 35, 50), 8: (48, 48, 70), 10: (77, 80, 120)}
+
+
+def shockcord(length, d_mm=8):
+    """Shock cord of diameter d_mm: the 8 mm construction scaled geometrically, mass per
+    metre matched to the Marlow table. (Real cords change the number of plaits with size.)"""
+    k = d_mm / 8.0
     # sheath lay chosen so the braid locks just past 100 % extension (datasheet: nominal 100 %)
-    spec = g.elastic_cord(length=length, seg=1.0e-3, r=1.05e-3, lay=0.08, sheath_lay=0.008,
-                          sheath_r=0.25e-3, core_material=RUBBER, sheath_material=POLYESTER)
-    spec.name = "shockcord_8mm"
+    spec = g.elastic_cord(length=length, seg=1.0e-3 * k, r=1.05e-3 * k, lay=0.08 * k,
+                          sheath_lay=0.008 * k, sheath_r=0.25e-3 * k,
+                          core_material=RUBBER, sheath_material=POLYESTER)
+    spec.name = f"shockcord_{d_mm:g}mm"
     spec.max_strain = 2.5
+    mass = SHOCKCORD_TABLE[d_mm][0] * 1e-3
     core = [i for i, s in enumerate(spec.strand) if s == 0]
     cover = [i for i, s in enumerate(spec.strand) if s != 0]
-    spec.match_mass(48e-3 * SHOCK_CORE_MASS_FRACTION, core)
-    spec.match_mass(48e-3, cover)
+    spec.match_mass(mass * SHOCK_CORE_MASS_FRACTION, core)
+    spec.match_mass(mass, cover)
     return spec
+
+
+def shockcord_8mm(length):
+    return shockcord(length, 8)
 
 
 PRODUCTS = {
