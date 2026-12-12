@@ -218,8 +218,14 @@ def solve_contacts(grid: wp.uint64, x: wp.array(dtype=wp.vec3), x_prev: wp.array
             continue
         if broken[j] != 0:
             continue
-        if fiber[j] == fiber[i] and wp.abs(local[j] - local[i]) < 3:
-            continue
+        if fiber[j] == fiber[i]:
+            # Self-contact only between parts of a fiber that are far apart along its length
+            # (loops, knots): the arc gap between the two segments must exceed twice the
+            # contact diameter, also when segments are shorter than the fiber is thick.
+            dl = wp.abs(local[j] - local[i])
+            gap = float(dl - 1) * 0.5 * (rest_len[i] + rest_len[j])
+            if dl < 3 or gap < 2.0 * (radius[i] + radius[j]):
+                continue
         a0 = p0[i]
         a1 = p1[i]
         b0 = p0[j]
@@ -445,13 +451,14 @@ class RopeSim:
         base = 0
         sbase = 0
         mats = list(dict.fromkeys(spec.materials))   # unique, in order
-        for f, (pts, r, mat) in enumerate(zip(spec.fibers, spec.radii, spec.materials)):
+        seg_area = []
+        for f, (pts, r, mat, ascale) in enumerate(zip(spec.fibers, spec.radii, spec.materials, spec.area_scale)):
             n = len(pts)
             xs.append(pts)
             for z in pts[:, 2]:
                 flag.append(1 if z <= cfg.clamp_len + 1e-9 else (2 if z >= spec.length - cfg.clamp_len - 1e-9 else 0))
             fq = _segment_frames(pts)
-            A = np.pi * r * r
+            A = np.pi * r * r * ascale   # load-bearing area (contact still uses radius r)
             for k in range(n - 1):
                 p0.append(base + k)
                 p1.append(base + k + 1)
@@ -463,9 +470,10 @@ class RopeSim:
                 rad.append(r)
                 qs.append(fq[k])
                 seg_mass.append(mat.density * A * l)
+                seg_area.append(A)
                 seg_mat.append(mats.index(mat))
-            I_b = mat.E * np.pi * r ** 4 / 4
-            J_t = mat.G * np.pi * r ** 4 / 2
+            I_b = mat.E * np.pi * r ** 4 / 4 * ascale
+            J_t = mat.G * np.pi * r ** 4 / 2 * ascale
             for k in range(n - 2):
                 pa.append(sbase + k)
                 pb.append(sbase + k + 1)
@@ -492,20 +500,23 @@ class RopeSim:
         ref_len = per_seg("ref_length")
         hard = np.array([m.hardening for m in mats])[seg_mat]
 
-        # particle masses: half of each adjacent segment
-        m = np.zeros(len(x))
-        np.add.at(m, p0, 0.5 * seg_mass)
-        np.add.at(m, p1, 0.5 * seg_mass)
-
-        # mass scaling so that the stiffest axial mode has omega*dt = omega_dt.
-        # Tangent stiffness grows with (1 + 3 c eps^2) for strain-stiffening material.
-        EA = E * np.pi * seg_r ** 2
+        # Selective mass scaling: each segment is made just heavy enough that its own axial
+        # mode has omega*dt = omega_dt (tangent stiffness grows with (1 + 3 c eps^2) for
+        # strain-stiffening material). A single global factor set by the stiffest fiber
+        # (e.g. a polyester sheath) would make soft fibers (rubber) so heavy that their wave
+        # speed drops below the pull speed and the strain piles up at the clamp.
+        EA = E * np.array(seg_area)
         k_max = EA / L * (1 + 3 * stiff * brk_mean ** 2)
-        omega = np.sqrt(k_max / (0.5 * seg_mass)).max()
-        scale = max(1.0, (omega * cfg.dt / cfg.omega_dt) ** 2)
-        self.mass_scale = scale
-        m *= scale
-        I_seg = seg_mass * scale * (seg_r ** 2 / 4 + L ** 2 / 12)
+        omega_s = np.sqrt(k_max / (0.5 * seg_mass))
+        seg_scale = np.maximum(1.0, (omega_s * cfg.dt / cfg.omega_dt) ** 2)
+        self.mass_scale = float(seg_scale.max())
+        self.seg_mass_scale = seg_scale
+        # axial wave speed with the scaled masses (small-strain stiffness)
+        self.min_wave_speed = float(np.min(L * np.sqrt(EA / L / (seg_mass * seg_scale))))
+        m = np.zeros(len(x))
+        np.add.at(m, p0, 0.5 * seg_mass * seg_scale)
+        np.add.at(m, p1, 0.5 * seg_mass * seg_scale)
+        I_seg = seg_mass * seg_scale * (seg_r ** 2 / 4 + L ** 2 / 12)
 
         w = np.where(flag == 0, 1.0 / m, 0.0)
         clamped_seg = (flag[p0] != 0) & (flag[p1] != 0) & (flag[p0] == flag[p1])

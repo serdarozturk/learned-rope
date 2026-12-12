@@ -22,13 +22,44 @@ class RopeSpec:
     radii: list = field(default_factory=list)
     strand: list = field(default_factory=list)     # strand id per fiber (for colouring)
     materials: list = field(default_factory=list)  # Material per fiber
+    area_scale: list = field(default_factory=list)  # load-bearing area / (pi r^2) per fiber
     max_strain: float | None = None                # tensile test limit (default 6x break strain)
 
-    def add(self, pts, r, strand, material: Material | None = None):
+    def add(self, pts, r, strand, material: Material | None = None, area_scale=1.0):
         self.fibers.append(np.asarray(pts, dtype=np.float64))
         self.radii.append(float(r))
         self.strand.append(int(strand))
         self.materials.append(material or self.material)
+        self.area_scale.append(float(area_scale))
+
+    def linear_mass(self, fibers=None):
+        """Mass per metre of rope (kg/m), optionally for a subset of fiber indices."""
+        idx = range(len(self.fibers)) if fibers is None else fibers
+        m = 0.0
+        for i in idx:
+            path = np.sum(np.linalg.norm(np.diff(self.fibers[i], axis=0), axis=1))
+            m += self.materials[i].density * np.pi * self.radii[i] ** 2 * self.area_scale[i] * path
+        return m / self.length
+
+    def match_mass(self, target, fibers=None):
+        """Scale the load-bearing area of `fibers` so the rope's mass per metre equals `target`.
+
+        A simulated yarn is a solid circle in contact; a real yarn bundle packs differently,
+        so the cross-section that carries load (and mass) is fitted to the datasheet weight.
+        Returns the applied factor.
+        """
+        idx = list(range(len(self.fibers))) if fibers is None else list(fibers)
+        rest = [i for i in range(len(self.fibers)) if i not in idx]
+        own = self.linear_mass(idx)
+        other = self.linear_mass(rest) if rest else 0.0
+        k = (target - other) / own
+        for i in idx:
+            self.area_scale[i] *= k
+        return k
+
+    def diameter(self):
+        r_out = max(np.max(np.linalg.norm(f[:, :2], axis=1)) + r for f, r in zip(self.fibers, self.radii))
+        return 2 * r_out
 
 
 def _z(n, length):
@@ -81,15 +112,17 @@ def three_strand(length=0.06, seg=1.2e-3, r=0.4e-3, rope_lay=0.022, strand_lay=0
     return spec
 
 
-def braided(length=0.06, seg=1.2e-3, r=0.45e-3, r_core=0.45e-3, lay=0.03, carriers=4):
-    """Kernmantle-like: 7-yarn parallel core inside a 1-over-1 braided sheath (2 x carriers)."""
+def braided(length=0.06, seg=1.2e-3, r=0.45e-3, r_core=0.45e-3, lay=0.03, carriers=4,
+            core_lay=None, core_material=None, cover_material=None):
+    """Kernmantle-like: 7-yarn twisted core inside a 1-over-1 braided sheath (2 x carriers)."""
     spec = RopeSpec("braid_polyester", POLYESTER, length)
     n = int(round(length / seg)) + 1
     z = _z(n, length)
-    spec.add(np.stack([np.zeros(n), np.zeros(n), z], -1), r_core, 0)
+    core_lay = core_lay or 10 * lay
+    spec.add(np.stack([np.zeros(n), np.zeros(n), z], -1), r_core, 0, core_material)
     for k in range(6):
-        spec.add(_helix(z, 2 * r_core * GAP, 10 * lay, k * np.pi / 3, +1), r_core, 0)
-    _braid_sheath(spec, z, 3 * r_core * GAP, r, lay, carriers, first_strand=1)
+        spec.add(_helix(z, 2 * r_core * GAP, core_lay, k * np.pi / 3, +1), r_core, 0, core_material)
+    _braid_sheath(spec, z, 3 * r_core * GAP, r, lay, carriers, first_strand=1, material=cover_material)
     return spec
 
 
@@ -117,7 +150,8 @@ def _braid_sheath(spec, z, core_outer, r, lay, carriers, first_strand, material=
         spec.add(np.stack([rr * np.cos(phi), rr * np.sin(phi), z], -1), r, first_strand + 1, material)
 
 
-def elastic_cord(length=0.06, seg=1.0e-3, r=0.7e-3, lay=0.08, sheath_lay=0.009, sheath=True, core=True):
+def elastic_cord(length=0.06, seg=1.0e-3, r=0.7e-3, lay=0.08, sheath_lay=0.009, sheath=True, core=True,
+                 sheath_r=0.3e-3, core_material=None, sheath_material=None):
     """Bungee: 7 rubber strands inside a steep polyester braid.
 
     The braid yarns are ~2x longer than the cord, so the sheath is slack at first and locks
@@ -127,12 +161,15 @@ def elastic_cord(length=0.06, seg=1.0e-3, r=0.7e-3, lay=0.08, sheath_lay=0.009, 
     spec = RopeSpec("elastic_cord_rubber", RUBBER, length, max_strain=3.0)
     n = int(round(length / seg)) + 1
     z = _z(n, length)
+    if core_material is not None:
+        spec.material = core_material
     if core:
         spec.add(np.stack([np.zeros(n), np.zeros(n), z], -1), r, 0)
         for k in range(6):
             spec.add(_helix(z, 2 * r * GAP, lay, k * np.pi / 3, +1), r, 0)
     if sheath:
-        _braid_sheath(spec, z, 3 * r * GAP, 0.3e-3, sheath_lay, 4, first_strand=1, material=POLYESTER)
+        _braid_sheath(spec, z, 3 * r * GAP, sheath_r, sheath_lay, 4, first_strand=1,
+                      material=sheath_material or POLYESTER)
     return spec
 
 

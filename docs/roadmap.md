@@ -1,0 +1,123 @@
+# Roadmap and scope
+
+## How the system is split
+
+1. **Learned material model (the ML part).** Learns how a short piece of rope (about one rope
+   diameter long) responds to its local state: stretch, bending, twist, contact with an
+   obstacle, loading rate, and its history (plastic strain, broken fibers). Outputs forces /
+   energy, damage growth and break probability. Trained on synthetic data from the
+   fiber-level reference simulator (`ml/rope_sim`).
+2. **Real-time rod solver (browser, WebGPU).** Handles everything global: gravity, masses,
+   swinging, throwing, collisions with poles and the ground, friction, vehicles, jumpers.
+   Each segment asks the learned model how it responds.
+
+Rule: a **local** behaviour (bending over a bar, cut fibers, rate effects, knots) is only
+known to the model if it is in the training data; the model does not discover it. **Global**
+scenarios (bungee, towing, wrapping around a pole) are not trained; they emerge from the
+solver if the local behaviour is right, and they are used for **validation**.
+
+## Scenarios
+
+| Scenario | Where it comes from | In the training data? | Status |
+| --- | --- | --- | --- |
+| Tensile test to failure | local | yes | done (phase 1) |
+| Rope bent over a bar / edge / sheave at different radii and wrap angles (strength loss with D/d, contact pressure) | local | **yes**: cylinder radius x wrap angle x tension | todo |
+| A few fibers/wires cut (residual strength, where it breaks next) | local, damage state | **yes**: pre-cut fibers at varied fractions and positions | sim supports it, no data yet |
+| Twist / torque (unlaying of twisted ropes under load) | local | yes | todo |
+| Cyclic loading, hysteresis (energy loss; bungee oscillation decay) | local, history | **yes** | todo: needs unloading + rubber/nylon hysteresis model |
+| Fast / shock loading (snatch when towing, bungee catch) | local, rate | **yes** | todo: reference sim with real masses + rate-dependent material |
+| Rope wrapped around a pole holds or slips (capstan friction) | global solver + local friction | partly: effective rope-on-surface friction | todo: rigid obstacles in the web solver |
+| Throwing a rope at a pole: wraps or falls back, depending on weight and speed | global | no | phase 4 demo |
+| Bungee jump with different body masses | global + hysteresis + rate | no (validation) | phase 4 demo |
+| Vehicle towing another vehicle; does the rope survive | global + rate + damage | no (validation) | phase 4 demo |
+| Dragging, hanging weights, interactive grab | global | no | phase 4 demo |
+| Wind / water drag | global external force | no | optional |
+
+**External forces vs material effects.** Forces acting on the rope from outside (gravity,
+wind and water drag, buoyancy, contact with bodies) belong to the solver: the material model
+never sees them, only the strain and bending they cause. Effects that change the material
+itself (loading rate, wetness, temperature) belong to the training data as inputs.
+Wind drag: per segment, from the velocity relative to the air and the rope diameter
+(cylinder drag). Wind-induced cable vibration ("singing") is out of scope.
+
+Out of scope for now (can be added later): fatigue over many cycles, abrasion and wear,
+UV/ageing, temperature, wet strength loss, long-term creep, knots (40-60 % strength loss;
+a local scenario that could be added as training data), splices and terminations.
+**Not a safety tool**: results must not be used to decide whether a real rope, bungee or
+tow is safe.
+
+## Decisions to make before generating the dataset
+
+These fix the data format; changing them later means regenerating data and retraining.
+
+1. **Coarse segment length** of the learned model: about one rope diameter. The fiber
+   simulation is averaged (homogenised) onto these segments when recording data.
+2. **Model inputs per coarse segment**: axial strain, two bending curvatures, twist,
+   strain rate, contact (obstacle radius, normal force, wrap angle), history variables
+   (plastic strain, max past strain, broken-fiber fraction and where in the cross-section).
+3. **Model outputs**: axial force and bending/twisting moments (or an energy they derive
+   from), damage increment, break probability (strength is random: predict a
+   distribution, not a single number).
+4. **One main model for all ropes and all scenarios** (decided 2026-12-12). It is a
+   *conditioned* material model, not one model per rope or per scenario:
+   - **Rope descriptor input**: construction family (learned embedding) plus physical
+     parameters (diameter, lay angles, fiber modulus/strength, mass per metre). New products
+     of a known family are interpolated; an unseen construction is not.
+   - **Nondimensional inputs/outputs**: strain / break strain, force / break load,
+     curvature x diameter. Forces span 50 N to 10 kN and strains 0.5 % to 300 %; without
+     scaling one network would fit the large ropes and ignore the small ones.
+   - **Energy-based**: the network outputs an elastic energy; forces and moments are its
+     derivatives (autodiff). Plus a dissipation / damage law with the physical
+     constraints built in (damage only grows, dissipated energy >= 0). This keeps the
+     browser solver stable and lets one network serve very different materials.
+   - **Explicit internal state** per segment (plastic strain, damage per cross-section
+     sector, max past strain, hysteresis state): the network updates it each step. It is
+     shown in the UI (damage heatmap, where it will break).
+   - **Random strength latent** per segment, drawn when the rope is created, so breaks vary
+     from rope to rope like real ones.
+   - **Reserved input slots** for every feature on this roadmap (contact, rate, cut fibers,
+     twist, later knots), zero until their data exists. The input layout then never changes.
+   - **Shared trunk, light family heads** if one trunk underfits; still one weights file.
+   - **Curriculum with replay**: train on tensile data for all families first, then add each
+     scenario's data while keeping earlier data in the mix (fine-tuning on new data only
+     would make the model forget the old behaviour).
+   - Validation stays per family and per scenario even though the model is shared.
+5. **Rate and hysteresis** must be in the material model before the dynamic data is made.
+6. **Size budget**: the model runs per segment per substep in the browser. A 3-4 layer MLP of
+   width 64-128 is cheap on WebGPU for thousands of segments; it can be larger than NeDO's
+   48-wide network because ropes have far fewer degrees of freedom than cloth.
+
+## Where the training data comes from, and how we trust it
+
+The training set is **synthetic**, produced by our fiber-level simulator: real measurements
+of every local state do not exist and would be far too few for training. The network is
+only as good as the simulator, so trust is built in three layers:
+
+1. **Calibration** of fiber materials and each product's mass to datasheets
+   (`docs/calibration.md`): break load, elongation, load at given extension.
+2. **Validation against published experiments**, one per local phenomenon, before its data
+   is generated: bend-over-sheave strength loss vs D/d (wire rope and fibre rope
+   literature, Cordage Institute), residual strength with broken wires, hysteresis loops
+   of nylon and rubber, dynamic (shock) stiffness of nylon rope, shock cord load-extension
+   curves. These are small sets of numbers and curves from papers, standards and
+   datasheets, not big datasets.
+3. **Numerical checks**: convergence in segment length, solver iterations and pull speed;
+   different random seeds for the strength scatter.
+
+The learned model is then checked against the simulator on held-out cases and on the
+global validation scenarios (bungee drop, tow snatch, wrap around a pole) run at small
+scale with the full fiber simulation.
+
+## Order
+
+1. Phase 1c: calibration to datasheets (in progress).
+2. Phase 2a: reference simulator extensions: rigid obstacles (cylinders, edges) with
+   friction, pre-cut fibers, imposed twist, unloading and cyclic loading, real-mass
+   dynamic mode, rate-dependent and hysteretic materials.
+3. Phase 2b: validate each extension against published data (list above).
+4. Phase 2c: decide the items in "Decisions" and generate the dataset
+   (homogenised to coarse segments, many seeds and parameters).
+5. Phase 3: train the material model (PyTorch), export weights to the browser format.
+6. Phase 4: WebGPU rod solver with the learned material; interactive scenarios
+   (grab, drag, hang weights, throw at a pole, bungee, towing, cut fibers) and a
+   side-by-side comparison with the classical model.

@@ -22,6 +22,9 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=96000, substeps_
     n_frames = substeps_total // substeps_per_frame
     sim.pull_speed = max_strain * gauge / (substeps_total * cfg.dt)
     sim.pull_gauge = gauge
+    if sim.pull_speed > 0.1 * sim.min_wave_speed:
+        print(f"  WARNING: pull speed {sim.pull_speed:.3g} m/s is not << slowest wave speed "
+              f"{sim.min_wave_speed:.3g} m/s; the test is not quasi-static")
 
     frames = dict(strain=[], force=[], n_broken=[], n_contacts=[], x=[], tension=[], broken=[], eps_p=[])
     peak, below = 0.0, 0
@@ -39,7 +42,10 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=96000, substeps_
         frames["broken"].append(broken.astype(np.uint8))
         frames["eps_p"].append(sim.eps_p.numpy().astype(np.float32))
         peak = max(peak, force)
-        below = below + 1 if (peak > 0 and force < 0.05 * peak) else 0
+        # only count as failed once fibers have actually broken (start-up transients can
+        # briefly exceed the force of soft ropes)
+        failed = int(broken.sum()) > 0 and peak > 0 and force < 0.05 * peak
+        below = below + 1 if failed else 0
         if verbose and f % 25 == 0:
             print(f"  frame {f:4d} strain {disp / gauge:7.4f} force {force:10.2f} N "
                   f"broken {int(broken.sum()):4d} contacts {frames['n_contacts'][-1]:5d}")
