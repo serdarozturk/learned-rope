@@ -8,21 +8,22 @@ from .solver import RopeSim, SimConfig
 
 
 def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=96000, substeps_per_frame=100,
-                seed=0, verbose=True):
+                seed=0, iterations=1, verbose=True):
     """Pull until the rope has fully failed (force < 2% of peak) or max_strain is reached.
 
     Helical fibers can straighten after the core breaks, so ropes keep carrying load
     well past the fiber break strain; max_strain leaves room for that.
     """
-    cfg = SimConfig(seed=seed)
+    cfg = SimConfig(seed=seed, iterations=iterations)
     sim = RopeSim(spec, cfg)
     gauge = spec.length - 2 * cfg.clamp_len
     if max_strain is None:
-        max_strain = 6.0 * spec.material.break_strain
+        max_strain = spec.max_strain or 6.0 * spec.material.break_strain
     n_frames = substeps_total // substeps_per_frame
     sim.pull_speed = max_strain * gauge / (substeps_total * cfg.dt)
+    sim.pull_gauge = gauge
 
-    frames = dict(strain=[], force=[], n_broken=[], n_contacts=[], x=[], tension=[], broken=[])
+    frames = dict(strain=[], force=[], n_broken=[], n_contacts=[], x=[], tension=[], broken=[], eps_p=[])
     peak, below = 0.0, 0
     t0 = time.time()
     for f in range(n_frames):
@@ -36,8 +37,9 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=96000, substeps_
         frames["x"].append(sim.x.numpy().astype(np.float32))
         frames["tension"].append(sim.tension.numpy().astype(np.float32))
         frames["broken"].append(broken.astype(np.uint8))
+        frames["eps_p"].append(sim.eps_p.numpy().astype(np.float32))
         peak = max(peak, force)
-        below = below + 1 if (peak > 0 and force < 0.02 * peak) else 0
+        below = below + 1 if (peak > 0 and force < 0.05 * peak) else 0
         if verbose and f % 25 == 0:
             print(f"  frame {f:4d} strain {disp / gauge:7.4f} force {force:10.2f} N "
                   f"broken {int(broken.sum()):4d} contacts {frames['n_contacts'][-1]:5d}")
@@ -50,6 +52,7 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=96000, substeps_
         name=spec.name, material=spec.material.name, gauge=gauge, mass_scale=sim.mass_scale,
         p0=sim.np_p0, p1=sim.np_p1, fiber=sim.fiber.numpy(), strand=np.array(spec.strand),
         radius=sim.radius.numpy(), break_time=sim.break_time.numpy(),
-        break_strain=sim.break_strain.numpy(), elapsed=elapsed,
+        break_strain=sim.break_strain.numpy(), seg_material=sim.seg_material,
+        material_names=np.array(sim.material_names), elapsed=elapsed,
     )
     return out

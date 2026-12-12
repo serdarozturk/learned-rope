@@ -2,6 +2,7 @@
 
   uv run python scripts/tensile.py [steel rope3 braid elastic]
 """
+import os
 import sys
 from pathlib import Path
 
@@ -25,7 +26,8 @@ def main():
     for name in names:
         spec = ROPES[name]()
         print(f"== {spec.name}: {len(spec.fibers)} fibers, material {spec.material.name}")
-        res = run_tensile(spec)
+        res = run_tensile(spec, iterations=int(os.environ.get("ROPE_ITERS", "1")),
+                          seed=int(os.environ.get("ROPE_SEED", "0")))
         np.savez_compressed(DATA / f"{name}.npz", **res)
         f = res["force"]
         i = int(np.argmax(f))

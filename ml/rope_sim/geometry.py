@@ -18,14 +18,17 @@ class RopeSpec:
     name: str
     material: Material
     length: float
-    fibers: list = field(default_factory=list)   # (n, 3) arrays
+    fibers: list = field(default_factory=list)     # (n, 3) arrays
     radii: list = field(default_factory=list)
-    strand: list = field(default_factory=list)   # strand id per fiber (for colouring)
+    strand: list = field(default_factory=list)     # strand id per fiber (for colouring)
+    materials: list = field(default_factory=list)  # Material per fiber
+    max_strain: float | None = None                # tensile test limit (default 6x break strain)
 
-    def add(self, pts, r, strand):
+    def add(self, pts, r, strand, material: Material | None = None):
         self.fibers.append(np.asarray(pts, dtype=np.float64))
         self.radii.append(float(r))
         self.strand.append(int(strand))
+        self.materials.append(material or self.material)
 
 
 def _z(n, length):
@@ -86,31 +89,50 @@ def braided(length=0.06, seg=1.2e-3, r=0.45e-3, r_core=0.45e-3, lay=0.03, carrie
     spec.add(np.stack([np.zeros(n), np.zeros(n), z], -1), r_core, 0)
     for k in range(6):
         spec.add(_helix(z, 2 * r_core * GAP, 10 * lay, k * np.pi / 3, +1), r_core, 0)
-    core_outer = 3 * r_core * GAP
+    _braid_sheath(spec, z, 3 * r_core * GAP, r, lay, carriers, first_strand=1)
+    return spec
+
+
+def _braid_sheath(spec, z, core_outer, r, lay, carriers, first_strand, material=None):
+    """1-over-1 braid of 2 x carriers yarns around a core of radius core_outer."""
     d = r * 1.15                       # radial over/under amplitude
     R = core_outer + r + d + 0.1e-3
     w = 2 * np.pi / lay
+    # Resample z: segments of about the core's length along the yarn path, and at least
+    # 8 points per over/under wave (period lay / carriers in z).
+    length = z[-1]
+    seg = z[1] - z[0]
+    path = np.sqrt(1 + (w * R) ** 2)
+    n = int(max(length * path / seg, 8 * length * carriers / lay)) + 1
+    z = np.linspace(0.0, length, n)
     # Crossings of the two carrier sets fall at carriers*w*z = pi/2 + k*pi; alternate over/under.
     wave = np.cos(carriers * w * z - np.pi / 2)
     for k in range(carriers):
         phi = 2 * np.pi * k / carriers + w * z
         rr = R + d * wave
-        spec.add(np.stack([rr * np.cos(phi), rr * np.sin(phi), z], -1), r, 1)
+        spec.add(np.stack([rr * np.cos(phi), rr * np.sin(phi), z], -1), r, first_strand, material)
     for k in range(carriers):
         phi = 2 * np.pi * k / carriers + np.pi / carriers - w * z
         rr = R - d * wave
-        spec.add(np.stack([rr * np.cos(phi), rr * np.sin(phi), z], -1), r, 2)
-    return spec
+        spec.add(np.stack([rr * np.cos(phi), rr * np.sin(phi), z], -1), r, first_strand + 1, material)
 
 
-def elastic_cord(length=0.06, seg=1.2e-3, r=0.7e-3, lay=0.08):
-    """Bungee core: 7 rubber strands with a slight twist (sheath not modelled yet)."""
-    spec = RopeSpec("elastic_cord_rubber", RUBBER, length)
+def elastic_cord(length=0.06, seg=1.0e-3, r=0.7e-3, lay=0.08, sheath_lay=0.009, sheath=True, core=True):
+    """Bungee: 7 rubber strands inside a steep polyester braid.
+
+    The braid yarns are ~2x longer than the cord, so the sheath is slack at first and locks
+    once the cord has stretched ~100 %: soft rubber stretch, then a hard stop.
+    The braid can only close down because the rubber thins as it stretches (poisson 0.5).
+    """
+    spec = RopeSpec("elastic_cord_rubber", RUBBER, length, max_strain=3.0)
     n = int(round(length / seg)) + 1
     z = _z(n, length)
-    spec.add(np.stack([np.zeros(n), np.zeros(n), z], -1), r, 0)
-    for k in range(6):
-        spec.add(_helix(z, 2 * r * GAP, lay, k * np.pi / 3, +1), r, 1 + k)
+    if core:
+        spec.add(np.stack([np.zeros(n), np.zeros(n), z], -1), r, 0)
+        for k in range(6):
+            spec.add(_helix(z, 2 * r * GAP, lay, k * np.pi / 3, +1), r, 0)
+    if sheath:
+        _braid_sheath(spec, z, 3 * r * GAP, 0.3e-3, sheath_lay, 4, first_strand=1, material=POLYESTER)
     return spec
 
 

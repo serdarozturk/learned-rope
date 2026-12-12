@@ -2,15 +2,18 @@
 
 Per fiber: particles (positions) and one orientation quaternion per segment.
 Constraints, solved with red/black Gauss-Seidel along each fiber:
-  * stretch/shear  C = (p1 - p0) - L * d3(q)       compliance L / (EA * g(eps))
+  * stretch/shear  C = (p1 - p0) - Lp * d3(q)      compliance Lp / (EA * g(e))
+    Lp = L * (1 + plastic strain); g(e) = 1 + stiffening * e^2 (e = elastic strain)
   * bend/twist     Omega = conj(qa) * qb - Omega0  compliance L / (4 EI), L / (4 GJ)
-  * fiber-fiber contact (capsules) with Coulomb friction, Jacobi + averaging
-Fibers break per segment when strain exceeds a Weibull-drawn break strain.
+  * fiber-fiber contact (capsules) with Coulomb friction, Jacobi + averaging.
+    Contact radius shrinks with stretch: r0 * (1 + eps)^-poisson.
+Materials are per fiber (see materials.py). After each substep plasticity is updated with
+a 1D return mapping (linear hardening) and segments break when the total strain exceeds a
+Weibull-drawn break strain (scaled per segment length, weakest-link).
 
 Mass scaling: for quasi-static tests (tensile, hanging load) the masses are scaled so
-that the stiffest mode satisfies omega*dt ~ 0.5. XPBD then resolves the elastic force
-from its multipliers (force = lambda / dt^2) with one iteration per substep.
-Dynamic scenarios must use real masses and a small dt instead.
+that the stiffest mode satisfies omega*dt ~ 0.5. Forces are read from the material law,
+not from the XPBD multipliers. Dynamic scenarios must use real masses and a small dt.
 """
 from dataclasses import dataclass
 
@@ -48,6 +51,12 @@ def closest_seg_seg(p1: wp.vec3, q1: wp.vec3, p2: wp.vec3, q2: wp.vec3):
     return wp.vec2(s, t)
 
 
+@wp.func
+def thinned_radius(a: wp.vec3, b: wp.vec3, L: float, r0: float, nu: float):
+    stretch = wp.max(wp.length(b - a) / L, 0.2)
+    return r0 * wp.pow(stretch, -nu)
+
+
 # ----------------------------------------------------------------------------- kernels
 
 @wp.kernel
@@ -60,7 +69,8 @@ def integrate_particles(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3),
                         x_prev: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
                         flag: wp.array(dtype=int), x_rest: wp.array(dtype=wp.vec3),
                         gravity: wp.vec3, dt: float, damp: float,
-                        t: wp.array(dtype=float), pull_speed: float, axis: wp.vec3):
+                        t: wp.array(dtype=float), pull_speed: float, axis: wp.vec3,
+                        z0: float, gauge: float):
     i = wp.tid()
     x_prev[i] = x[i]
     if flag[i] == 2:
@@ -68,7 +78,14 @@ def integrate_particles(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3),
         return
     if w[i] == 0.0:
         return
-    vi = v[i] * (1.0 - damp * dt) + gravity * dt
+    # Damp velocity relative to the homogeneous stretch of a pull test (v_ref = 0 otherwise),
+    # so that mass-scaled fibers are not dragged by a viscous force proportional to the
+    # scaled mass.
+    v_ref = wp.vec3(0.0)
+    if gauge > 0.0:
+        u = wp.clamp((wp.dot(x_rest[i], axis) - z0) / gauge, 0.0, 1.0)
+        v_ref = axis * (pull_speed * u)
+    vi = v_ref + (v[i] - v_ref) * (1.0 - damp * dt) + gravity * dt
     v[i] = vi
     x[i] = x[i] + vi * dt
 
@@ -99,7 +116,8 @@ def solve_stretch(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
                   p0: wp.array(dtype=int), p1: wp.array(dtype=int),
                   rest_len: wp.array(dtype=float), parity: wp.array(dtype=int),
                   broken: wp.array(dtype=int), compliance: wp.array(dtype=float),
-                  stiffening: float, lam: wp.array(dtype=wp.vec3), color: int, dt: float):
+                  stiffening: wp.array(dtype=float), eps_p: wp.array(dtype=float),
+                  lam: wp.array(dtype=wp.vec3), color: int, dt: float):
     s = wp.tid()
     if parity[s] != color or broken[s] != 0:
         return
@@ -108,7 +126,7 @@ def solve_stretch(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
     w0 = w[i0]
     w1 = w[i1]
     wqs = wq[s]
-    L = rest_len[s]
+    L = rest_len[s] * (1.0 + eps_p[s])
     D = w0 + w1 + 4.0 * wqs * L * L
     if D == 0.0:
         return
@@ -118,7 +136,7 @@ def solve_stretch(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
     d3 = wp.quat_rotate(qs, E3)
     C = xb - xa - d3 * L
     eps = wp.length(xb - xa) / L - 1.0
-    alpha = compliance[s] / (1.0 + stiffening * eps * eps) / (dt * dt)
+    alpha = compliance[s] * (1.0 + eps_p[s]) / (1.0 + stiffening[s] * eps * eps) / (dt * dt)
     dl = (-C - lam[s] * alpha) / (D + alpha)
     lam[s] = lam[s] + dl
     x[i0] = xa - dl * w0
@@ -184,13 +202,16 @@ def solve_contacts(grid: wp.uint64, x: wp.array(dtype=wp.vec3), x_prev: wp.array
                    w: wp.array(dtype=float), p0: wp.array(dtype=int), p1: wp.array(dtype=int),
                    fiber: wp.array(dtype=int), local: wp.array(dtype=int),
                    broken: wp.array(dtype=int), radius: wp.array(dtype=float),
-                   mid: wp.array(dtype=wp.vec3), query_r: float, mu: float,
+                   rest_len: wp.array(dtype=float), poisson: wp.array(dtype=float),
+                   mu_seg: wp.array(dtype=float),
+                   mid: wp.array(dtype=wp.vec3), query_r: float,
                    delta: wp.array(dtype=wp.vec3), count: wp.array(dtype=float),
                    n_contacts: wp.array(dtype=int)):
     i = wp.tid()
     if broken[i] != 0:
         return
     query = wp.hash_grid_query(grid, mid[i], query_r)
+    ri = thinned_radius(x[p0[i]], x[p1[i]], rest_len[i], radius[i], poisson[i])
     j = int(0)
     while wp.hash_grid_query_next(query, j):
         if j <= i:
@@ -214,9 +235,11 @@ def solve_contacts(grid: wp.uint64, x: wp.array(dtype=wp.vec3), x_prev: wp.array
         pb = xb0 * (1.0 - t) + xb1 * t
         diff = pa - pb
         dist = wp.length(diff)
-        depth = radius[i] + radius[j] - dist
+        rj = thinned_radius(xb0, xb1, rest_len[j], radius[j], poisson[j])
+        depth = ri + rj - dist
         if depth <= 0.0 or dist < 1.0e-12:
             continue
+        mu = 0.5 * (mu_seg[i] + mu_seg[j])
         n = diff / dist
         wa0 = w[a0] * (1.0 - s)
         wa1 = w[a1] * s
@@ -279,50 +302,65 @@ def update_angular(q: wp.array(dtype=wp.quat), q_prev: wp.array(dtype=wp.quat),
 
 
 @wp.kernel
-def check_breaks(x: wp.array(dtype=wp.vec3), p0: wp.array(dtype=int), p1: wp.array(dtype=int),
-                 rest_len: wp.array(dtype=float), break_strain: wp.array(dtype=float),
-                 broken: wp.array(dtype=int), break_time: wp.array(dtype=float),
-                 t: wp.array(dtype=float)):
+def plasticity_and_breaks(x: wp.array(dtype=wp.vec3), p0: wp.array(dtype=int), p1: wp.array(dtype=int),
+                          rest_len: wp.array(dtype=float), yield_strain: wp.array(dtype=float),
+                          hardening: wp.array(dtype=float), eps_p: wp.array(dtype=float),
+                          break_strain: wp.array(dtype=float),
+                          broken: wp.array(dtype=int), break_time: wp.array(dtype=float),
+                          t: wp.array(dtype=float)):
     s = wp.tid()
     if broken[s] != 0:
         return
     eps = wp.length(x[p1[s]] - x[p0[s]]) / rest_len[s] - 1.0
+    y = yield_strain[s]
+    if y > 0.0:
+        # 1D return mapping, linear hardening: elastic strain e <= y + h * eps_p
+        ep = eps_p[s]
+        h = hardening[s]
+        e = (1.0 + eps) / (1.0 + ep) - 1.0
+        f = e - y - h * ep
+        if f > 0.0:
+            eps_p[s] = ep + f / (1.0 + h)
     if eps > break_strain[s]:
         broken[s] = 1
         break_time[s] = t[0]
 
 
 @wp.func
-def elastic_force(xa: wp.vec3, xb: wp.vec3, qs: wp.quat, L: float, comp: float, stiffening: float):
+def elastic_force(xa: wp.vec3, xb: wp.vec3, qs: wp.quat, L0: float, comp: float,
+                  stiffening: float, ep: float):
     """Elastic force the segment exerts on its p0 end (= -force on p1), from the material law.
 
     Read from the strain rather than from the XPBD multipliers, which with one iteration
     per substep under-estimate the force by 1 / (1 + D / alpha~).
     """
+    L = L0 * (1.0 + ep)
     C = xb - xa - wp.quat_rotate(qs, E3) * L
-    eps = wp.length(xb - xa) / L - 1.0
-    k = (1.0 + stiffening * eps * eps) / comp
+    e = wp.length(xb - xa) / L - 1.0
+    k = (1.0 + stiffening * e * e) / (comp * (1.0 + ep))
     return C * k
 
 
 @wp.kernel
 def clamp_force(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
                 p0: wp.array(dtype=int), p1: wp.array(dtype=int), rest_len: wp.array(dtype=float),
-                compliance: wp.array(dtype=float), stiffening: float,
+                compliance: wp.array(dtype=float), stiffening: wp.array(dtype=float),
+                eps_p: wp.array(dtype=float),
                 flag: wp.array(dtype=int), broken: wp.array(dtype=int), axis: wp.vec3,
                 out: wp.array(dtype=float)):
     s = wp.tid()
     if broken[s] != 0:
         return
     if flag[p1[s]] == 2 and flag[p0[s]] != 2:
-        f = elastic_force(x[p0[s]], x[p1[s]], q[s], rest_len[s], compliance[s], stiffening)
+        f = elastic_force(x[p0[s]], x[p1[s]], q[s], rest_len[s], compliance[s], stiffening[s], eps_p[s])
         wp.atomic_add(out, 0, wp.dot(f, axis))
 
 
 @wp.kernel
 def segment_tension(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
                     p0: wp.array(dtype=int), p1: wp.array(dtype=int), rest_len: wp.array(dtype=float),
-                    compliance: wp.array(dtype=float), stiffening: float,
+                    compliance: wp.array(dtype=float), stiffening: wp.array(dtype=float),
+                    eps_p: wp.array(dtype=float),
                     broken: wp.array(dtype=int), out: wp.array(dtype=float)):
     s = wp.tid()
     if broken[s] != 0:
@@ -330,7 +368,7 @@ def segment_tension(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
         return
     xa = x[p0[s]]
     xb = x[p1[s]]
-    f = elastic_force(xa, xb, q[s], rest_len[s], compliance[s], stiffening)
+    f = elastic_force(xa, xb, q[s], rest_len[s], compliance[s], stiffening[s], eps_p[s])
     out[s] = wp.dot(f, wp.normalize(xb - xa))
 
 
@@ -392,24 +430,25 @@ class SimConfig:
     damping: float = 0.0         # velocity damping rate (1/s); 0 = derived from omega
     gravity: tuple = (0.0, 0.0, 0.0)
     clamp_len: float = 3e-3      # length of rope held by each clamp
+    iterations: int = 1          # constraint iterations per substep
     seed: int = 0
 
 
 class RopeSim:
     def __init__(self, spec: RopeSpec, cfg: SimConfig = SimConfig(), device="cuda:0"):
         self.spec, self.cfg, self.device = spec, cfg, device
-        mat = spec.material
         rng = np.random.default_rng(cfg.seed)
 
         xs, p0, p1, fib, loc, par, L, rad, qs = [], [], [], [], [], [], [], [], []
         pa, pb, ppar, prest, pcomp = [], [], [], [], []
-        flag, seg_mass, seg_r = [], [], []
+        flag, seg_mass, seg_mat = [], [], []
         base = 0
         sbase = 0
-        for f, (pts, r) in enumerate(zip(spec.fibers, spec.radii)):
+        mats = list(dict.fromkeys(spec.materials))   # unique, in order
+        for f, (pts, r, mat) in enumerate(zip(spec.fibers, spec.radii, spec.materials)):
             n = len(pts)
             xs.append(pts)
-            for i, z in enumerate(pts[:, 2]):
+            for z in pts[:, 2]:
                 flag.append(1 if z <= cfg.clamp_len + 1e-9 else (2 if z >= spec.length - cfg.clamp_len - 1e-9 else 0))
             fq = _segment_frames(pts)
             A = np.pi * r * r
@@ -424,7 +463,7 @@ class RopeSim:
                 rad.append(r)
                 qs.append(fq[k])
                 seg_mass.append(mat.density * A * l)
-                seg_r.append(r)
+                seg_mat.append(mats.index(mat))
             I_b = mat.E * np.pi * r ** 4 / 4
             J_t = mat.G * np.pi * r ** 4 / 2
             for k in range(n - 2):
@@ -432,8 +471,7 @@ class RopeSim:
                 pb.append(sbase + k + 1)
                 ppar.append(k % 2)
                 Lm = 0.5 * (L[sbase + k] + L[sbase + k + 1])
-                rest = _qmul(_qconj(fq[k]), fq[k + 1])
-                prest.append(rest)
+                prest.append(_qmul(_qconj(fq[k]), fq[k + 1]))
                 pcomp.append([Lm / (4 * I_b), Lm / (4 * I_b), Lm / (4 * J_t)])
             base += n
             sbase += n - 1
@@ -442,9 +480,17 @@ class RopeSim:
         flag = np.array(flag, dtype=np.int32)
         L = np.array(L)
         seg_mass = np.array(seg_mass)
-        seg_r = np.array(seg_r)
+        seg_r = np.array(rad)
+        seg_mat = np.array(seg_mat)
         p0 = np.array(p0, dtype=np.int32)
         p1 = np.array(p1, dtype=np.int32)
+
+        def per_seg(attr):
+            return np.array([getattr(m, attr) for m in mats], dtype=np.float64)[seg_mat]
+
+        E, stiff, brk_mean, wm = per_seg("E"), per_seg("stiffening"), per_seg("break_strain"), per_seg("weibull_m")
+        ref_len = per_seg("ref_length")
+        hard = np.array([m.hardening for m in mats])[seg_mat]
 
         # particle masses: half of each adjacent segment
         m = np.zeros(len(x))
@@ -453,8 +499,8 @@ class RopeSim:
 
         # mass scaling so that the stiffest axial mode has omega*dt = omega_dt.
         # Tangent stiffness grows with (1 + 3 c eps^2) for strain-stiffening material.
-        EA = mat.E * np.pi * seg_r ** 2
-        k_max = EA / L * (1 + 3 * mat.stiffening * mat.break_strain ** 2)
+        EA = E * np.pi * seg_r ** 2
+        k_max = EA / L * (1 + 3 * stiff * brk_mean ** 2)
         omega = np.sqrt(k_max / (0.5 * seg_mass)).max()
         scale = max(1.0, (omega * cfg.dt / cfg.omega_dt) ** 2)
         self.mass_scale = scale
@@ -465,44 +511,49 @@ class RopeSim:
         clamped_seg = (flag[p0] != 0) & (flag[p1] != 0) & (flag[p0] == flag[p1])
         wq = np.where(clamped_seg, 0.0, 1.0 / (4 * I_seg))
 
-        # break strains: Weibull per segment around the material mean
+        # Weibull break strains with the weakest-link size effect: a fiber of ref_length has
+        # mean break strain brk_mean, a segment of length L has scale * (ref_length / L)^(1/m).
         from math import gamma
-        lam_w = mat.break_strain / gamma(1 + 1 / mat.weibull_m)
-        brk = lam_w * rng.weibull(mat.weibull_m, size=len(L))
+        g = np.array([gamma(1 + 1 / v) for v in wm])
+        scale_w = brk_mean / g * (ref_len / L) ** (1 / wm)
+        brk = scale_w * rng.weibull(1.0, size=len(L)) ** (1 / wm)
         brk[clamped_seg] = 1e9  # no breaking inside the clamps
 
         self.omega_eff = cfg.omega_dt / cfg.dt
         damp = cfg.damping if cfg.damping > 0 else 0.02 * self.omega_eff
 
         d = device
+        f32 = lambda a: wp.array(np.asarray(a, dtype=np.float64), dtype=float, device=d)
+        i32 = lambda a: wp.array(np.asarray(a, dtype=np.int32), dtype=int, device=d)
         self.n_particles, self.n_segments, self.n_pairs = len(x), len(L), len(pa)
         self.x = wp.array(x, dtype=wp.vec3, device=d)
         self.x_rest = wp.array(x, dtype=wp.vec3, device=d)
         self.x_prev = wp.array(x, dtype=wp.vec3, device=d)
         self.v = wp.zeros(len(x), dtype=wp.vec3, device=d)
-        self.w = wp.array(w, dtype=float, device=d)
-        self.flag = wp.array(flag, dtype=int, device=d)
+        self.w = f32(w)
+        self.flag = i32(flag)
         self.q = wp.array(np.array(qs), dtype=wp.quat, device=d)
         self.q_prev = wp.array(np.array(qs), dtype=wp.quat, device=d)
         self.omega = wp.zeros(len(L), dtype=wp.vec3, device=d)
-        self.wq = wp.array(wq, dtype=float, device=d)
-        self.p0 = wp.array(p0, dtype=int, device=d)
-        self.p1 = wp.array(p1, dtype=int, device=d)
-        self.fiber = wp.array(np.array(fib, dtype=np.int32), dtype=int, device=d)
-        self.local = wp.array(np.array(loc, dtype=np.int32), dtype=int, device=d)
-        self.parity = wp.array(np.array(par, dtype=np.int32), dtype=int, device=d)
-        self.rest_len = wp.array(L, dtype=float, device=d)
-        self.radius = wp.array(np.array(rad), dtype=float, device=d)
-        self.compliance = wp.array(L / EA, dtype=float, device=d)
+        self.wq = f32(wq)
+        self.p0, self.p1 = i32(p0), i32(p1)
+        self.fiber, self.local, self.parity = i32(fib), i32(loc), i32(par)
+        self.rest_len = f32(L)
+        self.radius = f32(rad)
+        self.compliance = f32(L / EA)
+        self.stiffening = f32(stiff)
+        self.yield_strain = f32(per_seg("yield_strain"))
+        self.hardening = f32(hard)
+        self.poisson = f32(per_seg("poisson"))
+        self.mu = f32(per_seg("friction"))
+        self.eps_p = wp.zeros(len(L), dtype=float, device=d)
         self.lam_s = wp.zeros(len(L), dtype=wp.vec3, device=d)
-        self.pa = wp.array(np.array(pa, dtype=np.int32), dtype=int, device=d)
-        self.pb = wp.array(np.array(pb, dtype=np.int32), dtype=int, device=d)
-        self.ppar = wp.array(np.array(ppar, dtype=np.int32), dtype=int, device=d)
+        self.pa, self.pb, self.ppar = i32(pa), i32(pb), i32(ppar)
         self.prest = wp.array(np.array(prest), dtype=wp.quat, device=d)
         self.pcomp = wp.array(np.array(pcomp), dtype=wp.vec3, device=d)
         self.lam_b = wp.zeros(len(pa), dtype=wp.vec3, device=d)
         self.broken = wp.zeros(len(L), dtype=int, device=d)
-        self.break_strain = wp.array(brk, dtype=float, device=d)
+        self.break_strain = f32(brk)
         self.break_time = wp.full(len(L), -1.0, dtype=float, device=d)
         self.mid = wp.zeros(len(L), dtype=wp.vec3, device=d)
         self.seg_len = wp.zeros(len(L), dtype=float, device=d)
@@ -517,39 +568,46 @@ class RopeSim:
         self.r_max = float(np.max(rad))
         self.damp = damp
         self.gravity = wp.vec3(*cfg.gravity)
-        self.mu = mat.friction
-        self.stiffening = mat.stiffening
         self.pull_speed = 0.0
+        self.pull_gauge = 0.0   # > 0: damping relative to the homogeneous pull (tensile tests)
         self.axis = wp.vec3(0.0, 0.0, 1.0)
         self.np_p0, self.np_p1, self.np_flag = p0, p1, flag
         self.clamped_seg = clamped_seg
+        self.seg_material = seg_mat
+        self.material_names = [m.name for m in mats]
 
     # one substep
     def _substep(self, query_r):
         d, dt, ns, npt = self.device, self.cfg.dt, self.n_segments, self.n_particles
         wp.launch(advance_time, 1, inputs=[self.t, dt], device=d)
         wp.launch(integrate_particles, npt, inputs=[self.x, self.v, self.x_prev, self.w, self.flag, self.x_rest,
-                                                    self.gravity, dt, self.damp, self.t, self.pull_speed, self.axis], device=d)
+                                                    self.gravity, dt, self.damp, self.t, self.pull_speed, self.axis,
+                                                    self.cfg.clamp_len, self.pull_gauge], device=d)
         wp.launch(integrate_rotations, ns, inputs=[self.q, self.omega, self.q_prev, self.wq, dt, self.damp], device=d)
         wp.launch(zero_vec3, ns, inputs=[self.lam_s], device=d)
         wp.launch(zero_vec3, self.n_pairs, inputs=[self.lam_b], device=d)
-        for c in (0, 1):
-            wp.launch(solve_stretch, ns, inputs=[self.x, self.q, self.w, self.wq, self.p0, self.p1, self.rest_len,
-                                                 self.parity, self.broken, self.compliance, self.stiffening,
-                                                 self.lam_s, c, dt], device=d)
-        for c in (0, 1):
-            wp.launch(solve_bend_twist, self.n_pairs, inputs=[self.q, self.wq, self.pa, self.pb, self.ppar, self.broken,
-                                                              self.prest, self.pcomp, self.lam_b, c, dt], device=d)
-        wp.launch(solve_contacts, ns, inputs=[self.grid.id, self.x, self.x_prev, self.w, self.p0, self.p1, self.fiber,
-                                              self.local, self.broken, self.radius, self.mid, query_r, self.mu,
-                                              self.delta, self.count, self.n_contacts], device=d)
-        wp.launch(apply_deltas, npt, inputs=[self.x, self.delta, self.count], device=d)
+        for _ in range(self.cfg.iterations):
+            for c in (0, 1):
+                wp.launch(solve_stretch, ns, inputs=[self.x, self.q, self.w, self.wq, self.p0, self.p1, self.rest_len,
+                                                     self.parity, self.broken, self.compliance, self.stiffening,
+                                                     self.eps_p, self.lam_s, c, dt], device=d)
+            for c in (0, 1):
+                wp.launch(solve_bend_twist, self.n_pairs, inputs=[self.q, self.wq, self.pa, self.pb, self.ppar,
+                                                                  self.broken, self.prest, self.pcomp, self.lam_b,
+                                                                  c, dt], device=d)
+            wp.launch(solve_contacts, ns, inputs=[self.grid.id, self.x, self.x_prev, self.w, self.p0, self.p1,
+                                                  self.fiber, self.local, self.broken, self.radius, self.rest_len,
+                                                  self.poisson, self.mu, self.mid, query_r,
+                                                  self.delta, self.count, self.n_contacts], device=d)
+            wp.launch(apply_deltas, npt, inputs=[self.x, self.delta, self.count], device=d)
         wp.launch(update_velocities, npt, inputs=[self.x, self.x_prev, self.v, self.w, dt], device=d)
         wp.launch(update_angular, ns, inputs=[self.q, self.q_prev, self.omega, self.wq, dt], device=d)
-        wp.launch(check_breaks, ns, inputs=[self.x, self.p0, self.p1, self.rest_len, self.break_strain,
-                                            self.broken, self.break_time, self.t], device=d)
+        wp.launch(plasticity_and_breaks, ns, inputs=[self.x, self.p0, self.p1, self.rest_len, self.yield_strain,
+                                                     self.hardening, self.eps_p, self.break_strain,
+                                                     self.broken, self.break_time, self.t], device=d)
         wp.launch(clamp_force, ns, inputs=[self.x, self.q, self.p0, self.p1, self.rest_len, self.compliance,
-                                           self.stiffening, self.flag, self.broken, self.axis, self.force], device=d)
+                                           self.stiffening, self.eps_p, self.flag, self.broken, self.axis,
+                                           self.force], device=d)
 
     def frame(self, substeps):
         """Advance `substeps` substeps; returns mean clamp force over them (N)."""
@@ -563,6 +621,6 @@ class RopeSim:
         for _ in range(substeps):
             self._substep(query_r)
         wp.launch(segment_tension, self.n_segments, inputs=[self.x, self.q, self.p0, self.p1, self.rest_len,
-                                                             self.compliance, self.stiffening, self.broken,
-                                                             self.tension], device=d)
+                                                             self.compliance, self.stiffening, self.eps_p,
+                                                             self.broken, self.tension], device=d)
         return float(self.force.numpy()[0]) / substeps
