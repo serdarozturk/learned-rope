@@ -4,17 +4,17 @@
 
 ![calibration](calibration.png)
 
-### 3 mm 1x7 galvanised steel strand
+### 5 mm 1x7 galvanised guy strand, grade 1500 (CSA G12)
 
-Source: [GS Products (retail listing)](https://www.gsproducts.co.uk/3mm-1-7-galv-wire/). Weak source: retail page, construction label inconsistent (1x7 / 1x17). With 35 g/m a 1770 MPa wire bundle can only reach ~7.9 kN, so the listed load implies a higher grade.
+Source: [Super Metal Products datasheet](https://www.supermetalproducts.ca/files/Guy%20Strand%20Wire.pdf). 7 x 1.70 mm wires, 15.9 mm2 metallic area. Across all sizes and grades of the CSA table the minimum breaking load is 94-95 % of area x grade. Mass includes the zinc coating (not matched; the wire area is). Lay length assumed 14 x d. Replaces an earlier 3 mm retail listing.
 
 | Quantity | Datasheet | Simulation | Difference |
 | --- | --- | --- | --- |
-| Diameter | 3.0 mm | 2.8 mm | |
-| Mass | 35.0 g/m | 35.0 g/m | (fitted) |
-| Break load (minimum) | 8.69 kN | 6.76 kN | -22 % |
-| Peak / strain at peak (raw) | | 6.76 kN at 1.5% | |
-| Run time | | 14 s, 1456 segments | |
+| Diameter | 5.0 mm | 5.3 mm | |
+| Mass | 130.0 g/m | 126.1 g/m | (fitted) |
+| Break load (minimum) | 22.50 kN | 21.65 kN | -4 % |
+| Peak / strain at peak (raw) | | 21.65 kN at 1.2% | |
+| Run time | | 9 s, 1169 segments | |
 
 ### 6 mm 3-strand nylon
 

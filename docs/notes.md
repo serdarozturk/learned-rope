@@ -2,6 +2,39 @@
 
 Scope, scenario list and the model design decisions: [roadmap.md](roadmap.md).
 
+## Phase 1e: lay length sensitivity and steel validation (2026-12-13)
+
+**Lay length sensitivity** ([lay_sensitivity.md](lay_sensitivity.md)): all lay lengths x0.75 /
+x1 / x1.25. Stiffness-type results depend strongly on the lay: nylon bedded Krd 3.6 / 5.5 / 7.0,
+shock cord load at 100 % 42 / 59 / 113 N, nylon elongation at 50 % load 27 / 23 / 21 %. Break
+loads less so (steel -5 %, nylon -9 % / +5 %), except the braid: -27 % with the shorter lay.
+The fitted fiber parameters are therefore tied to the assumed lay lengths, and the lay must
+be a model input with a wide range in the dataset. Run-to-run spread from non-deterministic
+GPU summation is ~3 % (nylon 8.11 vs 8.34 kN with the same seed).
+
+Lay lengths in use vs ranges quoted by an AI summary of the standards (**unverified**, to be
+checked against the standard texts): guy strand 14 d (ASTM A475 <= 16 d, CSA G12 12-16 d),
+PC strand 16 d (EN 10138-3 14-18 d, ASTM A416 12-16 d), 3-strand nylon 3.3 d (2.8-3.5 d),
+8-plait 3.75 d (3.5-4.5 d). All inside. The earlier 3 mm steel strand used 7.7 d, far outside.
+
+**Steel validation** ([steel_check.md](steel_check.md)) against two primary datasheets:
+CSA G12 1x7 guy strand (Super Metal Products: wire diameter, area, mass, minimum break load
+for grades 1100/1300/1500) and Bekaert prEN 10138-3 7-wire PC strand (area, mass, min/max
+break load, 0.1 % proof load, E = 195 GPa).
+- Break loads 3-5 % below the CSA minimums; efficiency 0.90-0.92 vs 0.94-0.95 implied by the
+  table (the old 3 mm strand with 7.7 d lay gave 0.85-0.88).
+- The core wire breaks first (11 of 12 runs). At the peak the core is ~14 % more strained than
+  the outer wires, and the 95th percentile segment strain is ~45 % above the core mean: with a
+  post-yield tangent of 9 % of E, small force variations along a wire (friction load transfer)
+  become large strain variations, so a weak segment is reached early.
+- **Open issue: PC strand modulus 157 GPa vs 195 GPa (-19 %)**; the guy strand gives
+  177-193 GPa vs ~193 GPa analytic. To investigate before using steel data for training
+  (solver convergence over long, stiff wires, initial wire-core gap, secant measurement).
+- Proof / break 0.92 vs ~0.88; seed scatter of the break load < 1 % (the table min-max range
+  of 15 % covers production variation that the model does not have).
+
+The steel product used by `calibrate.py` is now the 5 mm CSA guy strand, grade 1500.
+
 ## Phase 1d: hysteresis and bedding-in (2026-12-13)
 
 Run: `cd ml && uv run python scripts/cyclic.py` (after `calibrate.py`, which provides the

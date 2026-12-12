@@ -6,7 +6,7 @@ matches its mass per metre, plus the datasheet targets with sources.
 from dataclasses import dataclass, field
 
 from . import geometry as g
-from .materials import NYLON, POLYESTER, POLYESTER_SPUN, RUBBER, STEEL
+from .materials import NYLON, POLYESTER, POLYESTER_SPUN, RUBBER, STEEL, steel_grade
 
 GAP = g.GAP
 KGF = 9.80665
@@ -33,6 +33,35 @@ def steel_1x7_3mm(length):
     # wire radius from the datasheet mass (35 g/m) rather than the nominal 3 mm
     r = 0.444e-3
     return g.steel_cable(length=length, seg=1.2e-3, r=r, lay=0.023)
+
+
+def _with_material(spec, mat):
+    spec.material = mat
+    spec.materials = [mat for _ in spec.materials]
+    return spec
+
+
+# Lay lengths of the steel strands are not in the datasheets; assumed within the usual range
+# for guy and prestressing strand (~12-18 x diameter), checked by scripts/lay_sensitivity.py.
+GUY_LAY_FACTOR = 14.0
+PC_LAY_FACTOR = 16.0
+
+
+def guy_strand_5mm(length, grade=1500):
+    """CSA G12 galvanised 1x7 guy strand, 5 mm, 7 x 1.70 mm wires (15.9 mm2 metallic area).
+    Wire area from the datasheet wire diameter; the zinc coating adds mass but no strength."""
+    spec = g.steel_cable(length=length, seg=1.5e-3, r=0.85e-3, lay=GUY_LAY_FACTOR * 5.0e-3)
+    spec.name = f"guy_strand_5mm_g{grade}"
+    return _with_material(spec, steel_grade(grade))
+
+
+def pc_strand_9_3mm(length, grade=1770):
+    """Bekaert prEN 10138-3 7-wire prestressing strand Y1770S7, 9.3 mm, 52 mm2, 406 g/m.
+    Equal wires (the real centre wire is slightly larger)."""
+    r = (52e-6 / 7 / 3.141592653589793) ** 0.5
+    spec = g.steel_cable(length=length, seg=2.0e-3, r=r, lay=PC_LAY_FACTOR * 9.3e-3)
+    spec.name = f"pc_strand_9_3mm_y{grade}"
+    return _with_material(spec, steel_grade(grade))
 
 
 def nylon_3strand_6mm(length):
@@ -76,12 +105,13 @@ def shockcord_8mm(length):
 
 
 PRODUCTS = {
-    "steel": (steel_1x7_3mm, Target(
-        "3 mm 1x7 galvanised steel strand", "GS Products (retail listing)",
-        "https://www.gsproducts.co.uk/3mm-1-7-galv-wire/",
-        diameter_mm=3.0, mass_g_per_m=35.0, min_break_kN=886 * KGF / 1000,
-        notes="Weak source: retail page, construction label inconsistent (1x7 / 1x17). With 35 g/m "
-              "a 1770 MPa wire bundle can only reach ~7.9 kN, so the listed load implies a higher grade.")),
+    "steel": (guy_strand_5mm, Target(
+        "5 mm 1x7 galvanised guy strand, grade 1500 (CSA G12)", "Super Metal Products datasheet",
+        "https://www.supermetalproducts.ca/files/Guy%20Strand%20Wire.pdf",
+        diameter_mm=5.0, mass_g_per_m=130.0, min_break_kN=22.5,
+        notes="7 x 1.70 mm wires, 15.9 mm2 metallic area. Across all sizes and grades of the CSA table the "
+              "minimum breaking load is 94-95 % of area x grade. Mass includes the zinc coating (not "
+              "matched; the wire area is). Lay length assumed 14 x d. Replaces an earlier 3 mm retail listing.")),
     "rope3": (nylon_3strand_6mm, Target(
         "6 mm 3-strand nylon", "Marlow Ropes datasheet (BS EN ISO 1140)",
         "https://shop.marlowropes.com/content/files/datasheets/defence/datasheets%20with%20iso%2014001/3%20strand%20nylon%20ma%20da%202024.pdf",

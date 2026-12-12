@@ -65,6 +65,18 @@ class Material:
 # Cold-drawn galvanised wire, grade 1770: yields ~1.55 GPa, 1.77 GPa at ~2 % total strain.
 STEEL = Material("steel", E=200e9, G=80e9, density=7850, break_strain=0.02, weibull_m=25,
                  friction=0.15, yield_strain=0.00775, tangent_ratio=0.09, poisson=0.3)
+
+
+def steel_grade(grade_mpa, name=None):
+    """Cold-drawn wire of another tensile grade, same curve shape as STEEL: yield at 0.876 of the
+    tensile strength, same post-yield tangent, break strain where the stress reaches the grade."""
+    y = STEEL.yield_strain * grade_mpa / 1770.0
+    t = STEEL.tangent_ratio
+    brk = y + (grade_mpa * 1e6 / STEEL.E - y) / t
+    from dataclasses import replace
+    return replace(STEEL, name=name or f"steel_{grade_mpa}", yield_strain=y, break_strain=brk)
+
+
 # Nylon 6.6 high-tenacity raw yarn: 0.14 GPa at 4 %, 1.08 GPa at 18.8 % (S-shaped, stiffening).
 NYLON_YARN = Material("nylon_yarn", E=3.55e9, G=1.0e9, density=1140, break_strain=0.188, weibull_m=15,
                       friction=0.25, stiffening=17.5, poisson=0.4)
