@@ -16,18 +16,18 @@ def run_cyclic(spec: RopeSpec, mbl, lo=0.004, hi=0.20, cycles=10, speed=None,
                speed_factor=1.0):
     """Cycle the clamp between loads lo*mbl and hi*mbl (N).
 
-    speed: clamp speed (m/s); default is the tensile-test speed for this rope, so results
-    are comparable with the calibration runs.
+    speed: clamp speed (m/s); default is the quasi-static speed of the tensile test
+    (tensile.QS_SPEED), so results are comparable with the calibration runs.
     """
-    cfg = SimConfig(seed=seed, iterations=iterations)
+    from .tensile import QS_CFG, QS_SPEED
+    cfg = SimConfig(seed=seed, iterations=iterations, **QS_CFG)
     sim = RopeSim(spec, cfg)
     gauge = spec.length - 2 * cfg.clamp_len
     if speed is None:
-        max_strain = spec.max_strain or 6.0 * spec.material.break_strain
-        speed = max_strain * gauge / (96000 * cfg.dt)
+        speed = QS_SPEED * sim.min_wave_speed
     speed *= speed_factor
     sim.pull_gauge = gauge
-    if speed > 0.1 * sim.min_wave_speed:
+    if speed > 2 * QS_SPEED * sim.min_wave_speed:
         print(f"  WARNING: speed {speed:.3g} m/s is not << slowest wave speed {sim.min_wave_speed:.3g} m/s")
 
     rec = dict(strain=[], force=[], cycle=[], direction=[], n_broken=[], eps_p_mean=[], dissip=[])

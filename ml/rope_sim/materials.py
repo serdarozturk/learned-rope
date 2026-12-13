@@ -114,9 +114,11 @@ NYLON_YARN = Material("nylon_yarn", E=3.55e9, G=1.0e9, density=1140, break_strai
 # it is biased by the mass-scaled dynamics.
 # Phase 2a: break strain 0.23 -> 0.245 with the bend term on (bend_factor 0.9), which also
 # reads the strands straightening under straight tension: back to the 8.3 kN of the datasheet.
+# bend_factor refitted at the quasi-static speed (2026-12-13): 0.9 -> 0.55 (notes "Bend
+# factors at QS speed"); the straight break rises ~2 %, still inside the free-length band.
 NYLON = Material("nylon", E=3.7e9, G=0.5e9, density=1140, break_strain=0.245, weibull_m=15,
                  friction=0.25, stiffening=120.0, yield_strain=0.003, tangent_ratio=0.45,
-                 poisson=0.4, slip_fraction=0.2, slip_strain=0.004, bend_factor=0.9)
+                 poisson=0.4, slip_fraction=0.2, slip_strain=0.004, bend_factor=0.55)
 NYLON_LAY33 = Material("nylon_lay33", E=5.0e9, G=0.5e9, density=1140, break_strain=0.27,
                        weibull_m=15, friction=0.25, stiffening=120.0, yield_strain=0.003,
                        tangent_ratio=0.32, poisson=0.4, slip_fraction=0.2, slip_strain=0.004)
@@ -129,12 +131,14 @@ POLYESTER_YARN = Material("polyester_yarn", E=14.6e9, G=1.5e9, density=1380, bre
 # Effective rope yarn, FITTED to the 8 mm 8-plait matt (average break 8.7 kN, 1.7 % / 2.8 %
 # elongation at 10 % / 20 % of break load, 13 % at break; Marlow datasheet): linear, softer
 # and weaker than the raw filament (0.95 GPa at 13.5 %).
+# bend_factor refitted at the quasi-static speed (2026-12-13): 0.45 -> 0.25 (the old fit
+# was made at a pull speed that overstated the strength; notes "Bend factors at QS speed").
 POLYESTER = Material("polyester", E=7.0e9, G=1.0e9, density=1380, break_strain=0.135, weibull_m=15,
-                     friction=0.2, poisson=0.4, bend_factor=0.45)
+                     friction=0.2, poisson=0.4, bend_factor=0.25)
 # Spun staple polyester (rope covers): roughly 0.45 GPa at break, weaker than filament.
 POLYESTER_SPUN = Material("polyester_spun", E=6e9, G=1.0e9, density=1380, break_strain=0.10,
                           weibull_m=10, friction=0.3, yield_strain=0.02, tangent_ratio=0.45,
-                          poisson=0.4, bend_factor=0.45)
+                          poisson=0.4, bend_factor=0.25)
 # Natural rubber thread: mild stiffening, ~500 % at break. Rate-independent hysteresis
 # (Jenkins branch, 35 % of the stiffness, slips at +-15 % strain) gives ~15 % energy loss per
 # cycle to 100 % on the 8 mm shock cord, measured from the internal dissipation (phase 1h; the

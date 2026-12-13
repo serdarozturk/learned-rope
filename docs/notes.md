@@ -239,12 +239,45 @@ eyes, so the free-length strength is compared with datasheet / splice efficiency
 No parameter was refitted: the misses are within the seed scatter (polyester) or small
 (steel). Full table in docs/calibration.md.
 
+### Bend factors at QS speed
+
+Bend and cyclic tests now use `QS_SPEED`/`QS_CFG` too (pin and clamp speed from the slowest
+wave speed). With the phase-2a bend factors the fibre ropes came out far too weak over the
+pin (nylon 0.19 / 0.29 / 0.40 / 0.60 at D/d 1 / 2 / 4 / 8): those factors were fitted at the
+old speed, whose fake strength hid part of the bend damage. Refit (2 seeds each, mean):
+
+| D/d | 1 | 2 | 4 | 8 |
+| --- | --- | --- | --- | --- |
+| Fibre rope target | 0.45-0.65 | 0.63-0.73 | ~0.77 | 0.83-0.85 |
+| Nylon, factor 0.2 / 0.45 / **0.55** / 0.6 / 0.9 | 0.90 / 0.51 / **0.37** / 0.33 / 0.19 | 0.95 / 0.77 / **0.61** / 0.57 / 0.29 | 1.01 / 0.91 / **0.74** / 0.71 / 0.40 | 1.03 / 1.04 / **0.87** / 0.83 / 0.58 |
+| Polyester, factor 0.1 / **0.25** / 0.45 | 0.72 / **0.60** / 0.39 | 0.91 / **0.75** / 0.50 | 0.94 / **0.75** / 0.53 | 0.98 / **0.93** / 0.67 |
+| Wire rope target | 0.50 | 0.65 | 0.75 | 0.83 |
+| Steel, factor 0.02 (unchanged) | 0.49 | 0.64 | 0.71 | 0.75 |
+
+* Chosen: nylon 0.55 (D/d 1 8 points under the band, the rest within 2-4 points),
+  polyester 0.25 (D/d 8 8 points high). The response to the factor is steep and nonlinear;
+  one factor does not fit both ends of the nylon curve.
+* Steel now follows the wire-rope curve shape (was too strong at D/d 1, too weak at 4).
+* Straight break with the new factors (calibration, 2 seeds): nylon 9.40 kN (band
+  8.34-9.81, 19.2 % at 50 % load), polyester 8.57 kN (band from 8.70).
+* Nylon bedding-in (Weller protocol, 25 cm): Krd 4.5-4.8 (~4.9), set 6.5 % (5.8 %), no
+  broken fibers. Shock cord loops: 16-19 % loss per cycle (~15 %).
+
+### Shock cord 6 mm: no stable load before the sheath locks (open)
+
+At the QS speed the 6 mm shock cord reads 0-10 N up to 100 % extension with swings to
+-35 N (target 27-40 N at 100 %); load only comes when the sheath locks (28 N at 120 %).
+8 mm reads 51 N (48-70), 10 mm 79 N (80-120). Same picture without the protected ends and
+with the old damping at the new speed (22.7 N at 100 %, swings to -24 N), so neither
+change alone causes it. Old result (39 N) was at the old fast speed with per-segment
+strength. Next: mean force over a window vs the fiber tension across the cord, and
+strength_length 0 (rubber core may break at a weak link).
+
 ### Open items
 
-1. Bend and cyclic tests still use their own speed (10 % of the wave speed) and the old
-   damping: apply `QS_SPEED`/`QS_CFG`, re-run the bend sweep (bend factors were fitted at
-   the old speed) and the nylon/shock-cord loops; then the cut tests of all ropes.
-   Polyester break scatter (+-9 % between two seeds) needs more seeds there.
+1. Shock cord 6 mm (above).
+2. Cut tests of all ropes at the QS speed. Polyester break scatter (+-9 % between two
+   seeds) needs more seeds there.
 2. Shape of the wire-rope bend curve (steel D/d 1 and 4).
 3. Clamp vs section 25 % apart in the cut rope at half load at speed 0.025 (not rechecked
    at 0.0125).

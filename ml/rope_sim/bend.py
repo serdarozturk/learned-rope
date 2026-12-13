@@ -54,9 +54,11 @@ class LegProbe:
 
 
 def run_bend(spec: RopeSpec, pin_radius, mu_pin=0.2, seed=0, iterations=1, max_strain=None,
-             wrap_substeps=40000, settle_substeps=4000, pull_substeps=96000,
+             wrap_substeps=40000, settle_substeps=4000, pull_substeps=None,
              substeps_per_frame=100, cut=None, verbose=True):
-    cfg = SimConfig(seed=seed, iterations=iterations)
+    """pull_substeps None: pin speed from the quasi-static rule (tensile.QS_SPEED)."""
+    from .tensile import QS_CFG, QS_SPEED
+    cfg = SimConfig(seed=seed, iterations=iterations, **QS_CFG)
     sim = RopeSim(spec, cfg)
     if cut is not None:
         cut(sim)
@@ -96,8 +98,11 @@ def run_bend(spec: RopeSpec, pin_radius, mu_pin=0.2, seed=0, iterations=1, max_s
 
     b["pulling"] = 1
     b["phi"] = 0.5 * np.pi
+    if pull_substeps is None:
+        n = max(96000, max_strain * b["s_end"] / (QS_SPEED * sim.min_wave_speed * cfg.dt))
+        pull_substeps = int(np.ceil(n / substeps_per_frame)) * substeps_per_frame
     b["pin_v"] = max_strain * b["s_end"] / (pull_substeps * cfg.dt)
-    if b["pin_v"] > 0.1 * sim.min_wave_speed:
+    if b["pin_v"] > 2 * QS_SPEED * sim.min_wave_speed:
         print(f"  WARNING: pin speed {b['pin_v']:.3g} m/s not << wave speed {sim.min_wave_speed:.3g} m/s")
     peak, below = 0.0, 0
     for f in range(pull_substeps // substeps_per_frame):

@@ -60,7 +60,8 @@ def specimen(key):
 def smoke(key, dd):
     spec, d = specimen(key)
     print(f"{spec.name}: length {spec.length:.3f} m, D/d {dd}, {len(spec.fibers)} fibers")
-    res = run_bend(spec, 0.5 * dd * d, MU, pull_substeps=int(os.environ.get("BEND_PULL", "96000")))
+    pull = os.environ.get("BEND_PULL")
+    res = run_bend(spec, 0.5 * dd * d, MU, pull_substeps=int(pull) if pull else None)
     print(f"peak pin load {res['peak']:.1f} N, elapsed {res['elapsed']:.0f} s, breaks {break_regions(res)}")
     DATA.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(DATA / f"smoke_{key}_{dd:g}.npz", **res)
@@ -88,7 +89,8 @@ def run(keys):
                       f"legs {legs[i, 0]:.0f}/{legs[i, 1]:.0f} N  pin force {-pin_y:.0f} N  "
                       f"first breaks {reg}  ({res['elapsed']:.0f} s)", flush=True)
                 rows.append(dict(seed=seed, dd=dd, peak=res["peak"], straight=F_t, eff=eff, regions=reg))
-                np.savez_compressed(DATA / f"{key}_dd{dd:g}_s{seed}.npz", **res)
+                tag = os.environ.get("BEND_TAG", "")   # keep tuning runs apart
+                np.savez_compressed(DATA / f"{key}{tag}_dd{dd:g}_s{seed}.npz", **res)
         summary[key] = dict(name=spec.name, length=spec.length, mu_pin=MU, rows=rows,
                             bend_factor=spec.material.bend_factor)
         (DATA / os.environ.get("BEND_OUT", "summary.json")).write_text(json.dumps(summary, indent=1))
@@ -127,5 +129,11 @@ if __name__ == "__main__":
     wp.init()
     if sys.argv[1] == "smoke":
         smoke(sys.argv[2], float(sys.argv[3]))
+    elif sys.argv[1] == "plot":   # merge summaries written by parallel runs (BEND_OUT)
+        merged = {}
+        for f in sys.argv[2:]:
+            merged.update(json.loads((DATA / f).read_text()))
+        (DATA / "summary.json").write_text(json.dumps(merged, indent=1))
+        plot(merged)
     else:
         run(sys.argv[2:])
