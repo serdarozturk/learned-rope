@@ -220,11 +220,31 @@ reference-field damping + internal damping 0.1 (one seed):
 * **Every calibration so far ran at 0.1 and is biased** (nylon strength ~15 % too high).
   The bend tests and cyclic tests have their own speeds and need the same check.
 
+### Recalibration at the quasi-static speed (no parameter changed)
+
+25 cm specimens, protected ends 3 cm, strength correlated over a lay length (`products._correlate`),
+break load = mean of 2 seeds. On 25 cm nylon the rule's speed and half of it differ less than
+the seed scatter (8.85 / 8.94 kN mean). Fibre-rope datasheet loads are measured with spliced
+eyes, so the free-length strength is compared with datasheet / splice efficiency 0.85-1.0
+(`products.SPLICE_EFF`; weak sources: commercial guidance 85-95 %, Milne & McLaren 2006:
+63-100 % for 3-strand polyester eye splices; knots 60-76 %).
+
+| Product | Target | Simulation | |
+| --- | --- | --- | --- |
+| Steel guy strand 5 mm | min 22.5 kN | 21.8 kN (22.0 / 21.6) | 3 % below the guaranteed minimum |
+| Nylon 6 mm | free length 8.34-9.81 kN | 9.05 kN (9.21 / 8.90) | inside; 18.6 % at 50 % load (~20 %) |
+| Polyester 8 mm | free length 8.70-10.2 kN | 8.49 kN (7.72 / 9.26) | 2 % below, seed scatter +-9 % |
+| Shock cord 8 mm | 48-70 N at 100 % | 48 N | inside (lower edge) |
+
+No parameter was refitted: the misses are within the seed scatter (polyester) or small
+(steel). Full table in docs/calibration.md.
+
 ### Open items
 
-1. Recalibration of the four products at the quasi-static speed, with protected ends and
-   correlated strength; same speed check for the bend and cyclic tests; then the cut tests
-   of all ropes.
+1. Bend and cyclic tests still use their own speed (10 % of the wave speed) and the old
+   damping: apply `QS_SPEED`/`QS_CFG`, re-run the bend sweep (bend factors were fitted at
+   the old speed) and the nylon/shock-cord loops; then the cut tests of all ropes.
+   Polyester break scatter (+-9 % between two seeds) needs more seeds there.
 2. Shape of the wire-rope bend curve (steel D/d 1 and 4).
 3. Clamp vs section 25 % apart in the cut rope at half load at speed 0.025 (not rechecked
    at 0.0125).

@@ -26,7 +26,17 @@ class Target:
     elongation_at_break: float | None = None
     # (elongation, min N, max N), for shock cord
     load_at_elongation: tuple | None = None
+    # Fibre-rope break loads are measured with spliced eyes (ISO 2307) and fail at the splice;
+    # the simulation (protected ends) gives the free-length strength = datasheet / efficiency.
+    # Efficiency band (low, high); None for steel strand (break load of the strand itself).
+    termination_eff: tuple | None = None
     notes: str = ""
+
+
+# Eye-splice efficiency of fibre ropes: 0.85-1.0. Weak: commercial guidance 85-95 % (not test
+# data); Milne & McLaren 2006 (Sports Eng. 9, 3-strand pre-stretched polyester, 4 tucks):
+# 63 % (6 mm), 83 % (12 mm), ~100 % (8 mm, reference rope from another batch).
+SPLICE_EFF = (0.85, 1.0)
 
 
 def steel_1x7_3mm(length):
@@ -41,6 +51,15 @@ def _with_material(spec, mat):
     return spec
 
 
+def _correlate(spec, length):
+    """Fiber strength varies over `length` (about a lay length) instead of per segment: a
+    weak spot of a yarn is longer than one 1-2 mm segment, and per-segment strength let a
+    short overloaded stretch next to a cut hide among stronger segments (notes, phase 2a)."""
+    spec.materials = [replace(m, strength_length=length) for m in spec.materials]
+    spec.material = replace(spec.material, strength_length=length)
+    return spec
+
+
 # Lay lengths of the steel strands are not in the datasheets; assumed within the usual range
 # for guy and prestressing strand (~12-18 x diameter), checked by scripts/lay_sensitivity.py.
 GUY_LAY_FACTOR = 14.0
@@ -52,7 +71,7 @@ def guy_strand_5mm(length, grade=1500):
     Wire area from the datasheet wire diameter; the zinc coating adds mass but no strength."""
     spec = g.steel_cable(length=length, seg=1.5e-3, r=0.85e-3, lay=GUY_LAY_FACTOR * 5.0e-3)
     spec.name = f"guy_strand_5mm_g{grade}"
-    return _with_material(spec, steel_grade(grade))
+    return _correlate(_with_material(spec, steel_grade(grade)), GUY_LAY_FACTOR * 5.0e-3)
 
 
 def pc_strand_9_3mm(length, grade=1770):
@@ -62,7 +81,7 @@ def pc_strand_9_3mm(length, grade=1770):
     r = (52e-6 / 3.141592653589793 / (6 + core_ratio ** 2)) ** 0.5
     spec = g.steel_cable(length=length, seg=2.0e-3, r=r, lay=PC_LAY_FACTOR * 9.3e-3, core_r=r * core_ratio)
     spec.name = f"pc_strand_9_3mm_y{grade}"
-    return _with_material(spec, steel_grade(grade))
+    return _correlate(_with_material(spec, steel_grade(grade)), PC_LAY_FACTOR * 9.3e-3)
 
 
 NYLON_ROPE_LAY = 4.4 * 6.0e-3   # was 0.020 (3.3 D, assumed) until phase 1g
@@ -77,7 +96,7 @@ def nylon_3strand_6mm(length):
     spec = g.three_strand(length=length, seg=1.2e-3, r=r, rope_lay=NYLON_ROPE_LAY, strand_lay=0.012)
     spec.name = "nylon_3strand_6mm"
     spec.match_mass(23e-3)
-    return spec
+    return _correlate(spec, NYLON_ROPE_LAY)
 
 
 CORE_MASS_FRACTION = 0.55   # assumption: datasheet gives only the total mass
@@ -91,7 +110,7 @@ def polyester_8plait_8mm(length):
     cover = [i for i, s in enumerate(spec.strand) if s != 0]
     spec.match_mass(40e-3 * CORE_MASS_FRACTION, core)
     spec.match_mass(40e-3, cover)
-    return spec
+    return _correlate(spec, 0.030)
 
 
 SHOCK_CORE_MASS_FRACTION = 0.75   # assumption
@@ -121,7 +140,7 @@ def shockcord(length, d_mm=8):
     cover = [i for i, s in enumerate(spec.strand) if s != 0]
     spec.match_mass(mass * SHOCK_CORE_MASS_FRACTION, core)
     spec.match_mass(mass, cover)
-    return spec
+    return _correlate(spec, 0.008 * k)   # sheath braid pitch: the sheath breaks
 
 
 def shockcord_8mm(length):
@@ -140,13 +159,14 @@ PRODUCTS = {
         "6 mm 3-strand nylon", "Marlow Ropes datasheet (BS EN ISO 1140)",
         "https://shop.marlowropes.com/content/files/datasheets/defence/datasheets%20with%20iso%2014001/3%20strand%20nylon%20ma%20da%202024.pdf",
         diameter_mm=6.0, mass_g_per_m=23.0, min_break_kN=7.36, avg_break_kN=850 * KGF / 1000,
-        elongation_at_load=[(0.5, 0.20)],
+        elongation_at_load=[(0.5, 0.20)], termination_eff=SPLICE_EFF,
         notes="'Nylon will stretch by about 20% at 50% of its breakload'.")),
     "braid": (polyester_8plait_8mm, Target(
         "8 mm polyester 8-plait matt (filament core, spun cover)", "Marlow Ropes datasheet MA-DA-006",
         "https://www.shopusa.marlowropes.com/content/files/datasheets/arboriculture/8%20plait%20matt%20ma%20da%20006.pdf",
         diameter_mm=8.0, mass_g_per_m=40.0, min_break_kN=8.0, avg_break_kN=8.7,
         elongation_at_load=[(0.1, 0.017), (0.2, 0.028)], elongation_at_break=0.13,
+        termination_eff=SPLICE_EFF,
         notes="Elongation is for a bedded-in rope. Core/cover mass split is assumed (55/45).")),
     "elastic": (shockcord_8mm, Target(
         "8 mm polyester-covered shock cord (natural rubber core)", "Marlow Ropes datasheet MA-DA-014",

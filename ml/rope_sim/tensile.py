@@ -13,7 +13,9 @@ from .solver import RopeSim, SimConfig
 # 1.25 % of the slowest wave speed the strength changes < 2 % when slowing down further and
 # the clamp force equals the fiber tension across the rope.
 QS_SPEED = 0.0125                                  # pull speed / slowest axial wave speed
-QS_CFG = dict(abs_damp_scale=0.25, rel_damp=0.1)   # damping used with it
+# damping used with it; protected ends 3 cm (a test termination that does not break first,
+# like a splice or a capstan grip; see notes "Termination: protected ends")
+QS_CFG = dict(abs_damp_scale=0.25, rel_damp=0.1, grip_len=0.03)
 
 
 def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=None, substeps_per_frame=100,
