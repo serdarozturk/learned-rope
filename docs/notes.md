@@ -2,6 +2,128 @@
 
 Scope, scenario list and the model design decisions: [roadmap.md](roadmap.md).
 
+## Phase 2a: bending over a pin, cut fibers (2026-12-13)
+
+Code: `rope_sim/bend.py`, `rope_sim/damage.py`, `scripts/bend.py`, `scripts/cut.py`; solver
+additions: rigid pin contact with Coulomb friction (`solve_pin`), clamps driven along an
+analytic wrap (`wrap_map`, `drive_wrap`, `drive_clamp_quats`), fiber curvature
+(`segment_curvature`) and a fiber bending term in the break test. Figures: `docs/bend.png`,
+`docs/cut.png`.
+
+### Bend-over-pin test
+
+The straight specimen is wrapped 180 deg around a fixed pin (diameter D, steel-like friction
+mu = 0.2) by turning both clamps along the wrap, then the pin is pulled until the U breaks.
+Efficiency = peak / (2 x straight break of the same specimen, same seed, same Weibull
+strengths). Leg tension is read on cut planes in the middle of each leg. Check: after the
+rupture the rope slides over the pin with a leg tension ratio of 1.874 = e^(0.2 pi), the
+capstan equation.
+
+**First result: no bend loss without a bending term.** With the break test on the axial
+strain only, efficiency stayed at 0.87-1.0 at every D/d (the first breaks were mostly in the
+legs, weakest link). The axial strain does not see the extra strain at the fiber surface of a
+wire bent around a pin, which is the main mechanism of the bend loss of wire rope.
+
+**Bending term (phenomenological, FITTED).** A segment also breaks when the elastic law at
+`axial elastic strain + bend_factor * r * |change of curvature|` reaches its break stress
+(`Material.bend_factor`; r = fiber radius; curvature change from the Darboux quaternion,
+the larger of the segment's two pairs). Notes on the form:
+* In strain units (first try) the term acted as a switch on steel: the flat post-yield
+  curve meant a small extra strain either did nothing or broke the wire while it was being
+  wrapped. Through the elastic law (stress) it is smooth.
+* The change of curvature also counts a helical fiber straightening under straight
+  tension. That cost 13 % of the straight break of the nylon rope and 27 % of the shock cord.
+  Counting only an increase of curvature was tried: still -7 % / -23 %, and worse D/d
+  curves. Kept the full change; the nylon break strain was refitted with it on
+  (0.23 -> 0.245, back to 8.2 kN) and the shock-cord sheath has no bending term (no bend data
+  to fit; its fine braid bends sharply as it locks onto the core).
+* Fitted: steel 0.02, nylon 0.9, polyester (filament and spun) 0.45.
+
+**Targets** (efficiency vs D/d, see also docs/literature.md):
+
+| Source | Rope | D/d 1 | 2 | 3 | 4 | 5 | 8 | Strength |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| WRTB / Horigome & Endo 2016 eq. 1, 1 - 0.5/sqrt(D/d) | wire rope | 0.50 | 0.65 | | 0.75 | | 0.83 | medium (handbook curve) |
+| Horigome & Endo 2016 fit, 1 - 0.585 (D/d)^-0.669 | HMPE, PBO braid 2 mm, measured D/d 3-50, 3 samples | (0.41, knot) | 0.63 | 0.70 | 0.77 | 0.80 | 0.85 | medium (peer reviewed) |
+| Cortland Plasma sling table (CI_TL_004, 2025), basket hitch | HMPE 12-strand | 0.65 | 0.725 | 0.75 | | 0.80 | 0.825 | medium (manufacturer design table) |
+| Hartter 2004 (OSU MSc thesis), eye over pin D/d 0.8-1.1 | HMPE 12-strand, 10 samples | >= 0.41-0.49 | | | | | | lower bound (most broke at the splice) |
+| Samson via Hartter 2004 | synthetic | ~0.50 | ~0.65 | | | | | weak ("personal contact", unpublished) |
+
+Used as targets: wire rope the WRTB curve; fibre rope a band 0.45-0.65 at D/d 1, then
+0.63-0.73 / ~0.77 / 0.83-0.85 at D/d 2 / 4 / 8. All fibre-rope sources are HMPE; polyester
+and nylon inherit them (a material uncertainty we cannot remove without their own data).
+
+**Result** (two seeds each, efficiency):
+
+| Rope | D/d 1 | 2 | 4 | 8 |
+| --- | --- | --- | --- | --- |
+| target, fibre rope | 0.45-0.65 | 0.63-0.73 | ~0.77 | 0.83-0.85 |
+| 8 mm polyester 8-plait | 0.55 / 0.58 | 0.76 / 0.77 | 0.75 / 0.76 | 0.90 / 0.85 |
+| 6 mm nylon 3-strand | 0.56 / 0.56 | 0.60 / 0.59 | 0.79 / 0.77 | (0.93 / 0.98)* |
+| target, wire rope | 0.50 | 0.65 | 0.75 | 0.83 |
+| 5 mm 1x7 steel strand | 0.68 / 0.61 | 0.68 / 0.69 | 0.65 / 0.63 | 0.85 / 0.81 |
+
+\* nylon at D/d 8: some first breaks at the clamps; the specimen (0.2 m) is too short for
+that pin, not a valid point.
+
+* Polyester: inside the band or within 0.05 of it at every D/d.
+* Nylon: in the band at D/d 1 and 4, ~0.05 low at D/d 2. One factor does not fit the
+  curve shape exactly.
+* Steel: right at D/d 2 and 8, too strong at D/d 1 (0.65 vs 0.50) and too weak at D/d 4
+  (0.64 vs 0.75). At D/d 1 one seed had its first breaks in the legs, i.e. the pin region
+  was shielded (pin friction, and the 1x7 strand is only 3 wires deep over a pin of its own
+  diameter). OPEN: the bend term is too crude for the shape of the wire-rope curve.
+* Straight calibration with the bend term on (docs/calibration.md): steel 21.97 kN (-2 %),
+  nylon 8.16 kN (-2 %, elongation at 50 % 18.5 %), polyester 9.34 kN (+7 %, unchanged),
+  shock cord 54 N at 100 % (in 48-70 N), peak 2.98 kN (was 3.19).
+* Run time ~30 s per bend test (steel, polyester), ~3.5 min for nylon at D/d 1-2.
+
+### Cut fibers
+
+Fibers are cut by marking the mid-length segment broken before the test (same specimen and
+seed as the intact test). Residual = peak / intact peak.
+
+| Case | Residual | Remaining area |
+| --- | --- | --- |
+| steel, 1 outer wire | 0.82 | 0.86 |
+| steel, 2 adjacent outer wires | 0.69 | 0.71 |
+| steel, 3 adjacent outer wires | 0.54 | 0.57 |
+| steel, centre wire | 0.86 | 0.86 |
+| nylon 3-strand (0.6 m), 1 yarn / 3 yarns / 1 strand of 3 | 1.02 / 0.99 / 0.98 | 0.95 / 0.86 / 0.67 |
+| polyester 8-plait (0.6 m), 1 / 2 cover strands | 1.01 / 1.02 | 0.92 / 0.85 |
+
+* Steel: the residual follows the lost area, slightly below it, as expected for a strand
+  with broken wires; the cut outer wire is back to 90 % of its load within 6-28 mm (a
+  fraction of the lay) through friction. The cut centre wire does not recover over the
+  0.3 m specimen.
+* Fibre ropes: NOT VALID. A whole strand of 3 cut should leave at most ~2/3 of the
+  strength; the simulation keeps ~1.0 (0.83 on a 0.2 m specimen). Likely cause: the
+  per-segment Weibull strengths (m = 15): the overloaded zone next to the cut is short, and
+  a short zone is much stronger than the whole fiber (600 segments: 1.5x on average), which
+  hides the overload. Real data for comparison: polyester rope with 1 / 3 / 5 of 9
+  sub-ropes cut kept ~83 / 45 / 27 % (BSEE, docs/literature.md), i.e. a loss larger than
+  the lost area. OPEN: needs a strength model with a correlation length along the fiber
+  (strength varying over ~a lay length, not per segment) before cut-fiber data are used.
+* The polyester cover carries little load in this model (filament core + spun cover), so
+  cover cuts hardly matter here.
+
+### Sources added
+
+Horigome & Endo 2016 (Advanced Robotics 30(3) 206-217, DOI 10.1080/01691864.2015.1102649;
+author version at T2R2), Hartter 2004 (MSc thesis, Oregon State University, "Investigation
+of synthetic rope end connections and terminations in timber harvesting applications"),
+Cortland CI_TL_004_0825 (Plasma sling ratings). The "Chou et al. 2002" figures quoted by
+Hartter are a personal communication from Samson, not a publication. prEN 10138-3:
+deflected tensile test (20 deg over a mandrel) limit "D <= 28 %" reported for 7-wire strand,
+NOT verified (draft text not accessible); a pass/fail check at most.
+
+### Open items
+
+1. Shape of the wire-rope bend curve (steel D/d 1 and 4).
+2. Fiber strength correlation length, then cut-fiber tests of fibre ropes.
+3. Longer specimen for nylon at D/d 8.
+4. The pilot learned model and the demo materials predate phase 2a (no bend term).
+
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 
 A throw-away prototype to test the chain fiber sim -> rope-level data -> training -> browser

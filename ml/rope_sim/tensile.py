@@ -8,7 +8,7 @@ from .solver import RopeSim, SimConfig
 
 
 def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=96000, substeps_per_frame=100,
-                seed=0, iterations=1, verbose=True):
+                seed=0, iterations=1, verbose=True, prepare=None):
     """Pull until the rope has fully failed (force < 2% of peak) or max_strain is reached.
 
     Helical fibers can straighten after the core breaks, so ropes keep carrying load
@@ -16,6 +16,8 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=96000, substeps_
     """
     cfg = SimConfig(seed=seed, iterations=iterations)
     sim = RopeSim(spec, cfg)
+    if prepare is not None:
+        prepare(sim)   # e.g. cut fibers before the test (damage.cut_fibers)
     gauge = spec.length - 2 * cfg.clamp_len
     if max_strain is None:
         max_strain = spec.max_strain or 6.0 * spec.material.break_strain
@@ -28,6 +30,7 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=96000, substeps_
 
     frames = dict(strain=[], force=[], n_broken=[], n_contacts=[], x=[], tension=[], broken=[], eps_p=[])
     peak, below = 0.0, 0
+    n_cut = int(sim.broken.numpy().sum())
     t0 = time.time()
     for f in range(n_frames):
         force = sim.frame(substeps_per_frame)
@@ -44,7 +47,7 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=96000, substeps_
         peak = max(peak, force)
         # only count as failed once fibers have actually broken (start-up transients can
         # briefly exceed the force of soft ropes)
-        failed = int(broken.sum()) > 0 and peak > 0 and force < 0.05 * peak
+        failed = int(broken.sum()) > n_cut and peak > 0 and force < 0.05 * peak
         below = below + 1 if failed else 0
         if verbose and f % 25 == 0:
             print(f"  frame {f:4d} strain {disp / gauge:7.4f} force {force:10.2f} N "

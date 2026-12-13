@@ -14,7 +14,7 @@ Source: [Super Metal Products datasheet](https://www.supermetalproducts.ca/files
 | Mass | 130.0 g/m | 126.0 g/m | (fitted) |
 | Break load (minimum) | 22.50 kN | 21.97 kN | -2 % |
 | Peak / strain at peak (raw) | | 21.97 kN at 1.2% | |
-| Run time | | 8 s, 1169 segments | |
+| Run time | | 7 s, 1169 segments | |
 
 ### 6 mm 3-strand nylon
 
@@ -24,11 +24,11 @@ Source: [Marlow Ropes datasheet (BS EN ISO 1140)](https://shop.marlowropes.com/c
 | --- | --- | --- | --- |
 | Diameter | 6.0 mm | 5.9 mm | |
 | Mass | 23.0 g/m | 23.0 g/m | (fitted) |
-| Break load (average) | 8.34 kN | 8.30 kN | -0 % |
+| Break load (average) | 8.34 kN | 8.16 kN | -2 % |
 | Break load (minimum) | 7.36 kN | | |
-| Elongation at 50% of break load | 20.0% | 18.0% | -2.0 pt |
-| Peak / strain at peak (raw) | | 8.30 kN at 29.5% | |
-| Run time | | 22 s, 4368 segments | |
+| Elongation at 50% of break load | 20.0% | 18.5% | -1.5 pt |
+| Peak / strain at peak (raw) | | 8.16 kN at 30.3% | |
+| Run time | | 13 s, 4368 segments | |
 
 ### 8 mm polyester 8-plait matt (filament core, spun cover)
 
@@ -38,12 +38,12 @@ Source: [Marlow Ropes datasheet MA-DA-006](https://www.shopusa.marlowropes.com/c
 | --- | --- | --- | --- |
 | Diameter | 8.0 mm | 8.8 mm | |
 | Mass | 40.0 g/m | 40.0 g/m | (fitted) |
-| Break load (average) | 8.70 kN | 9.37 kN | +8 % |
+| Break load (average) | 8.70 kN | 9.34 kN | +7 % |
 | Break load (minimum) | 8.00 kN | | |
 | Elongation at 10% of break load | 1.7% | 1.3% | -0.4 pt |
 | Elongation at 20% of break load | 2.8% | 2.9% | +0.1 pt |
-| Elongation at break | 13.0% | 12.8% | -0.2 pt |
-| Peak / strain at peak (raw) | | 9.37 kN at 13.2% | |
+| Elongation at break | 13.0% | 12.7% | -0.3 pt |
+| Peak / strain at peak (raw) | | 9.34 kN at 13.2% | |
 | Run time | | 171 s, 3584 segments | |
 
 ### 8 mm polyester-covered shock cord (natural rubber core)
@@ -55,5 +55,5 @@ Source: [Marlow Ropes datasheet MA-DA-014](https://www.shopusa.marlowropes.com/c
 | Diameter | 8.0 mm | 9.0 mm | |
 | Mass | 48.0 g/m | 48.0 g/m | (fitted) |
 | Load at 100% elongation | 48-70 N | 54 N | inside the range |
-| Peak / strain at peak (raw) | | 3.19 kN at 236.7% | |
-| Run time | | 88 s, 9750 segments | |
+| Peak / strain at peak (raw) | | 2.98 kN at 234.9% | |
+| Run time | | 87 s, 9750 segments | |

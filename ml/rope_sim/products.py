@@ -3,7 +3,7 @@
 Each product: a builder that scales the fiber-level geometry to the product's diameter and
 matches its mass per metre, plus the datasheet targets with sources.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import geometry as g
 from .materials import NYLON, POLYESTER, POLYESTER_SPUN, RUBBER, STEEL, steel_grade
@@ -95,6 +95,10 @@ def polyester_8plait_8mm(length):
 
 
 SHOCK_CORE_MASS_FRACTION = 0.75   # assumption
+# Sheath without the fibre bending term (phase 2a): the fine braid bends sharply around the
+# core as it locks, which the bending term read as damage (-27 % straight break); there are
+# no bend data for shock cord to fit it to.
+SHOCK_SHEATH = replace(POLYESTER, name="polyester_sheath", bend_factor=0.0)
 
 
 # Marlow standard shock cord (MA-DA-014): diameter mm -> (g/m, load at 100 % min N, max N)
@@ -109,7 +113,7 @@ def shockcord(length, d_mm=8):
     # sheath lay chosen so the braid locks just past 100 % extension (datasheet: nominal 100 %)
     spec = g.elastic_cord(length=length, seg=1.0e-3 * k, r=1.05e-3 * k, lay=0.08 * k,
                           sheath_lay=0.008 * k, sheath_r=0.25e-3 * k,
-                          core_material=RUBBER, sheath_material=POLYESTER)
+                          core_material=RUBBER, sheath_material=SHOCK_SHEATH)
     spec.name = f"shockcord_{d_mm:g}mm"
     spec.max_strain = 2.5
     mass = SHOCKCORD_TABLE[d_mm][0] * 1e-3

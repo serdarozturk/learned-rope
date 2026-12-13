@@ -72,19 +72,22 @@ def integrate_particles(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3),
                         flag: wp.array(dtype=int), x_rest: wp.array(dtype=wp.vec3),
                         gravity: wp.vec3, dt: float, damp: float,
                         disp: wp.array(dtype=float), pull_speed: float, axis: wp.vec3,
-                        z0: float, gauge: float):
+                        z0: float, gauge: float, vref: wp.array(dtype=wp.vec3), use_vref: int):
     i = wp.tid()
     x_prev[i] = x[i]
     if flag[i] == 2:
-        x[i] = x_rest[i] + axis * disp[0]
-        return
+        if use_vref == 0:
+            x[i] = x_rest[i] + axis * disp[0]
+        return   # else: driven by drive_wrap
     if w[i] == 0.0:
         return
     # Damp velocity relative to the homogeneous stretch of a pull test (v_ref = 0 otherwise),
     # so that mass-scaled fibers are not dragged by a viscous force proportional to the
-    # scaled mass.
+    # scaled mass. Bend tests pass their own reference velocity field.
     v_ref = wp.vec3(0.0)
-    if gauge > 0.0:
+    if use_vref != 0:
+        v_ref = vref[i]
+    elif gauge > 0.0:
         u = wp.clamp((wp.dot(x_rest[i], axis) - z0) / gauge, 0.0, 1.0)
         v_ref = axis * (pull_speed * u)
     vi = v_ref + (v[i] - v_ref) * (1.0 - damp * dt) + gravity * dt
@@ -295,6 +298,111 @@ def solve_contacts(grid: wp.uint64, x: wp.array(dtype=wp.vec3), x_prev: wp.array
         wp.atomic_add(n_contacts, 0, 1)
 
 
+@wp.func
+def wrap_map(xr: wp.vec3, phi: float, zm: float, Rc: float, cy: float):
+    """Ideal position of the rest-state material point xr when the straight rope (axis z,
+    through x = y = 0) is wrapped around a pin (axis x, centre y = cy, z = zm) by phi on
+    each side: centreline arc length is kept, cross-sections stay rigid and normal to the
+    centreline. Points within arc Rc * phi of the middle lie on the pin, the rest on
+    straight legs leaving it tangentially."""
+    side = float(1.0)
+    if xr[2] < zm:
+        side = -1.0
+    s = wp.abs(xr[2] - zm)
+    r = Rc + xr[1]
+    Y = float(0.0)
+    Z = float(0.0)
+    if s <= Rc * phi:
+        th = s / Rc
+        Y = r * wp.cos(th)
+        Z = side * r * wp.sin(th)
+    else:
+        a = s - Rc * phi
+        Y = r * wp.cos(phi) - a * wp.sin(phi)
+        Z = side * (r * wp.sin(phi) + a * wp.cos(phi))
+    return wp.vec3(xr[0], cy + Y, zm + Z)
+
+
+@wp.kernel
+def drive_wrap(x: wp.array(dtype=wp.vec3), x_rest: wp.array(dtype=wp.vec3),
+               flag: wp.array(dtype=int), vref: wp.array(dtype=wp.vec3),
+               phi: float, phi_next: float, dt: float, zm: float, Rc: float, cy: float,
+               pin_v: float, s_arc: float, s_end: float, pulling: int):
+    """Bend test kinematics. Wrap phase: clamps follow wrap_map(phi); the reference velocity
+    for damping is the ideal wrapping motion. Pull phase (pulling = 1, phi = pi/2, clamps
+    fixed): the pin moves +y at pin_v; reference velocity pin_v on the pin, falling
+    linearly to 0 at the clamps."""
+    i = wp.tid()
+    xr = x_rest[i]
+    p = wrap_map(xr, phi, zm, Rc, cy)
+    if flag[i] != 0:
+        x[i] = p
+    if pulling == 0:
+        vref[i] = (wrap_map(xr, phi_next, zm, Rc, cy) - p) / dt
+    else:
+        s = wp.abs(xr[2] - zm)
+        u = wp.clamp((s_end - s) / (s_end - s_arc), 0.0, 1.0)
+        vref[i] = wp.vec3(0.0, pin_v * u, 0.0)
+
+
+@wp.kernel
+def drive_clamp_quats(q: wp.array(dtype=wp.quat), q_rest: wp.array(dtype=wp.quat),
+                      clamped: wp.array(dtype=int), side: wp.array(dtype=float), phi: float):
+    s = wp.tid()
+    if clamped[s] != 0:
+        q[s] = wp.quat_from_axis_angle(wp.vec3(1.0, 0.0, 0.0), side[s] * phi) * q_rest[s]
+
+
+@wp.kernel
+def solve_pin(x: wp.array(dtype=wp.vec3), x_prev: wp.array(dtype=wp.vec3),
+              w: wp.array(dtype=float), p0: wp.array(dtype=int), p1: wp.array(dtype=int),
+              broken: wp.array(dtype=int), radius: wp.array(dtype=float),
+              rest_len: wp.array(dtype=float), poisson: wp.array(dtype=float),
+              centre: wp.vec3, R: float, mu: float, pin_dx: wp.vec3,
+              delta: wp.array(dtype=wp.vec3), count: wp.array(dtype=float),
+              pin_force: wp.array(dtype=wp.vec3), dissip: wp.array(dtype=float), dt: float):
+    """Rigid pin (cylinder along x) against fiber capsules, Coulomb friction relative to the
+    pin's motion. Accumulates the force on the pin (scaled-mass impulses / dt^2)."""
+    i = wp.tid()
+    if broken[i] != 0:
+        return
+    a0 = p0[i]
+    a1 = p1[i]
+    xa0 = x[a0]
+    xa1 = x[a1]
+    ax = wp.vec3(1.0, 0.0, 0.0)
+    st = closest_seg_seg(xa0, xa1, centre - ax, centre + ax)
+    s = st[0]
+    pa = xa0 * (1.0 - s) + xa1 * s
+    pb = centre - ax + ax * (2.0 * st[1])
+    diff = pa - pb
+    dist = wp.length(diff)
+    ri = thinned_radius(xa0, xa1, rest_len[i], radius[i], poisson[i])
+    depth = R + ri - dist
+    if depth <= 0.0 or dist < 1.0e-12:
+        return
+    n = diff / dist
+    wa0 = w[a0] * (1.0 - s)
+    wa1 = w[a1] * s
+    W = wa0 * (1.0 - s) + wa1 * s
+    if W == 0.0:
+        return
+    da = (xa0 - x_prev[a0]) * (1.0 - s) + (xa1 - x_prev[a1]) * s
+    rel = da - pin_dx
+    rel_t = rel - n * wp.dot(rel, n)
+    lt = wp.length(rel_t)
+    fric = rel_t
+    if lt > mu * depth:
+        fric = rel_t * (mu * depth / lt)
+        wp.atomic_add(dissip, 2, mu * depth / (W * dt * dt) * (lt - mu * depth))
+    corr = (n * depth - fric) / W
+    wp.atomic_add(delta, a0, corr * wa0)
+    wp.atomic_add(delta, a1, corr * wa1)
+    wp.atomic_add(count, a0, 1.0)
+    wp.atomic_add(count, a1, 1.0)
+    wp.atomic_add(pin_force, 0, -corr / (dt * dt))
+
+
 @wp.kernel
 def apply_deltas(x: wp.array(dtype=wp.vec3), delta: wp.array(dtype=wp.vec3),
                  count: wp.array(dtype=float)):
@@ -336,7 +444,9 @@ def plasticity_and_breaks(x: wp.array(dtype=wp.vec3), p0: wp.array(dtype=int), p
                           break_strain: wp.array(dtype=float),
                           broken: wp.array(dtype=int), break_time: wp.array(dtype=float),
                           t: wp.array(dtype=float), compliance: wp.array(dtype=float),
-                          stiffening: wp.array(dtype=float), dissip: wp.array(dtype=float)):
+                          stiffening: wp.array(dtype=float), dissip: wp.array(dtype=float),
+                          kappa: wp.array(dtype=float), radius: wp.array(dtype=float),
+                          bend_factor: wp.array(dtype=float), s_break: wp.array(dtype=float)):
     s = wp.tid()
     if broken[s] != 0:
         return
@@ -378,9 +488,55 @@ def plasticity_and_breaks(x: wp.array(dtype=wp.vec3), p0: wp.array(dtype=int), p
     # two parallel linear springs = one spring with the stiffness-weighted rest strain;
     # eps_p is that effective rest strain, used by the stretch constraint and force readout
     eps_p[s] = (1.0 - phi) * ep + phi * es
+    brk = int(0)
     if eps > break_strain[s]:
+        brk = 1
+    bf = bend_factor[s]
+    if bf > 0.0:
+        # stress criterion (in units of E): axial stress + surface bending stress reaches the
+        # segment's break stress. Without bending this is the same as the strain criterion
+        # on monotonic loading; in strain units the flat post-yield curve of steel made the
+        # bending term act as a switch (no effect, or breaking while being wrapped).
+        # surface elastic strain = axial elastic strain + bend_factor * r * kappa, through the
+        # (strain-stiffening) elastic law
+        ecn = ln / (L0 * (1.0 + eps_p[s])) - 1.0 + bf * radius[s] * kappa[s]
+        if ecn * (1.0 + stiffening[s] * ecn * ecn) > s_break[s]:
+            brk = 1
+    if brk != 0:
         broken[s] = 1
         break_time[s] = t[0]
+
+
+@wp.kernel
+def segment_curvature(q: wp.array(dtype=wp.quat), sa: wp.array(dtype=int), sb: wp.array(dtype=int),
+                      broken: wp.array(dtype=int), rest: wp.array(dtype=wp.quat),
+                      pair_len: wp.array(dtype=float), kappa: wp.array(dtype=float)):
+    """Magnitude of the bending-curvature change (1/m) at each pair of segments, from the
+    Darboux quaternion (conj(qa) qb ~ (L/2) kappa); each segment keeps the larger of its two
+    pairs (kappa must be zeroed before). The change also counts a helical fiber straightening
+    under straight tension, so the break strains of materials with a bend factor are refitted
+    with it on (phase 2a). Counting only an increase of curvature was tried: it still cost
+    7 % of the straight break of the nylon rope and fitted the D/d curves worse."""
+    k = wp.tid()
+    a = sa[k]
+    b = sb[k]
+    if broken[a] != 0 or broken[b] != 0:
+        return
+    om = wp.quat_inverse(q[a]) * q[b]
+    r = rest[k]
+    om_m = om - r
+    om_p = om + r
+    om_s = om_m
+    if wp.dot(om_p, om_p) < wp.dot(om_m, om_m):
+        om_s = om_p
+    kb = 2.0 * wp.sqrt(om_s[0] * om_s[0] + om_s[1] * om_s[1]) / pair_len[k]
+    wp.atomic_max(kappa, a, kb)
+    wp.atomic_max(kappa, b, kb)
+
+
+@wp.kernel
+def zero_float(a: wp.array(dtype=float)):
+    a[wp.tid()] = 0.0
 
 
 @wp.func
@@ -497,7 +653,7 @@ class RopeSim:
         rng = np.random.default_rng(cfg.seed)
 
         xs, p0, p1, fib, loc, par, L, rad, qs = [], [], [], [], [], [], [], [], []
-        pa, pb, ppar, prest, pcomp = [], [], [], [], []
+        pa, pb, ppar, prest, pcomp, plen = [], [], [], [], [], []
         flag, seg_mass, seg_mat = [], [], []
         base = 0
         sbase = 0
@@ -530,6 +686,7 @@ class RopeSim:
                 pb.append(sbase + k + 1)
                 ppar.append(k % 2)
                 Lm = 0.5 * (L[sbase + k] + L[sbase + k + 1])
+                plen.append(Lm)
                 prest.append(_qmul(_qconj(fq[k]), fq[k + 1]))
                 pcomp.append([Lm / (4 * I_b), Lm / (4 * I_b), Lm / (4 * J_t)])
             base += n
@@ -618,6 +775,15 @@ class RopeSim:
         self.prest = wp.array(np.array(prest), dtype=wp.quat, device=d)
         self.pcomp = wp.array(np.array(pcomp), dtype=wp.vec3, device=d)
         self.lam_b = wp.zeros(len(pa), dtype=wp.vec3, device=d)
+        self.pair_len = f32(plen)
+        self.kappa = wp.zeros(len(L), dtype=float, device=d)
+        self.bend_factor = f32(per_seg("bend_factor"))
+        # break stress of each segment (units of E) from its break strain and the monotonic law
+        y, tr, stf = per_seg("yield_strain"), per_seg("tangent_ratio"), stiff
+        b_ = np.minimum(brk, 10.0)
+        e_el = np.where((y > 0) & (b_ > y), y + tr * (b_ - y), b_)
+        self.s_break = f32(np.where(clamped_seg, 1e9, e_el * (1 + stf * e_el ** 2)))
+        self.use_bend = bool(np.any(per_seg("bend_factor") > 0))
         self.broken = wp.zeros(len(L), dtype=int, device=d)
         self.break_strain = f32(brk)
         self.break_time = wp.full(len(L), -1.0, dtype=float, device=d)
@@ -646,6 +812,55 @@ class RopeSim:
         self.clamped_seg = clamped_seg
         self.seg_material = seg_mat
         self.material_names = [m.name for m in mats]
+        self.vref = wp.zeros(len(x), dtype=wp.vec3, device=d)
+        self.use_vref = 0
+        self.bend = None   # bend-over-pin test state, see setup_bend()
+        self.pin_force = wp.zeros(1, dtype=wp.vec3, device=d)
+
+    # ------------------------------------------------------------------ bend over a pin
+    def setup_bend(self, pin_radius, mu_pin, gap=0.0):
+        """Prepare a bend test: a rigid pin (axis x) touching the rope's underside at mid
+        length. wrap_step() then wraps the rope 90 deg per side around it by turning the
+        clamps (U shape, legs along -y); pull_step() moves the pin +y with the clamps fixed."""
+        R_rope = 0.5 * self.spec.diameter()
+        Rc = pin_radius + R_rope + gap
+        zm = 0.5 * self.spec.length
+        q0 = self.q.numpy()
+        xr = self.x_rest.numpy()
+        mid_z = 0.5 * (xr[self.np_p0, 2] + xr[self.np_p1, 2])
+        d = self.device
+        self.bend = dict(R=pin_radius, mu=mu_pin, Rc=Rc, zm=zm, cy=-Rc, phi=0.0, pin_y=0.0,
+                         s_arc=Rc * np.pi / 2, s_end=zm - self.cfg.clamp_len, pin_v=0.0,
+                         pulling=0, t=0.0, phi_fn=lambda t: 0.0)
+        self.q_rest = wp.array(q0, dtype=wp.quat, device=d)
+        self.clamped_i = wp.array(self.clamped_seg.astype(np.int32), dtype=int, device=d)
+        self.seg_side = wp.array(np.where(mid_z < zm, -1.0, 1.0), dtype=float, device=d)
+        self.use_vref = 1
+        self.pull_speed = 0.0
+
+    def _drive(self, dt):
+        b = self.bend
+        if b["pulling"]:
+            phi_next = b["phi"]
+        else:
+            phi_next = b["phi_fn"](b["t"] + dt)
+        wp.launch(drive_wrap, self.n_particles,
+                  inputs=[self.x, self.x_rest, self.flag, self.vref, b["phi"], phi_next, dt, b["zm"], b["Rc"],
+                          b["cy"], b["pin_v"], b["s_arc"], b["s_end"], b["pulling"]], device=self.device)
+        wp.launch(drive_clamp_quats, self.n_segments,
+                  inputs=[self.q, self.q_rest, self.clamped_i, self.seg_side, b["phi"]], device=self.device)
+
+    def _advance_drive(self, dt):
+        b = self.bend
+        if b["pulling"]:
+            b["pin_y"] += b["pin_v"] * dt
+        else:
+            b["t"] += dt
+            b["phi"] = b["phi_fn"](b["t"])
+
+    def pin_centre(self):
+        b = self.bend
+        return wp.vec3(0.0, b["cy"] + b["pin_y"], b["zm"])
 
     # one substep
     def _substep(self, query_r):
@@ -653,8 +868,15 @@ class RopeSim:
         wp.launch(advance_time, 1, inputs=[self.t, self.disp, dt, self.pull_speed], device=d)
         wp.launch(integrate_particles, npt, inputs=[self.x, self.v, self.x_prev, self.w, self.flag, self.x_rest,
                                                     self.gravity, dt, self.damp, self.disp, self.pull_speed, self.axis,
-                                                    self.cfg.clamp_len, self.pull_gauge], device=d)
+                                                    self.cfg.clamp_len, self.pull_gauge, self.vref,
+                                                    self.use_vref], device=d)
         wp.launch(integrate_rotations, ns, inputs=[self.q, self.omega, self.q_prev, self.wq, dt, self.damp], device=d)
+        b = self.bend
+        if b is not None:
+            self._advance_drive(dt)
+            self._drive(dt)
+            pin_c = self.pin_centre()
+            pin_dx = wp.vec3(0.0, b["pin_v"] * dt if b["pulling"] else 0.0, 0.0)
         wp.launch(zero_vec3, ns, inputs=[self.lam_s], device=d)
         wp.launch(zero_vec3, self.n_pairs, inputs=[self.lam_b], device=d)
         for _ in range(self.cfg.iterations):
@@ -671,15 +893,26 @@ class RopeSim:
                                                   self.poisson, self.mu, self.mid, query_r,
                                                   self.delta, self.count, self.n_contacts,
                                                   self.dissip, dt], device=d)
+            if b is not None:
+                wp.launch(solve_pin, ns, inputs=[self.x, self.x_prev, self.w, self.p0, self.p1, self.broken,
+                                                 self.radius, self.rest_len, self.poisson, pin_c, b["R"],
+                                                 b["mu"], pin_dx, self.delta, self.count, self.pin_force,
+                                                 self.dissip, dt], device=d)
             wp.launch(apply_deltas, npt, inputs=[self.x, self.delta, self.count], device=d)
         wp.launch(update_velocities, npt, inputs=[self.x, self.x_prev, self.v, self.w, dt], device=d)
         wp.launch(update_angular, ns, inputs=[self.q, self.q_prev, self.omega, self.wq, dt], device=d)
+        if self.use_bend:
+            wp.launch(zero_float, ns, inputs=[self.kappa], device=d)
+            wp.launch(segment_curvature, self.n_pairs, inputs=[self.q, self.pa, self.pb, self.broken, self.prest,
+                                                               self.pair_len, self.kappa], device=d)
         wp.launch(plasticity_and_breaks, ns, inputs=[self.x, self.p0, self.p1, self.rest_len, self.yield_strain,
                                                      self.hardening, self.eps_set, self.slip_frac,
                                                      self.slip_strain, self.eps_slip, self.eps_p,
                                                      self.break_strain,
                                                      self.broken, self.break_time, self.t,
-                                                     self.compliance, self.stiffening, self.dissip], device=d)
+                                                     self.compliance, self.stiffening, self.dissip,
+                                                     self.kappa, self.radius, self.bend_factor,
+                                                     self.s_break], device=d)
         wp.launch(clamp_force, ns, inputs=[self.x, self.q, self.p0, self.p1, self.rest_len, self.compliance,
                                            self.stiffening, self.eps_p, self.flag, self.broken, self.axis,
                                            self.force], device=d)
@@ -701,6 +934,7 @@ class RopeSim:
         query_r = lmax + 2.0 * self.r_max + 0.5 * self.r_max
         self.grid.build(self.mid, query_r)
         self.force.zero_()
+        self.pin_force.zero_()
         self.n_contacts.zero_()
         for _ in range(substeps):
             self._substep(query_r)

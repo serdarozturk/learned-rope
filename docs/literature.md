@@ -127,6 +127,17 @@ The wire-rope curve derived from the Wire Rope Technical Board is the only well-
 | Cut length vs load | Doubling 80 → 160 kg cut length by 77.2% (8.9 mm) and 78.4% (10.0 mm); 10.0 mm +22.7% vs 8.9 mm | Edge radius not stated | [Edelrid](https://edelrid.com/ch-en/knowledge/knowledge-base/cut-resistance-of-ropes) | MFR |
 | Severed-rope accidents | 128 since 1963 (42 fatal); > 60% sharp edges, ~17% carabiners | — | [Edelrid](https://edelrid.com/ch-en/knowledge/knowledge-base/cut-resistance-of-ropes) | MFR |
 
+**Added in phase 2a** (sources read in full; see notes.md, phase 2a):
+
+| Quantity | Value | Conditions | Source | Quality |
+|---|---|---|---|---|
+| Fibre-rope efficiency vs D/d | E = 1 − 0.585 (D/d)^−0.669; ~40–50% at "D/d = 1" (a knot) | 2 mm Dyneema 8-strand and Zylon/Dyneema 16-strand, pulleys D 6–100 mm, 3 samples per point, std ~5%; break at the start of the wrap | [Horigome & Endo 2016, Advanced Robotics 30(3) 206–217](https://t2r2.star.titech.ac.jp/rrws/file/CTT100703324/ATD100000413/189.BasicStudyForDriveMechanismWithSyntheticFiberRopeInvestigationOfStrengthReductionByBendingAndTerminalFixationMethod%20second.pdf) | PR, author version |
+| Wire-rope fit used by the same paper | E_B = 1 − 0.5/√(D/d) | cites a grommet/shackle source | same | PR (secondary) |
+| HMPE basket-hitch bending efficiency, eye & eye sling | 65 / 72.5 / 75 / 80 / 82.5 / 100% at D/d 1 / 2 / 3 / 5 / 8 / 25 | 12-strand HMPE (Plasma); design table, DF 5:1, MBL per CI 1500-2 | [Cortland CI_TL_004_0825](https://cortlandinternational.com/wp-content/uploads/CI_TL_004_0825_Plasma_sling_ratings_lres.pdf) | MFR |
+| Same, endless grommet sling | 79 / 88 / 91 / 97 / 100% at D/d 1 / 2 / 3 / 5 / 8 | same | same | MFR |
+| Eye over a pin, D/d 0.8–1.1 | 83–99% of catalogue MBS for the termination; failures at the pin top in 3 of 10 | 9/16" and 5/8" 12-strand HMPE, 5 samples each; implies ≥ ~0.41–0.49 per-bend efficiency | Hartter 2004, MSc thesis, Oregon State University | Thesis |
+| "~65% at 2:1, ~50% at 1:1" | | synthetic rope | Hartter 2004 citing "Chou, R. and D. Stenvers. 2002. Personal contact" (Samson) | weak: unpublished |
+
 The notes fit the WRTB curve as roughly η ≈ 1 − 0.5/√(D/d). This is a derived fit, not a published formula. It is good at low D/d but underestimates the published 86–95% values by 2–3 points at D/d ≥ 10. Unirope states that relatively small bends, not only 180° wraps, cause considerable loss, but no wrap-angle-dependent data were found.
 
 **How we use it:** *bending over a bar*. Sweep D/d from 1 to 40 and compare the shape of the efficiency curve qualitatively for the 1x7 strand, which is expected to be more D/d sensitive than 6x19. Use the HMPE and Samson values only as lower-quality checks for synthetic ropes. Use the edge and cut-length data as a qualitative check that failure moves to the bend and scales strongly with load.

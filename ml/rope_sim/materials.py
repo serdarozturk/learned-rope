@@ -45,6 +45,11 @@ class Material:
     # exceeds `slip_strain`, giving a closed loop on every cycle (friction-like loss).
     slip_fraction: float = 0.0
     slip_strain: float = 0.0
+    # Bending at the fiber surface counted towards breaking (phase 2a): a segment also breaks
+    # when the elastic law at (axial elastic strain + bend_factor * r * |change of curvature|)
+    # reaches its break stress. 1 = elastic bending of a solid fiber; a yarn (filament bundle
+    # whose filaments slip) or a ductile wire bent plastically counts less. 0 = axial only.
+    bend_factor: float = 0.0
 
     @property
     def hardening(self) -> float:
@@ -62,9 +67,15 @@ class Material:
         return self.E * e_el * (1 + self.stiffening * e_el ** 2)
 
 
+# Bend factors (phase 2a, FITTED, phenomenological) to the efficiency of a rope bent 180 deg
+# over a pin, peak / (2 x straight break), vs D/d: wire rope 1 - 0.5/sqrt(D/d) (WRTB;
+# Horigome & Endo 2016 eq. 1); fibre rope 1 - 0.585 (D/d)^-0.669 (Horigome & Endo 2016,
+# HMPE/PBO, measured) and 65/72.5/75/80/82.5 % at D/d 1/2/3/5/8 (Cortland Plasma sling
+# table, HMPE). All fibre-rope sources are HMPE: polyester and nylon inherit them.
 # Cold-drawn galvanised wire, grade 1770: yields ~1.55 GPa, 1.77 GPa at ~2 % total strain.
 STEEL = Material("steel", E=200e9, G=80e9, density=7850, break_strain=0.02, weibull_m=25,
-                 friction=0.15, yield_strain=0.00775, tangent_ratio=0.09, poisson=0.3)
+                 friction=0.15, yield_strain=0.00775, tangent_ratio=0.09, poisson=0.3,
+                 bend_factor=0.02)
 
 
 def steel_grade(grade_mpa, name=None):
@@ -95,9 +106,11 @@ NYLON_YARN = Material("nylon_yarn", E=3.55e9, G=1.0e9, density=1140, break_strai
 # strain 0.27 -> 0.23 (docs/notes.md, phase 1g). The previous fit is NYLON_LAY33. Bedded loss
 # ~14-16 % per cycle from the internal dissipation (phase 1h); the loop area read ~0 because
 # it is biased by the mass-scaled dynamics.
-NYLON = Material("nylon", E=3.7e9, G=0.5e9, density=1140, break_strain=0.23, weibull_m=15,
+# Phase 2a: break strain 0.23 -> 0.245 with the bend term on (bend_factor 0.9), which also
+# reads the strands straightening under straight tension: back to the 8.3 kN of the datasheet.
+NYLON = Material("nylon", E=3.7e9, G=0.5e9, density=1140, break_strain=0.245, weibull_m=15,
                  friction=0.25, stiffening=120.0, yield_strain=0.003, tangent_ratio=0.45,
-                 poisson=0.4, slip_fraction=0.2, slip_strain=0.004)
+                 poisson=0.4, slip_fraction=0.2, slip_strain=0.004, bend_factor=0.9)
 NYLON_LAY33 = Material("nylon_lay33", E=5.0e9, G=0.5e9, density=1140, break_strain=0.27,
                        weibull_m=15, friction=0.25, stiffening=120.0, yield_strain=0.003,
                        tangent_ratio=0.32, poisson=0.4, slip_fraction=0.2, slip_strain=0.004)
@@ -111,11 +124,11 @@ POLYESTER_YARN = Material("polyester_yarn", E=14.6e9, G=1.5e9, density=1380, bre
 # elongation at 10 % / 20 % of break load, 13 % at break; Marlow datasheet): linear, softer
 # and weaker than the raw filament (0.95 GPa at 13.5 %).
 POLYESTER = Material("polyester", E=7.0e9, G=1.0e9, density=1380, break_strain=0.135, weibull_m=15,
-                     friction=0.2, poisson=0.4)
+                     friction=0.2, poisson=0.4, bend_factor=0.45)
 # Spun staple polyester (rope covers): roughly 0.45 GPa at break, weaker than filament.
 POLYESTER_SPUN = Material("polyester_spun", E=6e9, G=1.0e9, density=1380, break_strain=0.10,
                           weibull_m=10, friction=0.3, yield_strain=0.02, tangent_ratio=0.45,
-                          poisson=0.4)
+                          poisson=0.4, bend_factor=0.45)
 # Natural rubber thread: mild stiffening, ~500 % at break. Rate-independent hysteresis
 # (Jenkins branch, 35 % of the stiffness, slips at +-15 % strain) gives ~15 % energy loss per
 # cycle to 100 % on the 8 mm shock cord, measured from the internal dissipation (phase 1h; the
