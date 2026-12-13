@@ -1,0 +1,267 @@
+// Interactive rope preview: gravity, ground and bar contact, mouse drag / throw, hanging
+// weights, weakest-link breaking. Classic physics with the calibrated rope-level laws
+// (demo/rope/materials.ts); the learned material model replaces the law later.
+import * as THREE from 'three/webgpu';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Chain, G, weightSide } from './rope/chain';
+import { MATERIALS, RopeMaterial } from './rope/materials';
+
+const N = 81;            // nodes
+const LENGTH = 2.0;      // m
+const BEAM_Y = 3.2;   // high enough that a heavy block on a stretched nylon rope stays off the ground
+
+type Scenario = 'hang' | 'span' | 'bar' | 'free';
+const SCENARIOS: [Scenario, string][] = [
+  ['hang', 'Asılı ağırlık'],
+  ['span', 'İki direk arası'],
+  ['bar', 'Çubuk üstünden'],
+  ['free', 'Serbest (yerde)'],
+];
+
+export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLElement) {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x15171a);
+  const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.01, 100);
+  camera.position.set(2.2, 2.0, 4.8);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.target.set(0, 1.5, 0);
+  controls.update();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x404040, 1.5));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+  sun.position.set(2, 4, 3);
+  scene.add(sun);
+  const grid = new THREE.GridHelper(8, 32, 0x3a3f46, 0x262a2f);
+  scene.add(grid);
+
+  // props (shown per scenario)
+  const metal = new THREE.MeshStandardMaterial({ color: 0x59606a, metalness: 0.6, roughness: 0.45 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0x6b5236, roughness: 0.8 });
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.08, 0.08), metal);
+  beam.position.set(0, BEAM_Y + 0.04, 0);
+  const gallows = new THREE.Mesh(new THREE.BoxGeometry(0.08, BEAM_Y + 0.08, 0.08), metal);
+  gallows.position.set(-0.6, (BEAM_Y + 0.08) / 2, 0);
+  const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 16), wood);
+  const postR = postL.clone();
+  postL.position.set(-0.9, 0.8, 0); postR.position.set(0.9, 0.8, 0);
+  // bar scenario: rope anchored on the ground at ANCHOR, over the bar, weight on the other end;
+  // the friction on the bar makes the two sides differ (capstan: T_high / T_low <= e^(mu theta))
+  const BAR = { x: 0, y: 1.8, r: 0.03, z0: -0.6, z1: 0.6, mu: 0.25 };
+  const ANCHOR = [-0.5, 0.0];
+  const BAR_LENGTH = 3.0;
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(BAR.r, BAR.r, BAR.z1 - BAR.z0, 24), metal);
+  bar.rotation.x = Math.PI / 2; bar.position.set(BAR.x, BAR.y, 0);
+  const barLegs = [-0.6, 0.6].map((z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, BAR.y, 0.05), metal);
+    m.position.set(0, BAR.y / 2, z); return m;
+  });
+  const anchor = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 0.12), metal);
+  anchor.position.set(ANCHOR[0], 0.025, 0);
+  scene.add(beam, gallows, postL, postR, bar, anchor, ...barLegs);
+
+  // rope: one instanced cylinder per segment, coloured by tension / local strength
+  const segGeo = new THREE.CylinderGeometry(1, 1, 1, 10, 1, true);
+  segGeo.translate(0, 0.5, 0);
+  const ropeMat = new THREE.MeshStandardMaterial({ roughness: 0.7 });
+  const rope = new THREE.InstancedMesh(segGeo, ropeMat, N - 1);
+  rope.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(rope);
+  const weightMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ color: 0x8a8f96, metalness: 0.7, roughness: 0.35 }));
+  scene.add(weightMesh);
+  const grabMark = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xe0b060 }));
+  grabMark.visible = false;
+  scene.add(grabMark);
+
+  ui.innerHTML = `
+    <div class="row"><select id="mat"></select><select id="scn"></select><button id="reset">Sıfırla</button></div>
+    <div class="row"><span style="width:62px">Ağırlık</span>
+      <input id="kg" type="range" min="0" max="100" value="30" style="flex:1"><span id="kgv" style="width:70px;text-align:right"></span></div>
+    <div class="row" id="stats" style="display:block;line-height:1.5"></div>
+    <div class="legend"><span>gerilim / yerel dayanım:</span><span class="bar"></span><span>0 → 1</span></div>
+    <div style="font-size:11px;color:#999;margin-top:6px">İpi fareyle tutup sürükle, bırakınca fırlar. Boş yerde sürüklemek kamerayı döndürür.
+      Klasik fizik önizlemesi: malzeme eğrileri kalibre edilmiş ürünlerden, eğitilmiş model değil.</div>`;
+  const matSel = ui.querySelector<HTMLSelectElement>('#mat')!;
+  const scnSel = ui.querySelector<HTMLSelectElement>('#scn')!;
+  const kgIn = ui.querySelector<HTMLInputElement>('#kg')!;
+  const kgv = ui.querySelector<HTMLSpanElement>('#kgv')!;
+  const stats = ui.querySelector<HTMLDivElement>('#stats')!;
+  for (const m of MATERIALS) matSel.add(new Option(m.label, m.key));
+  for (const [k, l] of SCENARIOS) scnSel.add(new Option(l, k));
+
+  // weight slider: quadratic 0 .. 2500 kg
+  const sliderKg = () => Math.round(2500 * (Number(kgIn.value) / 100) ** 2);
+  let chain: Chain, mat: RopeMaterial, scenario: Scenario = 'hang';
+  let weightNode = -1, kgNow = 0, seed = 1;
+
+  function build() {
+    mat = MATERIALS.find((m) => m.key === matSel.value)!;
+    scenario = scnSel.value as Scenario;
+    const pts: number[][] = [];
+    ropeLen = scenario === 'bar' ? BAR_LENGTH : LENGTH;
+    const dl = ropeLen / (N - 1);
+    const rr = mat.diameter / 2;
+    const overBar = polyline([[ANCHOR[0], ANCHOR[1] + rr], [BAR.x - 0.01, BAR.y + BAR.r + rr],
+      [BAR.x + 0.02, BAR.y + BAR.r + rr], [BAR.x + BAR.r + rr + 0.003, BAR.y], [BAR.x + BAR.r + rr + 0.003, -10]]);
+    for (let i = 0; i < N; i++) {
+      const t = i * dl;
+      if (scenario === 'bar') { pts.push(overBar(t)); continue; }
+      if (scenario === 'hang') pts.push([0, BEAM_Y - t, 0]);
+      else if (scenario === 'span') {
+        // start already sagged (a V with the rope's own length), not straight: a straight start
+        // drops the rope ~0.4 m and the catch is an artificial shock load
+        const u = i / (N - 1), half = LENGTH / 2;
+        const sag = Math.sqrt(Math.max(half * half - 0.81, 0));
+        pts.push([-0.9 + 1.8 * u, 1.6 - sag * (1 - Math.abs(2 * u - 1)), 0]);
+      }
+      else pts.push([-LENGTH / 2 + t, mat.diameter / 2 + 0.002, 0]);
+    }
+    chain = new Chain(mat, pts, seed++);
+    if (scenario === 'hang') chain.pin(0);
+    if (scenario === 'span') { chain.pin(0); chain.pin(N - 1); }
+    if (scenario === 'bar') { chain.bars.push(BAR); chain.pin(0); }
+    weightNode = scenario === 'hang' ? N - 1 : scenario === 'span' ? (N - 1) / 2 : scenario === 'bar' ? N - 1 : -1;
+    kgNow = 0;
+    beam.visible = gallows.visible = scenario === 'hang';
+    postL.visible = postR.visible = scenario === 'span';
+    bar.visible = anchor.visible = scenario === 'bar';
+    barLegs.forEach((m) => (m.visible = scenario === 'bar'));
+    kgIn.disabled = weightNode < 0;
+    const s = mat.diameter * 1.0;   // drawn at 2x the real radius so thin ropes stay visible
+    ropeVisR = Math.max(s, 0.006);
+  }
+  let ropeVisR = 0.006, ropeLen = LENGTH;
+
+  // point at arclength t along a polyline (2D, z = 0)
+  function polyline(P: number[][]) {
+    return (t: number) => {
+      for (let j = 0; j + 1 < P.length; j++) {
+        const L = Math.hypot(P[j + 1][0] - P[j][0], P[j + 1][1] - P[j][1]);
+        if (t <= L || j + 2 === P.length) {
+          const u = t / L;
+          return [P[j][0] + (P[j + 1][0] - P[j][0]) * u, P[j][1] + (P[j + 1][1] - P[j][1]) * u, 0];
+        }
+        t -= L;
+      }
+      return [0, 0, 0];
+    };
+  }
+
+  matSel.onchange = scnSel.onchange = () => build();
+  ui.querySelector<HTMLButtonElement>('#reset')!.onclick = () => build();
+  matSel.value = 'nylon';
+  build();
+
+  // --- mouse: grab the nearest node within 24 px, drag it on a camera-facing plane
+  const ndc = new THREE.Vector2(), ray = new THREE.Raycaster(), plane = new THREE.Plane(), hit = new THREE.Vector3();
+  const el = renderer.domElement;
+  const toNdc = (e: PointerEvent) => ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  el.addEventListener('pointerdown', (e) => {
+    toNdc(e);
+    let best = -1, bestD = 24;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < chain.n; i++) {
+      v.set(chain.x[3 * i], chain.x[3 * i + 1], chain.x[3 * i + 2]).project(camera);
+      const d = Math.hypot((v.x - ndc.x) * innerWidth / 2, (v.y - ndc.y) * innerHeight / 2);
+      if (d < bestD && !chain.pinned[i]) { bestD = d; best = i; }
+    }
+    if (best < 0) return;
+    controls.enabled = false;
+    chain.grab(best);
+    const p = new THREE.Vector3(chain.x[3 * best], chain.x[3 * best + 1], chain.x[3 * best + 2]);
+    plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), p);
+    el.setPointerCapture(e.pointerId);
+  }, { capture: true });
+  el.addEventListener('pointermove', (e) => {
+    if (chain.held < 0) return;
+    toNdc(e);
+    ray.setFromCamera(ndc, camera);
+    if (ray.ray.intersectPlane(plane, hit)) chain.heldTarget = [hit.x, Math.max(hit.y, chain.radius), hit.z];
+  });
+  const up = () => { if (chain.held >= 0) { chain.release(); controls.enabled = true; } };
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+
+  const tmp = new THREE.Object3D(), col = new THREE.Color(), a = new THREE.Vector3(), b = new THREE.Vector3();
+  const yAxis = new THREE.Vector3(0, 1, 0);
+  let acc = 0;
+
+  function draw() {
+    const { x } = chain;
+    for (let k = 0; k < chain.n - 1; k++) {
+      if (chain.broken[k]) {
+        tmp.scale.set(0, 0, 0); tmp.updateMatrix(); rope.setMatrixAt(k, tmp.matrix);
+        continue;
+      }
+      a.set(x[3 * k], x[3 * k + 1], x[3 * k + 2]);
+      b.set(x[3 * k + 3], x[3 * k + 4], x[3 * k + 5]);
+      const len = a.distanceTo(b);
+      tmp.position.copy(a);
+      tmp.quaternion.setFromUnitVectors(yAxis, b.sub(a).normalize());
+      tmp.scale.set(ropeVisR, len, ropeVisR);
+      tmp.updateMatrix();
+      rope.setMatrixAt(k, tmp.matrix);
+      const r = Math.min(chain.tension[k] / chain.strength[k], 1);
+      col.setHSL((223 - 223 * r) / 360, 0.85, 0.35 + 0.25 * r);
+      rope.setColorAt(k, col);
+    }
+    rope.instanceMatrix.needsUpdate = true;
+    if (rope.instanceColor) rope.instanceColor.needsUpdate = true;
+
+    weightMesh.visible = weightNode >= 0 && kgNow > 0.05;
+    if (weightMesh.visible) {
+      const s = weightSide(kgNow);
+      weightMesh.scale.set(s, s, s);
+      weightMesh.position.set(x[3 * weightNode], x[3 * weightNode + 1], x[3 * weightNode + 2]);
+    }
+    grabMark.visible = chain.held >= 0;
+    if (grabMark.visible) grabMark.position.set(x[3 * chain.held], x[3 * chain.held + 1], x[3 * chain.held + 2]);
+  }
+
+  function updateStats() {
+    let Tmax = 0, kmax = 0;
+    for (let k = 0; k < chain.n - 1; k++) if (chain.tension[k] > Tmax) { Tmax = chain.tension[k]; kmax = k; }
+    const rest = ropeLen;
+    const L = chain.ropeLength();
+    const kN = (v: number) => (v / 1e3).toFixed(v < 1e3 ? 3 : 2);
+    const weightN = kgNow * G;
+    let html = `<b>${mat.label}</b> · kopma yükü (MBL) ${kN(mat.mbl)} kN<br>` +
+      `gerilim (en yüksek) <b>${kN(Tmax)} kN</b> (MBL'nin %${(100 * Tmax / mat.mbl).toFixed(0)}'i, segment ${kmax})` +
+      ` · tepe ${kN(chain.peak)} kN<br>` +
+      `boy ${L.toFixed(3)} m · uzama %${(100 * (L / rest - 1)).toFixed(1)}`;
+    if (scenario === 'bar') {
+      // tension on each side of the bar: anchor side (first segment), weight side (last)
+      html += `<br>çubuk: ağırlık tarafı ${kN(chain.tension[chain.n - 2])} kN · bağlı uç tarafı ${kN(chain.tension[0])} kN`;
+    }
+    if (weightNode >= 0) {
+      html += ` · ağırlık ${kgNow.toFixed(0)} kg (${kN(weightN)} kN)`;
+      if (chain.x[3 * weightNode + 1] <= chain.nodeR[weightNode] + 1e-3) html += ' · <i>yerde</i>';
+    }
+    if (chain.brokeAt >= 0) {
+      const at = (100 * (chain.brokeAt + 0.5) / (chain.n - 1)).toFixed(0);
+      const from = scenario === 'hang' ? 'üst uçtan' : 'sol uçtan';
+      html += `<br><span style="color:#f77"><b>KOPTU</b> · segment ${chain.brokeAt} (${from} ipin %${at}'inde), tepe gerilim ${kN(chain.peak)} kN</span>`;
+    }
+    stats.innerHTML = html;
+    kgv.textContent = `${sliderKg()} kg`;
+  }
+
+  return {
+    render(dt: number) {
+      // weights ramp to the slider value over ~1 s, so adding one is not a sudden drop
+      const target = weightNode >= 0 ? sliderKg() : 0;
+      if (Math.abs(target - kgNow) > 0.01) {
+        kgNow += Math.sign(target - kgNow) * Math.min(Math.abs(target - kgNow), Math.max(5, target, kgNow) * dt * 0.5);
+        chain.hang(weightNode, kgNow);
+      }
+      acc = Math.min(acc + dt, 0.1);
+      const h = 1 / 60;
+      while (acc >= h) { chain.step(h); acc -= h; }
+      draw();
+      updateStats();
+      controls.update();
+      renderer.render(scene, camera);
+    },
+    resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); },
+  };
+}

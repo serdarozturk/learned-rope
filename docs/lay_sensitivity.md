@@ -14,9 +14,9 @@ All lay lengths of a product scaled by k (k = 1 is the calibrated geometry); mas
 
 | k | break load kN | elong. at 50 % | strain at break | bedded Krd | residual after 6 cycles | loop loss |
 | --- | --- | --- | --- | --- | --- | --- |
-| 0.75 | 7.57 | 0.273 | 0.433 | 3.62 | 0.088 | 0.06 |
-| 1 | 8.34 | 0.225 | 0.353 | 5.51 | 0.086 | 0.06 |
-| 1.25 | 8.78 | 0.208 | 0.337 | 6.99 | 0.074 | 0.06 |
+| 0.75 | 7.92 | 0.225 | 0.349 | 4.59 | 0.078 | 0.09 |
+| 1 | 8.35 | 0.180 | 0.284 | 4.89 | 0.055 | 0.06 |
+| 1.25 | 8.57 | 0.166 | 0.266 | 5.45 | 0.049 | -0.08 |
 
 ## braid
 

@@ -24,11 +24,11 @@ Source: [Marlow Ropes datasheet (BS EN ISO 1140)](https://shop.marlowropes.com/c
 | --- | --- | --- | --- |
 | Diameter | 6.0 mm | 5.9 mm | |
 | Mass | 23.0 g/m | 23.0 g/m | (fitted) |
-| Break load (average) | 8.34 kN | 8.11 kN | -3 % |
+| Break load (average) | 8.34 kN | 8.60 kN | +3 % |
 | Break load (minimum) | 7.36 kN | | |
-| Elongation at 50% of break load | 20.0% | 21.9% | +1.9 pt |
-| Peak / strain at peak (raw) | | 8.11 kN at 37.1% | |
-| Run time | | 35 s, 4368 segments | |
+| Elongation at 50% of break load | 20.0% | 18.3% | -1.7 pt |
+| Peak / strain at peak (raw) | | 8.60 kN at 29.8% | |
+| Run time | | 22 s, 4368 segments | |
 
 ### 8 mm polyester 8-plait matt (filament core, spun cover)
 

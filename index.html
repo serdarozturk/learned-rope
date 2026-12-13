@@ -8,7 +8,9 @@
     html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 13px system-ui, sans-serif; overflow: hidden; }
     canvas { display: block; }
     #hud { position: fixed; top: 10px; left: 10px; background: #0009; padding: 6px 10px; border-radius: 6px; }
-    #panel { position: fixed; top: 44px; left: 10px; width: 340px; background: #000a; padding: 10px; border-radius: 8px; }
+    #hud select { background: #222; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: 2px 6px; }
+    #panel { position: fixed; top: 48px; left: 10px; width: 340px; background: #000a; padding: 10px; border-radius: 8px; }
+    #panel input[type=range]:disabled { opacity: 0.35; }
     #panel .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
     #panel select, #panel button { background: #222; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: 3px 8px; }
     #panel canvas { width: 320px; height: 150px; background: #0006; border-radius: 4px; }

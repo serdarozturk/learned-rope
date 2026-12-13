@@ -65,11 +65,16 @@ def pc_strand_9_3mm(length, grade=1770):
     return _with_material(spec, steel_grade(grade))
 
 
+NYLON_ROPE_LAY = 4.4 * 6.0e-3   # was 0.020 (3.3 D, assumed) until phase 1g
+
+
 def nylon_3strand_6mm(length):
     # rope radius 3 mm = r_strand * (1 + GAP * 2/sqrt3), r_strand = 3 * r * GAP
     r_strand = 3.0e-3 / (1 + GAP * 2 / 3 ** 0.5)
     r = r_strand / (3 * GAP)
-    spec = g.three_strand(length=length, seg=1.2e-3, r=r, rope_lay=0.020, strand_lay=0.012)
+    # rope lay 4.4 D: measured on 4 and 8 mm 3-strand nylon by Halabi et al. 2023 (Sci Rep,
+    # Fig. 2: 18 mm at 4 mm, 35 mm at 8 mm; another maker). Strand (yarn) lay not measured.
+    spec = g.three_strand(length=length, seg=1.2e-3, r=r, rope_lay=NYLON_ROPE_LAY, strand_lay=0.012)
     spec.name = "nylon_3strand_6mm"
     spec.match_mass(23e-3)
     return spec

@@ -1,0 +1,305 @@
+// A single rope as a chain of point masses (classic physics preview).
+//
+// Each substep: predict with gravity, then solve all segment constraints of the chain at once
+// (XPBD with compliance = 1 / secant stiffness of the material law, assembled into a
+// tridiagonal system and solved directly with the Thomas algorithm). A direct solve keeps the
+// rope from stretching like rubber when a heavy weight hangs on very light segments, which
+// plain Gauss-Seidel XPBD cannot do at these mass ratios. Ropes only pull: slack segments are
+// inactive. Segments break when their tension exceeds a Weibull-distributed strength.
+//
+// Later the material law is replaced by the learned model and the solver moves to WebGPU.
+import { RopeMaterial, gamma, mulberry32 } from './materials';
+
+export const G = 9.81;
+export const weightSide = (kg: number) => Math.cbrt(kg / 7850);   // steel block side (m)
+
+export class Chain {
+  n: number;                  // nodes
+  x: Float64Array; p: Float64Array; v: Float64Array;   // positions, substep start, velocities
+  mass: Float64Array; w: Float64Array;                  // node mass, inverse mass (0 = pinned)
+  pinned: Uint8Array;
+  L0: Float64Array;           // segment rest lengths
+  broken: Uint8Array;
+  strength: Float64Array;     // N
+  tension: Float64Array;      // N, last substep
+  epsMax: Float64Array;       // largest strain each segment has reached
+  epsSet: Float64Array;       // its permanent set
+  peakBeforeBreak = 0;        // highest tension up to the first break (N)
+  private over: Uint8Array;   // consecutive substeps above strength
+  peak = 0;                   // highest segment tension seen (N)
+  brokeAt = -1;               // first segment that broke
+  held = -1;                  // node held by the mouse (kinematic)
+  heldTarget = [0, 0, 0];
+  extraMass = new Map<number, number>();   // weights hanging on nodes (kg)
+  substeps = 24;
+  iterations = 3;
+  groundFriction = 0.6;
+  // Damping (placeholder for the rope hysteresis of the learned model):
+  //  * Kelvin-Voigt time constant (s), capped per segment at critical damping, so it mostly
+  //    calms the short stretch waves between neighbouring nodes;
+  //  * velocity drag (1/s) for the slow modes: a weight bouncing at ~1 Hz gets a damping
+  //    ratio of ~drag / (2 w) ~ 2.5 %, the order of nylon's ~10 % energy loss per cycle.
+  tau = 0.02;
+  drag = 0.3;
+  radius: number;
+  nodeR: Float64Array;        // contact radius per node (rope radius, or the size of a weight)
+  bars: { x: number; y: number; r: number; z0: number; z1: number; mu: number }[] = [];
+
+  private nrm: Float64Array; private lam: Float64Array;
+  private a: Float64Array; private b: Float64Array; private c: Float64Array; private r: Float64Array;
+  private active: Uint8Array;
+  private gam: Float64Array;
+  private B: Float64Array; private R: Float64Array; private CP: Float64Array;
+
+  constructor(public mat: RopeMaterial, points: number[][], seed = 1) {
+    this.n = points.length;
+    const n = this.n, m = n - 1;
+    this.x = new Float64Array(3 * n); this.p = new Float64Array(3 * n); this.v = new Float64Array(3 * n);
+    points.forEach((q, i) => this.x.set(q, 3 * i));
+    this.L0 = new Float64Array(m);
+    for (let k = 0; k < m; k++) this.L0[k] = this.dist(k, k + 1);
+    this.mass = new Float64Array(n); this.w = new Float64Array(n); this.pinned = new Uint8Array(n);
+    this.broken = new Uint8Array(m); this.tension = new Float64Array(m);
+    this.epsMax = new Float64Array(m); this.epsSet = new Float64Array(m); this.over = new Uint8Array(m);
+    this.nrm = new Float64Array(3 * m); this.lam = new Float64Array(m);
+    this.a = new Float64Array(m); this.b = new Float64Array(m); this.c = new Float64Array(m); this.r = new Float64Array(m);
+    this.active = new Uint8Array(m);
+    this.gam = new Float64Array(m);
+    this.B = new Float64Array(m); this.R = new Float64Array(m); this.CP = new Float64Array(m);
+    this.radius = mat.diameter / 2;
+    this.nodeR = new Float64Array(n).fill(this.radius);
+    // weakest link: segment strengths Weibull(scale s, shape M), scaled so that the expected
+    // minimum over the rope is the datasheet break load
+    const M = mat.weibullM, rnd = mulberry32(seed);
+    const scale = mat.mbl * Math.pow(m, 1 / M) / gamma(1 + 1 / M);
+    this.strength = new Float64Array(m);
+    for (let k = 0; k < m; k++) this.strength[k] = scale * Math.pow(-Math.log(1 - rnd()), 1 / M);
+    this.updateMasses();
+  }
+
+  dist(i: number, j: number) {
+    const x = this.x;
+    return Math.hypot(x[3 * j] - x[3 * i], x[3 * j + 1] - x[3 * i + 1], x[3 * j + 2] - x[3 * i + 2]);
+  }
+
+  updateMasses() {
+    const { n, L0, mat } = this;
+    for (let i = 0; i < n; i++) {
+      const left = i > 0 ? L0[i - 1] : 0, right = i < n - 1 ? L0[i] : 0;
+      this.mass[i] = mat.mu * (left + right) / 2 + (this.extraMass.get(i) ?? 0);
+      this.w[i] = this.pinned[i] || i === this.held ? 0 : 1 / this.mass[i];
+    }
+  }
+
+  // Tension-dependent inertia scaling. The length constraints are implicit along each segment,
+  // but sideways a taut chain of light nodes is only as stable as an explicit string: a kink
+  // travels at sqrt(T / mu) and must cover less than one segment per substep, else the rope
+  // zig-zags and over-stretches (seen as soon as a heavy weight pulls at an angle). So each
+  // node's inertia is raised to at least massScale * T / L0 * h^2; gravity still acts on the
+  // real mass. Taut ropes then react a little sluggishly sideways, slack ropes are unchanged.
+  // The fiber-level reference sim uses the same idea (per-segment mass scaling).
+  massScale = 4;
+  private scaleMasses(h: number) {
+    const { n, mass, w, tension, L0 } = this;
+    for (let i = 0; i < n; i++) {
+      if (this.pinned[i] || i === this.held) { w[i] = 0; continue; }
+      const tl = i > 0 ? tension[i - 1] / L0[i - 1] : 0;
+      const tr = i < n - 1 ? tension[i] / L0[i] : 0;
+      w[i] = 1 / Math.max(mass[i], this.massScale * Math.max(tl, tr) * h * h);
+    }
+  }
+
+  pin(i: number, on = true) { this.pinned[i] = on ? 1 : 0; this.updateMasses(); }
+  // hang a steel block of `kg` on node i (contact radius = half its side)
+  hang(i: number, kg: number) {
+    if (kg > 0) this.extraMass.set(i, kg); else this.extraMass.delete(i);
+    this.nodeR[i] = Math.max(this.radius, kg > 0 ? weightSide(kg) / 2 : 0);
+    this.updateMasses();
+  }
+  grab(i: number) { this.held = i; this.heldTarget = [this.x[3 * i], this.x[3 * i + 1], this.x[3 * i + 2]]; this.updateMasses(); }
+  release() { this.held = -1; this.updateMasses(); }
+
+  step(dt: number) {
+    const S = this.substeps, h = dt / S;
+    const { n, x, p, v, w } = this;
+    const hp = this.held >= 0 ? [x[3 * this.held], x[3 * this.held + 1], x[3 * this.held + 2]] : null;
+    for (let s = 0; s < S; s++) {
+      this.scaleMasses(h);
+      for (let i = 0; i < n; i++) {
+        const o = 3 * i;
+        p[o] = x[o]; p[o + 1] = x[o + 1]; p[o + 2] = x[o + 2];
+        if (w[i] === 0) continue;
+        v[o + 1] -= G * h * this.mass[i] * w[i];   // gravity acts on the real mass
+        x[o] += v[o] * h; x[o + 1] += v[o + 1] * h; x[o + 2] += v[o + 2] * h;
+      }
+      if (hp) {   // move the held node along a straight line to the mouse target
+        const t = (s + 1) / S, o = 3 * this.held;
+        for (let d = 0; d < 3; d++) x[o + d] = hp[d] + (this.heldTarget[d] - hp[d]) * t;
+      }
+      this.lam.fill(0);
+      // contacts between the constraint passes, the rope constraints last: projecting contacts
+      // after the solve leaves sub-mm length errors that a stiff (steel) rope reads as kN
+      for (let it = 0; it < this.iterations; it++) {
+        if (it > 0) this.ground();
+        this.solve(h);
+      }
+      for (let i = 0; i < 3 * n; i++) v[i] = (x[i] - p[i]) / h;
+      this.damp(h);
+      this.updateTension();
+    }
+  }
+
+  private solve(h: number) {
+    const { x, p, w, L0, nrm, a, b, c, r, active, lam, mat, B, R, CP } = this;
+    const m = this.n - 1;
+    const gam = this.gam;
+    for (let k = 0; k < m; k++) {
+      const o = 3 * k;
+      const dx = x[o + 3] - x[o], dy = x[o + 4] - x[o + 1], dz = x[o + 5] - x[o + 2];
+      const len = Math.hypot(dx, dy, dz) || 1e-12;
+      nrm[o] = dx / len; nrm[o + 1] = dy / len; nrm[o + 2] = dz / len;
+      const es = this.epsSet[k];
+      const d = len / L0[k] - 1 - es;   // strain beyond the permanent set
+      // XPBD multiplier is negative in tension (dC/dx of the far node points along +n).
+      // Nearly taut segments start in the active set: taking only the stretched ones lets the
+      // correction travel one segment per iteration down a falling rope (spurious stretch
+      // waves); segments the solve would push apart are dropped by the active-set loop below.
+      active[k] = !this.broken[k] && (d > -1e-3 || lam[k] < 0) ? 1 : 0;
+      B[k] = 1; R[k] = 0; gam[k] = 0;
+      if (this.broken[k]) continue;
+      // secant stiffness about the set length (N/m), at least the small-strain one
+      const dd = Math.max(d, 1e-4);
+      const kSec = this.segTension(k, es + dd) / (dd * L0[k]);
+      const kk = Math.max(kSec, 1e-6);
+      const alpha = 1 / (kk * h * h);
+      // Kelvin-Voigt damping (XPBD damping term), viscous force = k * tau * stretch rate, with
+      // tau capped at the segment's own critical value: a fixed tau over-damps the stiff
+      // segment-scale modes of light segments, which then creep (delayed, spurious stretch)
+      const tauK = Math.min(this.tau, 1 / Math.sqrt(kk * (w[k] + w[k + 1] + 1e-12)));
+      const g = (gam[k] = tauK / h);
+      const rate = nrm[o] * (x[o + 3] - p[o + 3] - x[o] + p[o]) + nrm[o + 1] * (x[o + 4] - p[o + 4] - x[o + 1] + p[o + 1])
+        + nrm[o + 2] * (x[o + 5] - p[o + 5] - x[o + 2] + p[o + 2]);
+      B[k] = (1 + g) * (w[k] + w[k + 1]) + alpha;
+      R[k] = -(len - L0[k] * (1 + es)) - alpha * lam[k] - g * rate;
+    }
+    // coupling of rows k and k+1 through node k+1 (row k is scaled by its own 1 + gamma)
+    for (let k = 0; k + 1 < m; k++) {
+      CP[k] = this.broken[k] || this.broken[k + 1] ? 0
+        : -w[k + 1] * (nrm[3 * k] * nrm[3 * k + 3] + nrm[3 * k + 1] * nrm[3 * k + 4] + nrm[3 * k + 2] * nrm[3 * k + 5]);
+    }
+    // Active-set loop: inactive rows release their multiplier (dl = -lam, i.e. lam -> 0) and
+    // act on their neighbours through the shared node; a row whose solution would push
+    // (lam > 0) is made inactive and the chain solved again. Clamping afterwards instead leaves
+    // the neighbours with corrections computed for a push that never happens, which over-
+    // stretches segments in fast events such as the snap-back after a break.
+    for (let pass = 0; pass < 8; pass++) {
+      for (let k = 0; k < m; k++) {
+        if (active[k]) {
+          b[k] = B[k]; r[k] = R[k];
+          a[k] = k > 0 ? (1 + gam[k]) * CP[k - 1] : 0;
+          c[k] = k + 1 < m ? (1 + gam[k]) * CP[k] : 0;
+        } else { b[k] = 1; r[k] = -lam[k]; a[k] = 0; c[k] = 0; }
+      }
+      // Thomas algorithm (in place: c -> c', r -> solution)
+      c[0] = c[0] / b[0]; r[0] = r[0] / b[0];
+      for (let k = 1; k < m; k++) {
+        const den = b[k] - a[k] * c[k - 1];
+        c[k] = c[k] / den;
+        r[k] = (r[k] - a[k] * r[k - 1]) / den;
+      }
+      for (let k = m - 2; k >= 0; k--) r[k] -= c[k] * r[k + 1];
+      let changed = false;
+      for (let k = 0; k < m; k++) if (active[k] && lam[k] + r[k] > 0) { active[k] = 0; changed = true; }
+      if (!changed) break;
+    }
+    for (let k = 0; k < m; k++) {
+      let dl = r[k];
+      if (lam[k] + dl > 0) dl = -lam[k];   // only if the loop ran out of passes
+      if (dl === 0) continue;
+      lam[k] += dl;
+      const o = 3 * k;
+      for (let d = 0; d < 3; d++) {
+        x[o + d] -= w[k] * nrm[o + d] * dl;
+        x[o + 3 + d] += w[k + 1] * nrm[o + d] * dl;
+      }
+    }
+  }
+
+  // Contacts with the ground (y = 0) and with horizontal bars along z. Position-based Coulomb
+  // friction: the tangential motion of this substep is cut by mu * penetration depth.
+  private ground() {
+    const { x, p, n, w, nodeR } = this;
+    const mu = this.groundFriction;
+    for (let i = 0; i < n; i++) {
+      const o = 3 * i;
+      if (w[i] === 0) continue;
+      const pen = nodeR[i] - x[o + 1];
+      if (pen > 0) {
+        x[o + 1] = nodeR[i];
+        this.friction(o, 0, 1, 0, pen, mu);
+      }
+      for (const b of this.bars) {
+        if (x[o + 2] < b.z0 || x[o + 2] > b.z1) continue;
+        const dx = x[o] - b.x, dy = x[o + 1] - b.y, d = Math.hypot(dx, dy) || 1e-9;
+        const pb = b.r + nodeR[i] - d;
+        if (pb <= 0) continue;
+        const nx = dx / d, ny = dy / d;
+        x[o] += nx * pb; x[o + 1] += ny * pb;
+        this.friction(o, nx, ny, 0, pb, b.mu);
+      }
+    }
+    void p;
+  }
+
+  private friction(o: number, nx: number, ny: number, nz: number, pen: number, mu: number) {
+    const { x, p } = this;
+    let dx = x[o] - p[o], dy = x[o + 1] - p[o + 1], dz = x[o + 2] - p[o + 2];
+    const dn = dx * nx + dy * ny + dz * nz;
+    dx -= dn * nx; dy -= dn * ny; dz -= dn * nz;
+    const dt = Math.hypot(dx, dy, dz);
+    if (dt < 1e-12) return;
+    const f = Math.min(1, mu * pen / dt);
+    x[o] -= dx * f; x[o + 1] -= dy * f; x[o + 2] -= dz * f;
+  }
+
+  private damp(h: number) {
+    const { v, n } = this;
+    const air = Math.exp(-this.drag * h);
+    for (let i = 0; i < 3 * n; i++) v[i] *= air;
+  }
+
+  // tension of segment k at strain eps: first loading above the largest strain reached so far,
+  // else the straight unloading / reloading line down to the permanent set
+  segTension(k: number, eps: number) {
+    const em = this.epsMax[k];
+    if (eps >= em) return this.mat.tension(eps);
+    const es = this.epsSet[k];
+    return eps <= es ? 0 : this.mat.tension(em) * (eps - es) / (em - es);
+  }
+
+  private updateTension() {
+    const m = this.n - 1;
+    for (let k = 0; k < m; k++) {
+      if (this.broken[k]) { this.tension[k] = 0; continue; }
+      const eps = this.dist(k, k + 1) / this.L0[k] - 1;
+      const T = this.segTension(k, eps);
+      if (eps > this.epsMax[k]) { this.epsMax[k] = eps; this.epsSet[k] = this.mat.setStrain(eps); }
+      this.tension[k] = T;
+      if (T > this.peak) this.peak = T;
+      if (this.brokeAt < 0 && T > this.peakBeforeBreak) this.peakBeforeBreak = T;
+      // break after the overload has lasted a few substeps (~2 ms): single-substep spikes
+      // from the discrete snap-back of an already broken rope are filtered out
+      this.over[k] = T > this.strength[k] ? this.over[k] + 1 : 0;
+      if (this.over[k] >= 3) {
+        this.broken[k] = 1;
+        if (this.brokeAt < 0) this.brokeAt = k;
+      }
+    }
+  }
+
+  ropeLength() {
+    let L = 0;
+    for (let k = 0; k < this.n - 1; k++) L += this.dist(k, k + 1);
+    return L;
+  }
+}

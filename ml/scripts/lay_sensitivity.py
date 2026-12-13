@@ -43,7 +43,7 @@ def steel(k, length):
 def rope3(k, length):
     r_strand = 3.0e-3 / (1 + P.GAP * 2 / 3 ** 0.5)
     r = r_strand / (3 * P.GAP)
-    spec = g.three_strand(length=length, seg=1.2e-3, r=r, rope_lay=0.020 * k, strand_lay=0.012 * k)
+    spec = g.three_strand(length=length, seg=1.2e-3, r=r, rope_lay=P.NYLON_ROPE_LAY * k, strand_lay=0.012 * k)
     spec.match_mass(23e-3)
     return spec
 

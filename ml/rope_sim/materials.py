@@ -90,9 +90,16 @@ NYLON_YARN = Material("nylon_yarn", E=3.55e9, G=1.0e9, density=1140, break_strai
 #    friction-like loop (Jenkins branch, 20 % of the stiffness, slips beyond 0.4 %) gives
 #    ~10 % energy loss per bedded cycle. Strong stiffening because the elastic strain is now
 #    only part of the total.
-NYLON = Material("nylon", E=5.0e9, G=0.5e9, density=1140, break_strain=0.27, weibull_m=15,
-                 friction=0.25, stiffening=120.0, yield_strain=0.003, tangent_ratio=0.32,
+# Refitted in phase 1g for the measured rope lay of 4.4 D (Halabi et al. 2023; was 3.3 D):
+# the longer lay makes the rope stiffer, so E 5.0 -> 3.7 GPa, tangent 0.32 -> 0.45, break
+# strain 0.27 -> 0.23 (docs/notes.md, phase 1g). The previous fit is NYLON_LAY33. With the
+# refit the bedded loop loss dropped to ~0-6 % (cycle noise +-5 %): open item.
+NYLON = Material("nylon", E=3.7e9, G=0.5e9, density=1140, break_strain=0.23, weibull_m=15,
+                 friction=0.25, stiffening=120.0, yield_strain=0.003, tangent_ratio=0.45,
                  poisson=0.4, slip_fraction=0.2, slip_strain=0.004)
+NYLON_LAY33 = Material("nylon_lay33", E=5.0e9, G=0.5e9, density=1140, break_strain=0.27,
+                       weibull_m=15, friction=0.25, stiffening=120.0, yield_strain=0.003,
+                       tangent_ratio=0.32, poisson=0.4, slip_fraction=0.2, slip_strain=0.004)
 # Previous monotonic-only fit (no set, no loop), kept for comparison.
 NYLON_ELASTIC = Material("nylon_elastic", E=1.58e9, G=0.5e9, density=1140, break_strain=0.233,
                          weibull_m=15, friction=0.25, stiffening=17.5, poisson=0.4)
