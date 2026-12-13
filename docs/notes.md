@@ -2,6 +2,32 @@
 
 Scope, scenario list and the model design decisions: [roadmap.md](roadmap.md).
 
+## Phase 1h: nylon loop-loss retune attempt, reverted (2026-12-13)
+
+Goal: bring the bedded loop loss of the 1g nylon fit (~0) back into the weak 6-20 % band
+without losing the other targets, in at most two tuning rounds (6 candidates, 4 bedding
+cycles each, `tune_hysteresis.py`).
+
+| candidate (slider strain / fraction, yarn break strain) | break kN | e@50 % | Krd | residual % | loss |
+| --- | --- | --- | --- | --- | --- |
+| 1g fit: 0.4 % / 0.20, 0.23 | 8.55 | 18.3 | 4.70 | 5.61 | ~0 |
+| 0.2 % / 0.20, 0.23 | 8.39 | 18.3 | 4.58 | 5.46 | -3 % |
+| 0.2 % / 0.30, 0.23 | 6.58 | 18.0 | 5.29 | 5.17 | 13 % |
+| 0.1 % / 0.25, 0.23 | 7.49 | 18.2 | 4.90 | 5.61 | 8 % |
+| 0.1 % / 0.25, 0.245 | 8.06 | 19.4 | 4.58 | 5.82 | 7 % |
+| 0.1 % / 0.25, 0.25 | 8.55 | 19.7 | 4.16 | 6.09 | 1 % |
+| 0.1 % / 0.25, 0.24, tangent 0.47 | 8.50 | 19.1 | 4.18 | 5.55 | -6 % |
+
+The full rerun of the best candidate (0.1 % / 0.25, 0.245) gave a 10-cycle loss of
+-17 ... +1 % (negative loss is impossible: the measurement is noise) and the lay x0.75 run
+failed (peak 1.2 kN instead of ~7.9 kN). So it was **reverted to the 1g fit**.
+
+Finding: the loss read from the force-displacement loop scatters by about +-10 % between
+nearly identical runs and cycles (force noise ~+-25 N on a 1.6 kN loop of only ~4 % strain),
+larger than the target band itself. It cannot be tuned this way. **Open item:** measure the
+dissipation from the internal variables (slider work phi E A ys |d slip| plus fiber-fiber
+friction work, summed over the cycle), which is exact and noise-free, then retune.
+
 ## Phase 1g: nylon recalibrated with the measured lay; interactive preview (2026-12-13)
 
 **Nylon lay.** The 6 mm 3-strand nylon rope lay moved from 20 mm (3.3 D, assumed) to
