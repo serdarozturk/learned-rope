@@ -5,6 +5,7 @@ import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Chain, G, weightSide } from './rope/chain';
 import { MATERIALS, RopeMaterial } from './rope/materials';
+import { LEARNED_MATERIALS } from './rope/learned';
 
 const N = 81;            // nodes
 const LENGTH = 2.0;      // m
@@ -84,13 +85,15 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     <div class="row" id="stats" style="display:block;line-height:1.5"></div>
     <div class="legend"><span>gerilim / yerel dayanım:</span><span class="bar"></span><span>0 → 1</span></div>
     <div style="font-size:11px;color:#999;margin-top:6px">İpi fareyle tutup sürükle, bırakınca fırlar. Boş yerde sürüklemek kamerayı döndürür.
-      Klasik fizik önizlemesi: malzeme eğrileri kalibre edilmiş ürünlerden, eğitilmiş model değil.</div>`;
+      Klasik fizik önizlemesi: malzeme eğrileri kalibre edilmiş ürünlerden. "Öğrenilmiş (deneme)" seçenekleri
+      lif simülasyonundan eğitilmiş ilk prototip ağı kullanır (sadece eksenel davranış).</div>`;
   const matSel = ui.querySelector<HTMLSelectElement>('#mat')!;
   const scnSel = ui.querySelector<HTMLSelectElement>('#scn')!;
   const kgIn = ui.querySelector<HTMLInputElement>('#kg')!;
   const kgv = ui.querySelector<HTMLSpanElement>('#kgv')!;
   const stats = ui.querySelector<HTMLDivElement>('#stats')!;
-  for (const m of MATERIALS) matSel.add(new Option(m.label, m.key));
+  const ALL = [...MATERIALS, ...LEARNED_MATERIALS];
+  for (const m of ALL) matSel.add(new Option(m.label, m.key));
   for (const [k, l] of SCENARIOS) scnSel.add(new Option(l, k));
 
   // weight slider: quadratic 0 .. 2500 kg
@@ -99,7 +102,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   let weightNode = -1, kgNow = 0, seed = 1;
 
   function build() {
-    mat = MATERIALS.find((m) => m.key === matSel.value)!;
+    mat = ALL.find((m) => m.key === matSel.value)!;
     scenario = scnSel.value as Scenario;
     const pts: number[][] = [];
     ropeLen = scenario === 'bar' ? BAR_LENGTH : LENGTH;

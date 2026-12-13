@@ -15,6 +15,9 @@ export interface RopeMaterial {
   // straight line from (setStrain, 0) to (epsMax, tension(epsMax)), so a first loading loses
   // energy (nylon ~45-60 %, docs/notes.md phase 1d) and a snapped rope recoils less
   setStrain: (epsMax: number) => number;
+  // optional history-dependent law (learned model): tension from the strain, the largest strain
+  // so far, the strain at the last load reversal and the load direction (+1 / -1)
+  branch?: (eps: number, epsMax: number, epsRev: number, dir: number) => number;
 }
 
 const softplus = (x: number) => (x > 30 ? x : Math.log1p(Math.exp(x)));

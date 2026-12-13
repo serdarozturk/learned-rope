@@ -24,6 +24,9 @@ export class Chain {
   tension: Float64Array;      // N, last substep
   epsMax: Float64Array;       // largest strain each segment has reached
   epsSet: Float64Array;       // its permanent set
+  // loading history for history-dependent (learned) laws: direction, strain at the last
+  // reversal and the extreme strain since then
+  dir: Int8Array; epsRev: Float64Array; private epsExt: Float64Array;
   peakBeforeBreak = 0;        // highest tension up to the first break (N)
   private over: Uint8Array;   // consecutive substeps above strength
   peak = 0;                   // highest segment tension seen (N)
@@ -49,6 +52,9 @@ export class Chain {
   private a: Float64Array; private b: Float64Array; private c: Float64Array; private r: Float64Array;
   private active: Uint8Array;
   private gam: Float64Array;
+  private kSec: Float64Array;   // learned law: secant stiffness from the last evaluation (N/m)
+  private k0: Float64Array;     // its floor: first-loading secant at a small strain
+  private fMax: Float64Array;   // force at the largest strain so far
   private B: Float64Array; private R: Float64Array; private CP: Float64Array;
 
   constructor(public mat: RopeMaterial, points: number[][], seed = 1) {
@@ -61,10 +67,19 @@ export class Chain {
     this.mass = new Float64Array(n); this.w = new Float64Array(n); this.pinned = new Uint8Array(n);
     this.broken = new Uint8Array(m); this.tension = new Float64Array(m);
     this.epsMax = new Float64Array(m); this.epsSet = new Float64Array(m); this.over = new Uint8Array(m);
+    this.dir = new Int8Array(m).fill(1); this.epsRev = new Float64Array(m); this.epsExt = new Float64Array(m);
     this.nrm = new Float64Array(3 * m); this.lam = new Float64Array(m);
     this.a = new Float64Array(m); this.b = new Float64Array(m); this.c = new Float64Array(m); this.r = new Float64Array(m);
     this.active = new Uint8Array(m);
-    this.gam = new Float64Array(m);
+    this.gam = new Float64Array(m); this.kSec = new Float64Array(m);
+    this.k0 = new Float64Array(m); this.fMax = new Float64Array(m);
+    if (mat.branch) {
+      // small-strain secant of the first loading (per unit strain), as the stiffness floor
+      let e0 = 1e-3;
+      while (mat.tension(e0) < 1e-3 * mat.mbl && e0 < 1) e0 *= 2;
+      const k1 = mat.tension(e0) / e0;
+      for (let k = 0; k < m; k++) { this.k0[k] = k1 / this.L0[k]; this.kSec[k] = this.k0[k]; }
+    }
     this.B = new Float64Array(m); this.R = new Float64Array(m); this.CP = new Float64Array(m);
     this.radius = mat.diameter / 2;
     this.nodeR = new Float64Array(n).fill(this.radius);
@@ -157,7 +172,7 @@ export class Chain {
       // after the solve leaves sub-mm length errors that a stiff (steel) rope reads as kN
       for (let it = 0; it < this.iterations; it++) {
         if (it > 0) this.ground();
-        this.solve(h);
+        this.solve(h, it);
       }
       for (let i = 0; i < 3 * n; i++) v[i] = (x[i] - p[i]) / h;
       this.damp(h);
@@ -165,7 +180,7 @@ export class Chain {
     }
   }
 
-  private solve(h: number) {
+  private solve(h: number, it = 0) {
     const { x, p, w, L0, nrm, a, b, c, r, active, lam, mat, B, R, CP } = this;
     const m = this.n - 1;
     const gam = this.gam;
@@ -182,11 +197,16 @@ export class Chain {
       // waves); segments the solve would push apart are dropped by the active-set loop below.
       active[k] = !this.broken[k] && (d > -1e-3 || lam[k] < 0) ? 1 : 0;
       B[k] = 1; R[k] = 0; gam[k] = 0;
-      if (this.broken[k]) continue;
-      // secant stiffness about the set length (N/m), at least the small-strain one
-      const dd = Math.max(d, 1e-4);
-      const kSec = this.segTension(k, es + dd) / (dd * L0[k]);
-      const kk = Math.max(kSec, 1e-6);
+      if (this.broken[k] || (!active[k] && mat.branch)) continue;   // slack: rows unused
+      // secant stiffness about the set length (N/m), at least the small-strain one.
+      // A learned law is costly to evaluate (~10 us per call in JS): its secant stiffness comes
+      // from the evaluation at the end of the previous substep (updateTension).
+      let kk = this.kSec[k];
+      if (!mat.branch) {
+        const dd = Math.max(d, 1e-4);
+        kk = Math.max(this.segTension(k, es + dd) / (dd * L0[k]), 1e-6);
+      }
+      void it;
       const alpha = 1 / (kk * h * h);
       // Kelvin-Voigt damping (XPBD damping term), viscous force = k * tau * stretch rate, with
       // tau capped at the segment's own critical value: a fixed tau over-damps the stiff
@@ -288,6 +308,8 @@ export class Chain {
   // else the straight unloading / reloading line down to the permanent set
   segTension(k: number, eps: number) {
     const em = this.epsMax[k];
+    const br = this.mat.branch;
+    if (br) return eps >= em ? br(eps, eps, this.epsRev[k], 1) : br(eps, em, this.epsRev[k], this.dir[k]);
     if (eps >= em) return this.mat.tension(eps);
     const es = this.epsSet[k];
     return eps <= es ? 0 : this.mat.tension(em) * (eps - es) / (em - es);
@@ -305,7 +327,19 @@ export class Chain {
       if (this.broken[k]) { this.tension[k] = 0; continue; }
       const T = Math.max(0, -this.lam[k] / (h * h));
       let eps = this.dist(k, k + 1) / this.L0[k] - 1;
-      if (eps > this.epsMax[k]) {
+      if (this.mat.branch) {
+        // Learned law (~10 us per call): one evaluation per segment and substep. It gives the
+        // secant stiffness for the next substep's solve and, past the largest strain so far,
+        // the strain the solver force corresponds to (linear between the old maximum and now).
+        const es = this.epsSet[k];
+        const F = eps > es ? this.segTension(k, eps) : 0;
+        const em = this.epsMax[k];
+        if (eps > em) {
+          if (F > T && F > this.fMax[k]) eps = em + (eps - em) * Math.max(0, (T - this.fMax[k]) / (F - this.fMax[k]));
+          if (eps > em) { this.epsMax[k] = eps; this.fMax[k] = Math.min(F, T); this.epsSet[k] = this.mat.setStrain(eps); }
+        }
+        this.kSec[k] = Math.max(F / (Math.max(eps - es, 1e-4) * this.L0[k]), this.k0[k]);
+      } else if (eps > this.epsMax[k]) {
         if (this.mat.tension(eps) > T) {   // strain the force corresponds to (bisection)
           let lo = 0, hi = eps;
           for (let it = 0; it < 30; it++) {
@@ -315,6 +349,15 @@ export class Chain {
           eps = lo;
         }
         if (eps > this.epsMax[k]) { this.epsMax[k] = eps; this.epsSet[k] = this.mat.setStrain(eps); }
+      }
+      // load reversals (with a small dead band against solver noise)
+      const tol = 2e-4;
+      if (this.dir[k] > 0) {
+        if (eps > this.epsExt[k]) this.epsExt[k] = eps;
+        else if (eps < this.epsExt[k] - tol) { this.dir[k] = -1; this.epsRev[k] = this.epsExt[k]; this.epsExt[k] = eps; }
+      } else {
+        if (eps < this.epsExt[k]) this.epsExt[k] = eps;
+        else if (eps > this.epsExt[k] + tol) { this.dir[k] = 1; this.epsRev[k] = this.epsExt[k]; this.epsExt[k] = eps; }
       }
       this.tension[k] = T;
       if (T > this.peak) this.peak = T;

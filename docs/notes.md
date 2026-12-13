@@ -2,6 +2,82 @@
 
 Scope, scenario list and the model design decisions: [roadmap.md](roadmap.md).
 
+## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
+
+A throw-away prototype to test the chain fiber sim -> rope-level data -> training -> browser
+before the real dataset. Axial behaviour only: no bending, obstacle contact, rate effects or
+damage; samples after the first broken fiber are dropped.
+
+**Data** (`ml/scripts/pilot_data.py`, `ml/rope_sim/homogenize.py`). Each run cycles a 15 cm
+specimen in load control between random upper / lower loads (1-4 levels, sometimes repeated),
+then pulls it to failure; run 0 of each rope is a plain tensile test. A slab probe cuts the
+gauge into slabs ~4 rope diameters long (6 for nylon, 4 for the shock cord): slab strain from
+the mean axial displacement of the particles near each cut plane, slab force from the axial
+components of the fiber tensions crossing it. Check on nylon (`pilot_data.py validate`): the
+cut forces match the clamp force within 1-3 % on average (std 2-13 %, highest in the slabs next
+to the clamps; contact forces across a plane are not counted); slab strains scatter around the
+clamp strain (e.g. 27-34 % at the peak, clamp 30 %), the local variation that the weakest-link
+behaviour comes from. Run time: 10-20 s per run for nylon, polyester and steel, 2-4 min for the
+shock cord (~8 k segments, pulled to ~240 %), with the GPU at ~95 % (~55 W, < 52 C).
+
+**Model** (`ml/scripts/pilot_train.py`). One MLP for all four ropes (3 x 64, SiLU). Inputs,
+dimensionless: strain, largest strain so far, strain at the last load reversal (all / the
+family's strain scale), load direction, one-hot family, and a rate slot fixed at 0 (keeps the
+input layout for the rate-dependent data). Output: force / reference break load. Loss: squared
+relative error with a floor (3 % of the break load, 1 % for the shock cord), every batch drawn
+equally from the four families, plus a penalty on negative dF/d(strain) at the samples and at
+random strains. Run 5 of each rope is held out.
+- A hard-monotone network (positive weights, tanh) fitted badly (20-50 % error); the plain MLP
+  with the penalty fits and comes out monotone on the test grid.
+- With the relative error at a 0.3 % floor the shock cord's tiny rubber-region forces dominated
+  and the cover lock-up was missed entirely; the larger floor and 20 k steps fixed it.
+
+**Data size:** 16 runs each for nylon, polyester and steel, 6 for the shock cord: 54 runs,
+3.3 MB, ~100 k slab samples; ~25 min of GPU time, most of it the shock cord. Training: 20 k
+steps, ~2.5 min on the 4060 Ti.
+
+**Fit** (held-out run 5, rms error as % of the rope's own force range, 32-wide network;
+[pilot_fit.png](pilot_fit.png)):
+
+| rope | test | train | notes |
+| --- | --- | --- | --- |
+| 6 mm nylon | 0.8 % | 1.0 % | bedding loop and the stiffening curve |
+| 8 mm polyester | 1.4 % | 0.8 % | |
+| 5 mm steel | 2.9 % | 2.7 % | the yield knee comes out rounded: up to ~8 % of MBL near 0.6-0.7 % strain |
+| 8 mm shock cord | 4.9 % | 2.6 % | the test run broke a fiber at ~170 %, so the cover lock-up was only seen in training runs |
+
+64 wide gave 0.8 / 1.2 / 2.9 / 4.6 %: no gain for 3.6x the size (55 kB vs 197 kB).
+Monotone in strain on the whole test grid (no decreasing step).
+
+**In the browser** (`demo/rope/learned.ts`; "öğrenilmiş (deneme)" entries in the rope menu,
+next to the classic laws). 80-segment rope, 2 m, weight ramped on over 2 s, averages over the
+last second:
+- Tension = weight within 1 % for all four ropes; no early breaks.
+- Nylon 100 / 300 / 30 kg: elongation 6.4 / 15.5 / 9.6 % (classic law 7.0 / 14.7 / 9.0 %), set
+  8.8 % (classic 8.4 %). Steel 800 / 1800 / 200 kg: 0.26 / 0.61 / 0.07 % (classic 0.26 / 0.59 /
+  0.07 %). Polyester 300 / 600 kg: 4.75 / 8.6 % (classic 4.7 / 9.0 %); the learned rope keeps
+  almost no set (fiber sim), the classic law assumed 30 % of the peak strain.
+- **Gap, shock cord:** 29 N gives 40 % instead of ~55 % (the classic law and the first loading
+  of the learned one agree: 26-27 N at 50 %). A swinging weight makes the rubber-region strain
+  go up and down, and the pilot cycles of the shock cord all ran in the lock-up region (upper
+  loads 0.5-30 % of 3.2 kN): the reloading branch at low strain was never in the data. The
+  real dataset must cover load reversals at every level, for every rope.
+- **Cost:** one network call is ~5 us in plain JS, ~100x the classic formula. Called naively
+  (every solver iteration, 25 calls per new peak strain for the set, 8 per bisection) a frame
+  took 556 ms. Now: one call per taut segment and substep (secant stiffness for the next
+  substep and the force check in one), the set strain tabulated per rope at start-up: 6-16
+  ms per frame for one rope (classic: < 1 ms). Fine for one rope, not for many: the final
+  model has to run on the GPU (phase 4), and the solver should take one evaluation per segment
+  and substep from the start.
+- Instant weight changes (300 -> 600 kg in one frame) snap polyester and steel with both
+  laws: the dynamic overshoot of a suddenly applied load is about twice the static force.
+
+**Lessons for the real dataset:** (1) cover load reversals over the whole range for each rope,
+including the low-force region of the shock cord; (2) more steel runs near yield or a strain
+scale that resolves the knee; (3) keep the one-hot family input, it costs nothing; (4) the
+slab probe works and can be reused for bending (curvature from the cut-plane rotations) and
+for obstacle contact; (5) evaluation count matters more than network width.
+
 ## Phase 1h: energy loss from internal dissipation; shock cord refit (2026-12-13)
 
 **The loop-area loss was wrong, not the nylon.** The solver now sums the dissipated work

@@ -124,10 +124,12 @@ scale with the full fiber simulation.
 
 ## Order
 
-1. Phase 1c: calibration to datasheets (in progress).
+1. Phase 1 (done): calibration to datasheets, hysteresis, internal dissipation measure.
+   Phase 2-pilot (2026-12-13): throw-away end-to-end test of data -> training -> browser,
+   axial only ([notes.md](notes.md)).
 2. Phase 2a: reference simulator extensions: rigid obstacles (cylinders, edges) with
    friction, pre-cut fibers, imposed twist, unloading and cyclic loading, real-mass
-   dynamic mode, rate-dependent and hysteretic materials.
+   dynamic mode, rate-dependent and hysteretic materials (then creep).
 3. Phase 2b: validate each extension against published data (targets with sources in
    [literature.md](literature.md)).
 4. Phase 2c: decide the items in "Decisions" and generate the dataset
@@ -136,3 +138,13 @@ scale with the full fiber simulation.
 6. Phase 4: WebGPU rod solver with the learned material; interactive scenarios
    (grab, drag, hang weights, throw at a pole, bungee, towing, cut fibers) and a
    side-by-side comparison with the classical model.
+7. Phase 5 (later, after phase 4; added 2026-12-13): **nets and knotted structures** (e.g. a
+   fishing net). The rope material model is reused for every mesh bar. New parts:
+   - a learned knot model from fiber-level simulations of single knots and net joints
+     (stiffness, slip, tightening, strength: knots usually break first, knot efficiency
+     ~50-85 % of the straight rope, [literature.md](literature.md));
+   - a solver for a graph of ropes (several segments meet at a joint), not only a chain;
+     the phase 4 WebGPU solver should be designed for it;
+   - self-contact and contact with objects caught in the net (shared with "throw at a pole").
+   A homogenised cloth-like net (as in three-drape) is the cheaper alternative but cannot
+   show single meshes breaking.
