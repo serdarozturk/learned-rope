@@ -117,10 +117,41 @@ Hartter are a personal communication from Samson, not a publication. prEN 10138-
 deflected tensile test (20 deg over a mandrel) limit "D <= 28 %" reported for 7-wire strand,
 NOT verified (draft text not accessible); a pass/fail check at most.
 
+### Cut-fiber diagnosis: the clamps, not the strength statistics (after the commit above)
+
+6 mm nylon, 0.6 m, one whole strand of 3 cut at mid length (`cut_diag.py` in the session
+scratchpad; peak force, first breaks):
+
+| Strength model | Intact | One strand cut | Where it breaks |
+| --- | --- | --- | --- |
+| per segment, Weibull m 15 (current) | 8.95 kN | 8.74 kN | spread, many at the clamp edges |
+| no scatter (m 200) | 5.00 kN | 5.16 kN | clamp edges only |
+| correlated, one draw per 26 mm (one lay) | 5.50 kN | 5.43 kN | clamp edges |
+| correlated, one draw per 80 mm | 5.31 kN | 5.41 kN | clamp edges |
+
+* The cut never governs: the rigid clamps concentrate strain at their edges (the fibers
+  are held in their helical position and cannot follow the strands tightening in the free
+  length) by more than the 1.5x overload of the two strands left at the cut.
+* With per-segment strengths this is hidden: a zone of a few segments is ~1.4x stronger
+  than a whole fiber (weakest-link scaling down to 1 mm), so both the clamp edges and the
+  cut zone survive. The datasheet calibration (8.3 kN) was fitted on top of that.
+* Making the strength correlated over a lay or more (`Material.strength_length`, added,
+  default 0 = unchanged) exposes the clamps: -40 % straight strength, all breaks at the
+  clamp edges. A real spliced or wrapped termination costs ~10-15 %.
+* Secondary: the damping towards the homogeneous-stretch velocity field (quasi-static
+  tests) gives a cut strand a fictitious load path; with full damping ~1 kN of the load
+  near the cut is not carried by the fibers crossing it. A tenth of the damping removed it
+  but made the force signal noisy.
+
+So the fix for cut fibers (and for strength statistics generally) is the termination model:
+clamps that grip gradually, like a splice or a capstan wrap, then correlated strengths,
+then a recalibration of all four products.
+
 ### Open items
 
 1. Shape of the wire-rope bend curve (steel D/d 1 and 4).
-2. Fiber strength correlation length, then cut-fiber tests of fibre ropes.
+2. Termination model (gradual grip) -> correlated fiber strength -> recalibration ->
+   cut-fiber tests of fibre ropes. Damping without a fictitious load path.
 3. Longer specimen for nylon at D/d 8.
 4. The pilot learned model and the demo materials predate phase 2a (no bend term).
 

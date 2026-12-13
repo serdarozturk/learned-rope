@@ -736,6 +736,20 @@ class RopeSim:
         g = np.array([gamma(1 + 1 / v) for v in wm])
         scale_w = brk_mean / g * (ref_len / L) ** (1 / wm)
         brk = scale_w * rng.weibull(1.0, size=len(L)) ** (1 / wm)
+        # correlated strength: one draw per link of strength_length along each fiber
+        lc = per_seg("strength_length")
+        if np.any(lc > 0):
+            fib_a, loc_a = np.asarray(fib), np.asarray(loc)
+            for f in np.unique(fib_a):
+                segs = np.where(fib_a == f)[0]
+                segs = segs[np.argsort(loc_a[segs])]
+                l = lc[segs[0]]
+                if l <= 0:
+                    continue
+                s = np.cumsum(L[segs]) - 0.5 * L[segs] + rng.uniform(0.0, l)
+                link = np.floor(s / l).astype(int)
+                draw = rng.weibull(1.0, size=link.max() + 1) ** (1 / wm[segs[0]])
+                brk[segs] = brk_mean[segs] / g[segs] * (ref_len[segs] / l) ** (1 / wm[segs]) * draw[link]
         brk[clamped_seg] = 1e9  # no breaking inside the clamps
 
         self.omega_eff = cfg.omega_dt / cfg.dt

@@ -50,6 +50,12 @@ class Material:
     # reaches its break stress. 1 = elastic bending of a solid fiber; a yarn (filament bundle
     # whose filaments slip) or a ductile wire bent plastically counts less. 0 = axial only.
     bend_factor: float = 0.0
+    # Correlation length of the fiber strength along its length (m), phase 2a. The Weibull
+    # break strain is drawn once per link of this length (random phase per fiber) instead of
+    # once per segment. 0 = per segment. Per segment, a zone of a few segments is far
+    # stronger than a whole fiber (weakest-link scaling down to ~1 mm), which hid the overload
+    # next to a cut strand or at a clamp.
+    strength_length: float = 0.0
 
     @property
     def hardening(self) -> float:
