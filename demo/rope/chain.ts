@@ -26,7 +26,7 @@ export class Chain {
   epsSet: Float64Array;       // its permanent set
   // loading history for history-dependent (learned) laws: direction, strain at the last
   // reversal and the extreme strain since then
-  dir: Int8Array; epsRev: Float64Array; private epsExt: Float64Array;
+  dir: Int8Array; epsRev: Float64Array; private epsExt: Float64Array; private epsF: Float64Array;
   peakBeforeBreak = 0;        // highest tension up to the first break (N)
   private over: Uint8Array;   // consecutive substeps above strength
   peak = 0;                   // highest segment tension seen (N)
@@ -55,6 +55,9 @@ export class Chain {
   private kSec: Float64Array;   // learned law: secant stiffness from the last evaluation (N/m)
   private k0: Float64Array;     // its floor: first-loading secant at a small strain
   private fMax: Float64Array;   // force at the largest strain so far
+  // per-segment cached learned law (network runs only when the loading history changes)
+  laws: { force(eps: number, em: number, er: number, dir: number): number }[] | null = null;
+  useLawCache = true;
   private B: Float64Array; private R: Float64Array; private CP: Float64Array;
 
   constructor(public mat: RopeMaterial, points: number[][], seed = 1) {
@@ -67,12 +70,13 @@ export class Chain {
     this.mass = new Float64Array(n); this.w = new Float64Array(n); this.pinned = new Uint8Array(n);
     this.broken = new Uint8Array(m); this.tension = new Float64Array(m);
     this.epsMax = new Float64Array(m); this.epsSet = new Float64Array(m); this.over = new Uint8Array(m);
-    this.dir = new Int8Array(m).fill(1); this.epsRev = new Float64Array(m); this.epsExt = new Float64Array(m);
+    this.dir = new Int8Array(m).fill(1); this.epsRev = new Float64Array(m); this.epsExt = new Float64Array(m); this.epsF = new Float64Array(m);
     this.nrm = new Float64Array(3 * m); this.lam = new Float64Array(m);
     this.a = new Float64Array(m); this.b = new Float64Array(m); this.c = new Float64Array(m); this.r = new Float64Array(m);
     this.active = new Uint8Array(m);
     this.gam = new Float64Array(m); this.kSec = new Float64Array(m);
     this.k0 = new Float64Array(m); this.fMax = new Float64Array(m);
+    if (mat.segmentLaw) this.laws = Array.from({ length: m }, () => mat.segmentLaw!());
     if (mat.branch) {
       // small-strain secant of the first loading (per unit strain), as the stiffness floor
       let e0 = 1e-3;
@@ -308,6 +312,7 @@ export class Chain {
   // else the straight unloading / reloading line down to the permanent set
   segTension(k: number, eps: number) {
     const em = this.epsMax[k];
+    if (this.laws && this.useLawCache) return this.laws[k].force(eps, em, this.epsRev[k], this.dir[k]);
     const br = this.mat.branch;
     if (br) return eps >= em ? br(eps, eps, this.epsRev[k], 1) : br(eps, em, this.epsRev[k], this.dir[k]);
     if (eps >= em) return this.mat.tension(eps);
@@ -350,14 +355,18 @@ export class Chain {
         }
         if (eps > this.epsMax[k]) { this.epsMax[k] = eps; this.epsSet[k] = this.mat.setStrain(eps); }
       }
-      // load reversals (with a small dead band against solver noise)
-      const tol = 2e-4;
+      // Load reversals, detected on a low-pass filtered strain (~10 ms) with a dead band: the
+      // solver leaves a fast segment-scale jitter that is not a loading history. Unfiltered, it
+      // flagged hundreds of reversals per segment and second and made the learned law rebuild
+      // its tables (6000 network calls per frame instead of a few).
+      const ef = (this.epsF[k] += (eps - this.epsF[k]) * Math.min(1, h / 0.01));
+      const tol = this.mat.reversalTol ?? 2e-4;
       if (this.dir[k] > 0) {
-        if (eps > this.epsExt[k]) this.epsExt[k] = eps;
-        else if (eps < this.epsExt[k] - tol) { this.dir[k] = -1; this.epsRev[k] = this.epsExt[k]; this.epsExt[k] = eps; }
+        if (ef > this.epsExt[k]) this.epsExt[k] = ef;
+        else if (ef < this.epsExt[k] - tol) { this.dir[k] = -1; this.epsRev[k] = this.epsExt[k]; this.epsExt[k] = ef; }
       } else {
-        if (eps < this.epsExt[k]) this.epsExt[k] = eps;
-        else if (eps > this.epsExt[k] + tol) { this.dir[k] = 1; this.epsRev[k] = this.epsExt[k]; this.epsExt[k] = eps; }
+        if (ef < this.epsExt[k]) this.epsExt[k] = ef;
+        else if (ef > this.epsExt[k] + tol) { this.dir[k] = 1; this.epsRev[k] = this.epsExt[k]; this.epsExt[k] = ef; }
       }
       this.tension[k] = T;
       if (T > this.peak) this.peak = T;

@@ -249,6 +249,17 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       const from = scenario === 'hang' ? 'üst uçtan' : 'sol uçtan';
       html += `<br><span style="color:#f77"><b>KOPTU</b> · segment ${chain.brokeAt} (${from} ipin %${at}'inde), tepe gerilim ${kN(chain.peak)} kN</span>`;
     }
+    if (mat.branch) {
+      // learned law: say when a segment has gone past the strains seen in training, and the
+      // known gaps of the pilot data
+      let emax = 0;
+      for (let k = 0; k < chain.n - 1; k++) if (!chain.broken[k] && chain.epsMax[k] > emax) emax = chain.epsMax[k];
+      if (mat.trainedStrain && emax > mat.trainedStrain) {
+        html += `<br><span style="color:#fc6">⚠ eğitim aralığının dışında: en büyük uzama %${(100 * emax).toFixed(1)}` +
+          ` (eğitimde en çok %${(100 * mat.trainedStrain).toFixed(1)}), sonuç tahmini</span>`;
+      }
+      if (mat.caveat) html += `<br><span style="color:#999">not: ${mat.caveat}</span>`;
+    }
     stats.innerHTML = html;
     kgv.textContent = `${sliderKg()} kg`;
   }

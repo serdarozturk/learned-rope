@@ -64,13 +64,37 @@ last second:
   real dataset must cover load reversals at every level, for every rope.
 - **Cost:** one network call is ~5 us in plain JS, ~100x the classic formula. Called naively
   (every solver iteration, 25 calls per new peak strain for the set, 8 per bisection) a frame
-  took 556 ms. Now: one call per taut segment and substep (secant stiffness for the next
+  took 556 ms. Next: one call per taut segment and substep (secant stiffness for the next
   substep and the force check in one), the set strain tabulated per rope at start-up: 6-16
-  ms per frame for one rope (classic: < 1 ms). Fine for one rope, not for many: the final
-  model has to run on the GPU (phase 4), and the solver should take one evaluation per segment
-  and substep from the start.
+  ms per frame. Then event-driven evaluation (below): ~1 ms, like the classic law.
 - Instant weight changes (300 -> 600 kg in one frame) snap polyester and steel with both
   laws: the dynamic overshoot of a suddenly applied load is about twice the static force.
+
+**Event-driven evaluation (same day).** The network now runs only when a segment's loading
+history changes and fills small tables that every substep interpolates (`learned.ts`): one
+49-point first-loading table per rope and reversal strain (quantized to 1/64 of the strain
+scale, shared by all segments), one 17-point unloading / reloading table per segment, rebuilt
+when its maximum strain, reversal strain or direction changes. First attempt: worse (8807
+calls per frame), because raw segment strains jitter by more than the reversal dead band and
+every jitter rebuilt a table. Reversals are now detected on a ~10 ms low-pass filtered strain
+with a dead band of 0.5 % of the strain scale. 80-segment rope, 60 fps, 3 iterations x 24
+substeps:
+
+| | classic law | learned, direct | learned, event-driven |
+| --- | --- | --- | --- |
+| nylon, ramped 100 / 300 / 30 kg | 0.64 ms, 0 calls | 6.2 ms, 1920 calls | 0.78 ms, 81 calls |
+| polyester 300 / 600 / 50 kg | | 6.0 ms, 1869 | 1.8 ms, 430 |
+| steel 800 / 1800 / 200 kg | | 6.2 ms, 1920 | 1.3 ms, 260 |
+| shock cord 3 / 5 / 1 kg | 0.76 ms | 6.1 ms, 1920 | 0.65 ms, 24 |
+| nylon, 200 kg dropped at once | 0.70 ms | 6.3 ms | 0.81 ms, 79 |
+| steel, 800 kg dropped at once | 0.59 ms | 6.3 ms | 1.5 ms, 334 |
+
+(ms per frame and network calls per frame; worst single frames 5-12 ms, when many segments
+reverse together.) Results match direct evaluation within 0.5 %: e.g. nylon 6.51 / 15.28 /
+9.44 % elongation and 8.65 % set (direct 6.51 / 15.28 / 9.43 / 8.64 %); drop peaks 4460 vs
+4461 N (nylon, 2.27 x static) and 15070 vs 15071 N (steel, 1.92 x static). The HUD now warns
+when a segment passes the largest strain seen in training and shows each pilot rope's known
+gap. Roadmap decision 7 makes the scheme the default for the real model.
 
 **Lessons for the real dataset:** (1) cover load reversals over the whole range for each rope,
 including the low-force region of the shock cord; (2) more steel runs near yield or a strain

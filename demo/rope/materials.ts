@@ -18,6 +18,14 @@ export interface RopeMaterial {
   // optional history-dependent law (learned model): tension from the strain, the largest strain
   // so far, the strain at the last load reversal and the load direction (+1 / -1)
   branch?: (eps: number, epsMax: number, epsRev: number, dir: number) => number;
+  // optional per-segment cached evaluation of `branch` (same arguments), see learned.ts
+  segmentLaw?: () => { force(eps: number, epsMax: number, epsRev: number, dir: number): number };
+  // dead band for detecting load reversals (strain), default 2e-4
+  reversalTol?: number;
+  // largest strain the learned law was trained on (beyond it the HUD warns)
+  trainedStrain?: number;
+  // known limitation shown in the HUD
+  caveat?: string;
 }
 
 const softplus = (x: number) => (x > 30 ? x : Math.log1p(Math.exp(x)));

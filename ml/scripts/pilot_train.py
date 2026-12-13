@@ -180,7 +180,9 @@ def main():
             shown += [dict(r, fam=fam + " (train)", fam_key=fam) for r in train if r["fam"] == fam and r["run"] == 1]
     plot(net, shown, dev)
     ref_mbl = {r["fam"]: r["mbl"] for r in runs}
-    out = dict(families=FAMILIES, strain_scale=STRAIN_SCALE, ref_mbl=ref_mbl, hidden=HIDDEN, inputs=[
+    train_max = {f: float(max(r["eps"].max() for r in train if r["fam"] == f)) for f in FAMILIES}
+    out = dict(families=FAMILIES, strain_scale=STRAIN_SCALE, ref_mbl=ref_mbl, train_max_strain=train_max,
+               hidden=HIDDEN, inputs=[
         "eps/s", "eps_max/s", "eps_rev/s", "direction", *[f"family_{f}" for f in FAMILIES], "rate (0)"],
         output="force / reference break load", **net.export(), report=report)
     path = ROOT / "demo" / "rope" / "pilot_model.json"

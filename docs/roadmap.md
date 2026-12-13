@@ -100,6 +100,22 @@ Additions from the literature review ([literature.md](literature.md), design les
 6. **Size budget**: the model runs per segment per substep in the browser. A 3-4 layer MLP of
    width 64-128 is cheap on WebGPU for thousands of segments; it can be larger than NeDO's
    48-wide network because ropes have far fewer degrees of freedom than cloth.
+7. **Evaluation scheme: event-driven** (decided 2026-12-13 from the pilot). Evaluation count
+   matters more than network size: a network call is ~100x a closed-form law, and a naive
+   per-iteration call made the pilot's 80-segment rope take 556 ms per frame. At a fixed
+   loading history the material is a cheap curve of the current deformation, so:
+   - the network runs only when a segment's history changes meaningfully (new maximum
+     strain, load reversal, later new damage or contact state) and writes a small table or
+     the parameters of a cheap curve for that segment;
+   - every substep interpolates it (as cheap as the classic law);
+   - history changes are detected on low-pass filtered strains with a dead band relative to
+     the family's strain scale: raw solver jitter otherwise reads as hundreds of reversals
+     per second;
+   - on WebGPU the same rule holds (one rebuild pass for the segments whose history changed,
+     then cheap per-substep kernels). With more inputs (bending, twist) the table becomes a
+     small per-segment fit or a linearisation around the current state; to be checked
+     against direct evaluation, as in the pilot (identical results within 0.5 %).
+   - The HUD warns when a segment leaves the trained range and lists the model's known gaps.
 
 ## Where the training data comes from, and how we trust it
 
