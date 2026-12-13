@@ -2,6 +2,56 @@
 
 Scope, scenario list and the model design decisions: [roadmap.md](roadmap.md).
 
+## Phase 1g: nylon recalibrated with the measured lay; interactive preview (2026-12-13)
+
+**Nylon lay.** The 6 mm 3-strand nylon rope lay moved from 20 mm (3.3 D, assumed) to
+26.4 mm (4.4 D, measured on 4 and 8 mm nylon by Halabi et al. 2023, another maker). The strand
+(yarn) lay of 12 mm is still assumed. The longer lay stiffens the rope, so the effective yarn
+was refitted (`ml/scripts/tune_hysteresis.py`, 11 candidates): E 5.0 -> 3.7 GPa, post-yield
+tangent 0.32 -> 0.45 E, break strain 0.27 -> 0.23. The old fit is kept as `NYLON_LAY33`.
+
+| | target | lay 20 mm (old) | lay 26.4 mm (new) |
+| --- | --- | --- | --- |
+| break load | 8.34 kN (Marlow) | 8.11 kN | 8.60 kN (+3 %) |
+| elongation at 50 % of break | ~20 % | 21.9 % | 18.3 % |
+| bedded Krd (Weller, 20 % MBL) | ~4.9 | 5.2 | 4.6-4.9 |
+| bedded strain range | ~4.0 % | 3.7-4.4 % | 4.3 % |
+| residual strain after 10 cycles | 5.8 % (after 11 h rest) | 8.4 % | 6.0 % |
+| bedded loop loss | 6-20 % (weak source) | 10 +- 6 % | ~0 +- 5 % |
+
+Better on every measured target except the loop loss, which is now below the (weak) target
+band: **open item** (raise slip_fraction and refit, or find better loss data). Lay
+sensitivity now spans 26.4 mm x0.75 / x1 / x1.25: bedded Krd 4.6 / 4.9 / 5.5, break load
+7.92 / 8.35 / 8.57 kN ([lay_sensitivity.md](lay_sensitivity.md)).
+
+**Interactive preview** (`demo/interactive.ts`, `demo/rope/`): the default page now is a rope
+you can grab, drag and throw, with gravity, ground and bar contact with Coulomb friction, hanging
+weights (ramped in over ~2 s) and weakest-link breaking; four scenarios (hanging weight, two
+posts, over a bar to a ground anchor, free on the ground) and the four calibrated products.
+Classic physics, CPU, ~0.7 ms per frame:
+- Rope-level tension laws fitted to the calibrated products (first loading), plus a straight
+  unloading line to a permanent set (nylon 0.55 x max strain, polyester 0.3 assumed, steel
+  elastic unloading, shock cord 0.1). Nylon loaded with 200 kg and unloaded keeps 6.2 % (Weller
+  5.8 %).
+- XPBD on a chain of 81 nodes, all segment constraints solved together each iteration
+  (tridiagonal, Thomas algorithm), with an active-set loop for "ropes cannot push".
+- Weibull segment strengths scaled so the expected weakest link is the datasheet break load.
+  A segment breaks after its strength is exceeded for 3 substeps (~2 ms), which filters the
+  single-substep spikes of the snap-back after a break.
+- Checks run in the page: hanging 200 kg, tension within 1 % of the weight and elongation on
+  the material law for all four ropes; two posts with 225-1500 kg, tension within 2 % of the
+  statics; breaks always at the weakest segment at its strength (steel 20-22 kN, nylon
+  7.1-8.4 kN); a sudden 100 kg load peaks at 2.4x static.
+- Lessons, also for the WebGPU solver later: (1) start the active set with nearly taut
+  segments, else the correction creeps one segment per iteration and a falling rope
+  over-stretches; (2) taut chains of light nodes zig-zag sideways once T > m_node L0 / h^2
+  (the transverse wave crosses more than a segment per substep), fixed by tension-dependent
+  inertia scaling with gravity on the real mass; (3) a fixed Kelvin-Voigt time constant
+  over-damps segment-scale modes and makes the rope creep, so it is capped per segment at
+  critical damping and slow modes get a light velocity drag instead.
+- Not real yet: bending stiffness, rope-rope contact, rate effects. Over the bar the segment
+  tension reads ~30 % high (contact artifact, not the bending strength loss of phase 2a).
+
 ## Phase 1f: shock cord validation, rubber hysteresis, measured lay lengths (2026-12-13)
 
 **Shock cord sources**
