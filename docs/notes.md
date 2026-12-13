@@ -49,8 +49,22 @@ Classic physics, CPU, ~0.7 ms per frame:
   inertia scaling with gravity on the real mass; (3) a fixed Kelvin-Voigt time constant
   over-damps segment-scale modes and makes the rope creep, so it is capped per segment at
   critical damping and slow modes get a light velocity drag instead.
-- Not real yet: bending stiffness, rope-rope contact, rate effects. Over the bar the segment
-  tension reads ~30 % high (contact artifact, not the bending strength loss of phase 2a).
+- Not real yet: bending stiffness, rope-rope contact, rate effects, the bending strength loss
+  over the bar (phase 2a).
+- Fix after user report "the steel rope breaks over the bar, the weaker ones do not":
+  (4) tension is now the solver's force (-lambda / h^2), not the material law at the segment
+  length: the positions keep a small nonlinear residual that a stiff rope reads as kN (0.1 mm
+  on a 37 mm steel segment is 8 kN); a whipping steel rope showed 2.2 kN phantom peaks, now
+  13 N. (5) The tension-dependent inertia followed the tension within each oscillation and
+  pumped energy into a stiff rope (heavy when taut, light when slack): the weight was thrown
+  up and caught, which is a real shock load and snapped the steel. The scaled inertia now
+  rises at once with the momentum kept and relaxes over 0.5 s. (6) The bar scenario anchors
+  the rope to a 2 m post instead of the ground, so the hanging side is the longer one and the
+  rope no longer slides over the bar while the weight ramps in. Steel over the bar now holds
+  50-600 kg (side tensions within ~15 % of the weight; steel rings for a while, little
+  damping) and breaks only above its MBL (2500 kg).
+- Dragging the end with the mouse is kinematic (an unstoppable hand): pulled beyond its
+  length any rope breaks, steel included.
 
 ## Phase 1f: shock cord validation, rubber hysteresis, measured lay lengths (2026-12-13)
 

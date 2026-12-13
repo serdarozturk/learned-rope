@@ -98,14 +98,30 @@ export class Chain {
   // node's inertia is raised to at least massScale * T / L0 * h^2; gravity still acts on the
   // real mass. Taut ropes then react a little sluggishly sideways, slack ropes are unchanged.
   // The fiber-level reference sim uses the same idea (per-segment mass scaling).
+  // The scaled inertia must not follow the tension within an oscillation: a node that is heavy
+  // while the rope is taut and light while it is slack gains energy every cycle (seen as a steel
+  // rope throwing its weight up and snapping it). So the inertia rises at once, with the
+  // momentum kept (which takes energy out), and relaxes only slowly (massRelax seconds).
   massScale = 4;
+  massRelax = 0.5;
+  private mEff = new Float64Array(0);
   private scaleMasses(h: number) {
-    const { n, mass, w, tension, L0 } = this;
+    const { n, mass, w, tension, L0, v } = this;
+    if (this.mEff.length !== n) this.mEff = Float64Array.from(mass);
+    const relax = 1 - Math.exp(-h / this.massRelax);
     for (let i = 0; i < n; i++) {
-      if (this.pinned[i] || i === this.held) { w[i] = 0; continue; }
+      if (this.pinned[i] || i === this.held) { w[i] = 0; this.mEff[i] = mass[i]; continue; }
       const tl = i > 0 ? tension[i - 1] / L0[i - 1] : 0;
       const tr = i < n - 1 ? tension[i] / L0[i] : 0;
-      w[i] = 1 / Math.max(mass[i], this.massScale * Math.max(tl, tr) * h * h);
+      const target = Math.max(mass[i], this.massScale * Math.max(tl, tr) * h * h);
+      let me = Math.max(this.mEff[i], mass[i]);
+      if (target > me) {
+        const s = me / target, o = 3 * i;
+        v[o] *= s; v[o + 1] *= s; v[o + 2] *= s;
+        me = target;
+      } else me = Math.max(mass[i], me + (target - me) * relax);
+      this.mEff[i] = me;
+      w[i] = 1 / me;
     }
   }
 
@@ -145,7 +161,7 @@ export class Chain {
       }
       for (let i = 0; i < 3 * n; i++) v[i] = (x[i] - p[i]) / h;
       this.damp(h);
-      this.updateTension();
+      this.updateTension(h);
     }
   }
 
@@ -277,13 +293,29 @@ export class Chain {
     return eps <= es ? 0 : this.mat.tension(em) * (eps - es) / (em - es);
   }
 
-  private updateTension() {
+  // Tension = the force the solver applied (-lambda / h^2: elastic + Kelvin-Voigt part), not
+  // the material law at the current segment length. After a few iterations the positions keep
+  // a small nonlinear residual (moving nodes along last iteration's normals changes lengths to
+  // second order); a stiff rope reads it as kN: 0.1 mm on a 37 mm steel segment is 8 kN. Such
+  // phantom peaks broke steel ropes over a bar or while whipping. The strain is used only for
+  // the loading history, and then no further than the solver's force supports.
+  private updateTension(h: number) {
     const m = this.n - 1;
     for (let k = 0; k < m; k++) {
       if (this.broken[k]) { this.tension[k] = 0; continue; }
-      const eps = this.dist(k, k + 1) / this.L0[k] - 1;
-      const T = this.segTension(k, eps);
-      if (eps > this.epsMax[k]) { this.epsMax[k] = eps; this.epsSet[k] = this.mat.setStrain(eps); }
+      const T = Math.max(0, -this.lam[k] / (h * h));
+      let eps = this.dist(k, k + 1) / this.L0[k] - 1;
+      if (eps > this.epsMax[k]) {
+        if (this.mat.tension(eps) > T) {   // strain the force corresponds to (bisection)
+          let lo = 0, hi = eps;
+          for (let it = 0; it < 30; it++) {
+            const mid = (lo + hi) / 2;
+            if (this.mat.tension(mid) < T) lo = mid; else hi = mid;
+          }
+          eps = lo;
+        }
+        if (eps > this.epsMax[k]) { this.epsMax[k] = eps; this.epsSet[k] = this.mat.setStrain(eps); }
+      }
       this.tension[k] = T;
       if (T > this.peak) this.peak = T;
       if (this.brokeAt < 0 && T > this.peakBeforeBreak) this.peakBeforeBreak = T;

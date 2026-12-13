@@ -43,19 +43,23 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 16), wood);
   const postR = postL.clone();
   postL.position.set(-0.9, 0.8, 0); postR.position.set(0.9, 0.8, 0);
-  // bar scenario: rope anchored on the ground at ANCHOR, over the bar, weight on the other end;
-  // the friction on the bar makes the two sides differ (capstan: T_high / T_low <= e^(mu theta))
-  const BAR = { x: 0, y: 1.8, r: 0.03, z0: -0.6, z1: 0.6, mu: 0.25 };
-  const ANCHOR = [-0.5, 0.0];
-  const BAR_LENGTH = 3.0;
+  // bar scenario: rope tied to a post at ANCHOR, over the bar, weight on the other end; the
+  // friction on the bar makes the two sides differ (capstan: T_high / T_low <= e^(mu theta)).
+  // The anchor sits high so the hanging side is the longer one: with a ground anchor the
+  // longer anchor side pulled the rope over the bar while the weight was still ramping in,
+  // and the weight then fell back and was caught by the rope (a real, but unwanted, shock load
+  // that snaps a steel rope: a stiff rope arresting a falling mass sees many times its weight).
+  const BAR = { x: 0, y: 2.4, r: 0.03, z0: -0.6, z1: 0.6, mu: 0.25 };
+  const ANCHOR = [-0.8, 2.0];
+  const BAR_LENGTH = 2.6;
   const bar = new THREE.Mesh(new THREE.CylinderGeometry(BAR.r, BAR.r, BAR.z1 - BAR.z0, 24), metal);
   bar.rotation.x = Math.PI / 2; bar.position.set(BAR.x, BAR.y, 0);
   const barLegs = [-0.6, 0.6].map((z) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, BAR.y, 0.05), metal);
     m.position.set(0, BAR.y / 2, z); return m;
   });
-  const anchor = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 0.12), metal);
-  anchor.position.set(ANCHOR[0], 0.025, 0);
+  const anchor = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, ANCHOR[1] + 0.1, 16), wood);
+  anchor.position.set(ANCHOR[0], (ANCHOR[1] + 0.1) / 2, 0);
   scene.add(beam, gallows, postL, postR, bar, anchor, ...barLegs);
 
   // rope: one instanced cylinder per segment, coloured by tension / local strength
@@ -101,7 +105,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     ropeLen = scenario === 'bar' ? BAR_LENGTH : LENGTH;
     const dl = ropeLen / (N - 1);
     const rr = mat.diameter / 2;
-    const overBar = polyline([[ANCHOR[0], ANCHOR[1] + rr], [BAR.x - 0.01, BAR.y + BAR.r + rr],
+    const overBar = polyline([[ANCHOR[0] + 0.045, ANCHOR[1]], [BAR.x - 0.01, BAR.y + BAR.r + rr],
       [BAR.x + 0.02, BAR.y + BAR.r + rr], [BAR.x + BAR.r + rr + 0.003, BAR.y], [BAR.x + BAR.r + rr + 0.003, -10]]);
     for (let i = 0; i < N; i++) {
       const t = i * dl;
