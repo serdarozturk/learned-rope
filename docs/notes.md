@@ -190,11 +190,44 @@ relative velocities; `abs_damp_scale` scales the damping towards the reference v
 field. Internal damping alone leaves the low axial modes undamped (plane forces at the
 peak frame scattered 0.06-4.5 kN), so the default stays the reference-field damping.
 
+### Pull speed: the cut strand was fine, the test was not quasi-static
+
+Measuring the axial tension per strand along the rope (cut at mid length, protected ends
+3 cm) showed the cut itself behaves: the cut strand carries nothing at the cut and only
+~15 % of its share 6 cm away. But at the old speed the clamp read 4.45 kN while the fibers
+across the rope carried 3.4 kN, and near the peak, with fibers breaking next to the cut, the
+section carried 0.25 kN while the clamp still read 8 kN. The load went through inertia and
+the damping force: with mass scaling the slowest axial wave speed is only 1.9 m/s (nylon),
+and the pull was at 10 % of it.
+
+6 mm nylon, 0.6 m, protected ends 3 cm, strength correlated over 26 mm, damping 0.25 x the
+reference-field damping + internal damping 0.1 (one seed):
+
+| Pull speed / slowest wave speed | 0.1 (old) | 0.05 | 0.025 | 0.0125 | 0.006 |
+| --- | --- | --- | --- | --- | --- |
+| Intact | 9.3 kN | 8.92 | 8.52 | 7.98 | 7.86 |
+| One of 3 strands cut | 9.4 | - | 5.76 | 4.34 | - |
+| Cut / intact | 1.01 | - | 0.68 | **0.54** | - |
+
+* Converged within 1.5 % at 0.0125; the clamp force equals the axial fiber tension across
+  the rope within 1-5 % there. Without the reference-field damping (internal only) the
+  peak is 5 % higher and the clamp-section gap 8 % (undamped low axial modes).
+* With one strand of three cut the rope keeps 54 %, below the remaining area (67 %),
+  like the BSEE polyester tests (loss larger than the area).
+* `tensile.QS_SPEED = 0.0125` and `QS_CFG` (damping above) are now the default of every
+  pull test; the number of substeps follows from the slowest wave speed (at least 96 000).
+  Cost at 25 cm: nylon and shock cord ~3.2x the old run time, polyester and steel unchanged.
+* **Every calibration so far ran at 0.1 and is biased** (nylon strength ~15 % too high).
+  The bend tests and cyclic tests have their own speeds and need the same check.
+
 ### Open items
 
-1. Shape of the wire-rope bend curve (steel D/d 1 and 4).
-2. Cut strand recovers its load too fast (see above), then the recalibration with
-   protected ends and correlated strength, then the cut-fiber tests of fibre ropes.
+1. Recalibration of the four products at the quasi-static speed, with protected ends and
+   correlated strength; same speed check for the bend and cyclic tests; then the cut tests
+   of all ropes.
+2. Shape of the wire-rope bend curve (steel D/d 1 and 4).
+3. Clamp vs section 25 % apart in the cut rope at half load at speed 0.025 (not rechecked
+   at 0.0125).
 3. Longer specimen for nylon at D/d 8.
 4. The pilot learned model and the demo materials predate phase 2a (no bend term).
 

@@ -7,24 +7,38 @@ from .geometry import RopeSpec
 from .solver import RopeSim, SimConfig
 
 
-def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=96000, substeps_per_frame=100,
+# Quasi-static pull (2026-12-13, see notes "Pull speed"): with mass scaling the axial wave
+# speed is only a few m/s, and a pull at 10 % of it made the clamp force include inertia and
+# the damping force (a cut strand cost nothing, the intact strength was 18 % too high). At
+# 1.25 % of the slowest wave speed the strength changes < 2 % when slowing down further and
+# the clamp force equals the fiber tension across the rope.
+QS_SPEED = 0.0125                                  # pull speed / slowest axial wave speed
+QS_CFG = dict(abs_damp_scale=0.25, rel_damp=0.1)   # damping used with it
+
+
+def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=None, substeps_per_frame=100,
                 seed=0, iterations=1, verbose=True, prepare=None, cfg_kw=None):
     """Pull until the rope has fully failed (force < 2% of peak) or max_strain is reached.
 
     Helical fibers can straighten after the core breaks, so ropes keep carrying load
     well past the fiber break strain; max_strain leaves room for that.
+    substeps_total None: as many as the quasi-static speed QS_SPEED needs.
     """
-    cfg = SimConfig(seed=seed, iterations=iterations, **(cfg_kw or {}))
+    cfg = SimConfig(seed=seed, iterations=iterations, **{**QS_CFG, **(cfg_kw or {})})
     sim = RopeSim(spec, cfg)
     if prepare is not None:
         prepare(sim)   # e.g. cut fibers before the test (damage.cut_fibers)
     gauge = spec.length - 2 * cfg.clamp_len
     if max_strain is None:
         max_strain = spec.max_strain or 6.0 * spec.material.break_strain
+    if substeps_total is None:
+        n = max_strain * gauge / (QS_SPEED * sim.min_wave_speed * cfg.dt)
+        n = max(n, 96000)   # at least ~1000 frames for the force curve (steel needs far fewer)
+        substeps_total = int(np.ceil(n / substeps_per_frame)) * substeps_per_frame
     n_frames = substeps_total // substeps_per_frame
     sim.pull_gauge = gauge
     sim.set_pull_speed(max_strain * gauge / (substeps_total * cfg.dt))
-    if sim.pull_speed > 0.1 * sim.min_wave_speed:
+    if sim.pull_speed > 2 * QS_SPEED * sim.min_wave_speed:
         print(f"  WARNING: pull speed {sim.pull_speed:.3g} m/s is not << slowest wave speed "
               f"{sim.min_wave_speed:.3g} m/s; the test is not quasi-static")
 
