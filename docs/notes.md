@@ -147,11 +147,54 @@ So the fix for cut fibers (and for strength statistics generally) is the termina
 clamps that grip gradually, like a splice or a capstan wrap, then correlated strengths,
 then a recalibration of all four products.
 
+### Termination: protected ends (after the diagnosis above)
+
+Tried and dropped:
+
+* Springs tying the fibers next to the clamp to the moving clamp frame, stiffer towards
+  the clamp (shear lag). The force balance did not close: on the moving side the springs
+  applied ~10 kN more than the fibers carried, with no momentum change, so some internal
+  force in that zone is not momentum-conserving. Not found in reasonable time.
+* A splice-like zone whose fibers stiffen towards the clamp (x4, x8). The stiff ends threw
+  the start of the pull off (negative clamp force, strain piling up where the zone ends).
+
+Kept (`SimConfig.grip_len`, default 0 = unchanged): **protected ends**, the usual "tabs" of
+material test simulations. Fibers within grip_len of a clamp cannot break; nothing else
+changes, so all forces stay internal and the clamp force is the rope force (checked: rigid
+clamp, top clamp = bottom clamp = axial fiber tension at five planes within 2 %).
+Termination strength (splices, knots) belongs to phase 5.
+
+6 mm nylon, 0.6 m, strength correlated over 26 mm (one draw per lay):
+
+| | Rigid clamp | Protected 3 cm | Protected 6 cm |
+| --- | --- | --- | --- |
+| Intact peak | 5.5 kN, breaks at the clamp edges | 9.3 kN, breaks in the free length | 9.9 kN (internal damping) |
+| One strand cut | 5.4 kN | 9.4 kN | 10.0 kN |
+
+The free-length strength (9.3 kN) is 11 % above the datasheet (8.34 kN), which is measured
+with spliced eyes: a splice typically costs 10-15 %. So "protected ends + correlated
+strength" reproduces the datasheet without refitting, if the datasheet is read as the
+spliced strength. Not adopted as default yet (would need the full recalibration).
+
+**Still wrong: a cut strand costs nothing.** With one of three strands cut at mid length,
+the two others would have to carry 1.5x their intact share at the cut, yet the peak is the
+intact one, and the first breaks are next to the cut. The cut strand picks its load back
+up within millimetres (earlier diagnosis: 40 % of its share within 4 mm of the cut), far
+faster than capstan friction allows (recovery length 1/(mu * kappa) ~ 4-6 cm for this lay).
+Suspects, to check next: the bend-twist constraint across the cut segment (links the
+quaternions of the two cut ends), cut ends held in their helical place by the contacts
+(a real cut strand unlays), the contact friction at high radial pressure.
+
+Damping: `SimConfig.rel_damp` adds an internal, momentum-conserving damping of segment
+relative velocities; `abs_damp_scale` scales the damping towards the reference velocity
+field. Internal damping alone leaves the low axial modes undamped (plane forces at the
+peak frame scattered 0.06-4.5 kN), so the default stays the reference-field damping.
+
 ### Open items
 
 1. Shape of the wire-rope bend curve (steel D/d 1 and 4).
-2. Termination model (gradual grip) -> correlated fiber strength -> recalibration ->
-   cut-fiber tests of fibre ropes. Damping without a fictitious load path.
+2. Cut strand recovers its load too fast (see above), then the recalibration with
+   protected ends and correlated strength, then the cut-fiber tests of fibre ropes.
 3. Longer specimen for nylon at D/d 8.
 4. The pilot learned model and the demo materials predate phase 2a (no bend term).
 

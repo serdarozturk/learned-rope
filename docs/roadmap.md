@@ -21,7 +21,8 @@ solver if the local behaviour is right, and they are used for **validation**.
 | Scenario | Where it comes from | In the training data? | Status |
 | --- | --- | --- | --- |
 | Tensile test to failure | local | yes | done (phase 1) |
-| Rope bent over a bar / edge / sheave at different radii and wrap angles (strength loss with D/d, contact pressure) | local | **yes**: cylinder radius x wrap angle x tension | todo |
+| Rope bent over a bar / edge / sheave at different radii and wrap angles (strength loss with D/d, contact pressure) | local | **yes**: cylinder radius x wrap angle x tension | single pin, 180 deg: done (phase 2a, fitted bend term) |
+| Rope over several bars: same-direction bends (U, L shapes) and reverse bending (S shape); bars closer than ~a lay length interact | local, but spans several contacts when the bars are close | **yes**: pin count, spacing (in lay lengths), bend direction | todo (after the termination fix): multi-pin support in the reference sim; checks: capstan product e^(mu sum theta), consistency with the single pin; reverse-bending static data wanted (Feyrer, "Wire Ropes") |
 | A few fibers/wires cut (residual strength, where it breaks next) | local, damage state | **yes**: pre-cut fibers at varied fractions and positions | sim supports it, no data yet |
 | Twist / torque (unlaying of twisted ropes under load) | local | yes | todo |
 | Cyclic loading, hysteresis (energy loss; bungee oscillation decay) | local, history | **yes** | todo: needs unloading + rubber/nylon hysteresis model |
@@ -146,6 +147,10 @@ scale with the full fiber simulation.
 2. Phase 2a: reference simulator extensions: rigid obstacles (cylinders, edges) with
    friction, pre-cut fibers, imposed twist, unloading and cyclic loading, real-mass
    dynamic mode, rate-dependent and hysteretic materials (then creep).
+   Done so far: single pin bend, cut fibers (notes.md). In progress: gradual-grip
+   termination + correlated fiber strength (rigid clamps concentrate strain). Next, in
+   this order: several pins incl. reverse bending (added 2026-12-13), then the rate effect
+   (dynamic mode), then creep.
 3. Phase 2b: validate each extension against published data (targets with sources in
    [literature.md](literature.md)).
 4. Phase 2c: decide the items in "Decisions" and generate the dataset

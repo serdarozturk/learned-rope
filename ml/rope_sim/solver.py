@@ -72,7 +72,8 @@ def integrate_particles(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3),
                         flag: wp.array(dtype=int), x_rest: wp.array(dtype=wp.vec3),
                         gravity: wp.vec3, dt: float, damp: float,
                         disp: wp.array(dtype=float), pull_speed: float, axis: wp.vec3,
-                        z0: float, gauge: float, vref: wp.array(dtype=wp.vec3), use_vref: int):
+                        u_ref: wp.array(dtype=float), gauge: float, vref: wp.array(dtype=wp.vec3),
+                        use_vref: int):
     i = wp.tid()
     x_prev[i] = x[i]
     if flag[i] == 2:
@@ -88,8 +89,9 @@ def integrate_particles(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3),
     if use_vref != 0:
         v_ref = vref[i]
     elif gauge > 0.0:
-        u = wp.clamp((wp.dot(x_rest[i], axis) - z0) / gauge, 0.0, 1.0)
-        v_ref = axis * (pull_speed * u)
+        # quasi-static displacement fraction: (z - z0) / gauge for a uniform rope, weighted
+        # by the compliance along the rope with a stiffened termination
+        v_ref = axis * (pull_speed * u_ref[i])
     vi = v_ref + (v[i] - v_ref) * (1.0 - damp * dt) + gravity * dt
     v[i] = vi
     x[i] = x[i] + vi * dt
@@ -97,16 +99,14 @@ def integrate_particles(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3),
 
 @wp.kernel
 def shift_affine_velocity(v: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
-                          x_rest: wp.array(dtype=wp.vec3), axis: wp.vec3,
-                          z0: float, gauge: float, dv: float):
-    """Change the homogeneous stretch velocity of the free particles by dv (clamp speed
+                          u_ref: wp.array(dtype=float), axis: wp.vec3, dv: float):
+    """Change the quasi-static stretch velocity of the free particles by dv (clamp speed
     change). With mass scaling, reversing the clamp alone would send a large inertial
     shock through the specimen."""
     i = wp.tid()
     if w[i] == 0.0:
         return
-    u = wp.clamp((wp.dot(x_rest[i], axis) - z0) / gauge, 0.0, 1.0)
-    v[i] = v[i] + axis * (dv * u)
+    v[i] = v[i] + axis * (dv * u_ref[i])
 
 
 @wp.kernel
@@ -423,6 +423,37 @@ def update_velocities(x: wp.array(dtype=wp.vec3), x_prev: wp.array(dtype=wp.vec3
 
 
 @wp.kernel
+def relative_damping(x: wp.array(dtype=wp.vec3), x_prev: wp.array(dtype=wp.vec3),
+                     w: wp.array(dtype=float), p0: wp.array(dtype=int), p1: wp.array(dtype=int),
+                     broken: wp.array(dtype=int), gamma: float, dt: float,
+                     dv: wp.array(dtype=wp.vec3)):
+    """Internal (momentum-conserving) damping: each segment removes a fraction gamma of the
+    relative velocity of its two ends. Unlike damping towards a reference velocity field it
+    exerts no net force, so it cannot carry load past a cut or into the grips."""
+    s = wp.tid()
+    if broken[s] != 0:
+        return
+    a = p0[s]
+    b = p1[s]
+    wa = w[a]
+    wb = w[b]
+    if wa + wb == 0.0:
+        return
+    rel = (x[b] - x_prev[b]) / dt - (x[a] - x_prev[a]) / dt
+    j = rel * (gamma / (wa + wb))
+    wp.atomic_add(dv, a, j * wa)
+    wp.atomic_sub(dv, b, j * wb)
+
+
+@wp.kernel
+def apply_dv(v: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), dv: wp.array(dtype=wp.vec3)):
+    i = wp.tid()
+    if w[i] > 0.0:
+        v[i] = v[i] + dv[i]
+    dv[i] = wp.vec3(0.0)
+
+
+@wp.kernel
 def update_angular(q: wp.array(dtype=wp.quat), q_prev: wp.array(dtype=wp.quat),
                    omega: wp.array(dtype=wp.vec3), wq: wp.array(dtype=float), dt: float):
     s = wp.tid()
@@ -643,6 +674,9 @@ class SimConfig:
     damping: float = 0.0         # velocity damping rate (1/s); 0 = derived from omega
     gravity: tuple = (0.0, 0.0, 0.0)
     clamp_len: float = 3e-3      # length of rope held by each clamp
+    grip_len: float = 0.0        # protected (unbreakable) length next to each clamp (m)
+    abs_damp_scale: float = 1.0  # fraction of the damping towards the reference velocity field
+    rel_damp: float = 0.0        # internal damping: fraction of segment relative velocity / substep
     iterations: int = 1          # constraint iterations per substep
     seed: int = 0
 
@@ -751,9 +785,19 @@ class RopeSim:
                 draw = rng.weibull(1.0, size=link.max() + 1) ** (1 / wm[segs[0]])
                 brk[segs] = brk_mean[segs] / g[segs] * (ref_len[segs] / l) ** (1 / wm[segs]) * draw[link]
         brk[clamped_seg] = 1e9  # no breaking inside the clamps
+        # Protected ends ("tabs"): no breaking within grip_len of a clamp. A rigid clamp holds
+        # every fiber in its helical position and concentrates strain at its edge; a real
+        # termination (splice, capstan) is far gentler. Termination strength itself belongs
+        # to the knot/splice phase, the material model needs the free-length behaviour.
+        protected = clamped_seg.copy()
+        if cfg.grip_len > 0:
+            zm_rest = 0.5 * (x[p0, 2] + x[p1, 2])
+            protected |= (zm_rest < cfg.clamp_len + cfg.grip_len) | (zm_rest > spec.length - cfg.clamp_len - cfg.grip_len)
+            brk[protected] = 1e9
 
         self.omega_eff = cfg.omega_dt / cfg.dt
         damp = cfg.damping if cfg.damping > 0 else 0.02 * self.omega_eff
+        damp *= cfg.abs_damp_scale
 
         d = device
         f32 = lambda a: wp.array(np.asarray(a, dtype=np.float64), dtype=float, device=d)
@@ -796,7 +840,7 @@ class RopeSim:
         y, tr, stf = per_seg("yield_strain"), per_seg("tangent_ratio"), stiff
         b_ = np.minimum(brk, 10.0)
         e_el = np.where((y > 0) & (b_ > y), y + tr * (b_ - y), b_)
-        self.s_break = f32(np.where(clamped_seg, 1e9, e_el * (1 + stf * e_el ** 2)))
+        self.s_break = f32(np.where(protected, 1e9, e_el * (1 + stf * e_el ** 2)))
         self.use_bend = bool(np.any(per_seg("bend_factor") > 0))
         self.broken = wp.zeros(len(L), dtype=int, device=d)
         self.break_strain = f32(brk)
@@ -815,6 +859,12 @@ class RopeSim:
         self.dissip = wp.zeros(3, dtype=float, device=d)
         self.dissip_total = np.zeros(3)
         self.grid = wp.HashGrid(64, 64, 64, device=d)
+
+        self.dv = wp.zeros(len(x), dtype=wp.vec3, device=d)  # relative damping impulses
+        # quasi-static axial displacement fraction of each particle in a pull test
+        # (0 at the bottom clamp, 1 at the top)
+        cl = cfg.clamp_len
+        self.u_ref = f32(np.clip((x[:, 2] - cl) / (spec.length - 2 * cl), 0.0, 1.0))
 
         self.r_max = float(np.max(rad))
         self.damp = damp
@@ -882,7 +932,7 @@ class RopeSim:
         wp.launch(advance_time, 1, inputs=[self.t, self.disp, dt, self.pull_speed], device=d)
         wp.launch(integrate_particles, npt, inputs=[self.x, self.v, self.x_prev, self.w, self.flag, self.x_rest,
                                                     self.gravity, dt, self.damp, self.disp, self.pull_speed, self.axis,
-                                                    self.cfg.clamp_len, self.pull_gauge, self.vref,
+                                                    self.u_ref, self.pull_gauge, self.vref,
                                                     self.use_vref], device=d)
         wp.launch(integrate_rotations, ns, inputs=[self.q, self.omega, self.q_prev, self.wq, dt, self.damp], device=d)
         b = self.bend
@@ -914,6 +964,10 @@ class RopeSim:
                                                  self.dissip, dt], device=d)
             wp.launch(apply_deltas, npt, inputs=[self.x, self.delta, self.count], device=d)
         wp.launch(update_velocities, npt, inputs=[self.x, self.x_prev, self.v, self.w, dt], device=d)
+        if self.cfg.rel_damp > 0.0:
+            wp.launch(relative_damping, ns, inputs=[self.x, self.x_prev, self.w, self.p0, self.p1, self.broken,
+                                                    self.cfg.rel_damp, dt, self.dv], device=d)
+            wp.launch(apply_dv, npt, inputs=[self.v, self.w, self.dv], device=d)
         wp.launch(update_angular, ns, inputs=[self.q, self.q_prev, self.omega, self.wq, dt], device=d)
         if self.use_bend:
             wp.launch(zero_float, ns, inputs=[self.kappa], device=d)
@@ -936,8 +990,8 @@ class RopeSim:
         stretch velocity so the change does not shock the (mass-scaled) specimen."""
         if self.pull_gauge > 0.0 and speed != self.pull_speed:
             wp.launch(shift_affine_velocity, self.n_particles,
-                      inputs=[self.v, self.w, self.x_rest, self.axis, self.cfg.clamp_len,
-                              self.pull_gauge, speed - self.pull_speed], device=self.device)
+                      inputs=[self.v, self.w, self.u_ref, self.axis, speed - self.pull_speed],
+                      device=self.device)
         self.pull_speed = speed
 
     def frame(self, substeps):

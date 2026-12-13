@@ -8,13 +8,13 @@ from .solver import RopeSim, SimConfig
 
 
 def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=96000, substeps_per_frame=100,
-                seed=0, iterations=1, verbose=True, prepare=None):
+                seed=0, iterations=1, verbose=True, prepare=None, cfg_kw=None):
     """Pull until the rope has fully failed (force < 2% of peak) or max_strain is reached.
 
     Helical fibers can straighten after the core breaks, so ropes keep carrying load
     well past the fiber break strain; max_strain leaves room for that.
     """
-    cfg = SimConfig(seed=seed, iterations=iterations)
+    cfg = SimConfig(seed=seed, iterations=iterations, **(cfg_kw or {}))
     sim = RopeSim(spec, cfg)
     if prepare is not None:
         prepare(sim)   # e.g. cut fibers before the test (damage.cut_fibers)
