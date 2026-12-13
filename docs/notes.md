@@ -2,7 +2,41 @@
 
 Scope, scenario list and the model design decisions: [roadmap.md](roadmap.md).
 
-## Phase 1h: nylon loop-loss retune attempt, reverted (2026-12-13)
+## Phase 1h: energy loss from internal dissipation; shock cord refit (2026-12-13)
+
+**The loop-area loss was wrong, not the nylon.** The solver now sums the dissipated work
+from its internal variables every substep (`RopeSim.dissip_total`, J): plastic set (branch
+force x rest-length shift), the hysteresis slider (same), and fiber-fiber friction (Coulomb
+force x slip left after the correction; an estimate, Jacobi averaging ignored).
+`cycle_metrics` reports it as `loss_int` next to the loop-area `loss`;
+`ml/scripts/loss_check.py` compares the two (cycle 0 is bedding-in, steady = cycles 2+):
+
+| case | loop area, steady | internal, steady | internal split: plastic / slider / friction |
+| --- | --- | --- | --- |
+| 6 mm nylon, 1g fit, seed 0 | 1.5 +- 3 % | 13.7 +- 0.4 % | 0.5 / 9.0 / 4.2 % |
+| same, seed 1 | 4.7 +- 3 % | 14.8 +- 1.0 % | 1.6 / 8.9 / 4.0 % |
+| same, seed 0, pulled 4x slower | 10.4 +- 1.8 % | 15.9 +- 0.4 % | 0.6 / 8.0 / 7.3 % |
+| nylon, phase 1f fit and 20 mm lay | 2.3 +- 3 % | 21.5 +- 2 % | 2.7 / 9.8 / 8.4 % |
+| 8 mm shock cord (1f fit), cycle 2 | 6.7 % | 6.3 % | 0 / 5.4 / 0.9 % |
+
+- The two agree where the loop is trustworthy (nylon cycle 0: 60 / 57 %; shock cord cycle 2).
+  On the narrow, stiff nylon loops the loop area is biased low and noisy; pulling 4x slower
+  moves it from 1.5 % to 10 %: the error comes from the mass-scaled dynamics (the specimen's
+  scaled inertia and the velocity shift at each reversal exchange energy that never passes
+  the clamp force). On the shock cord the loop area reads too high instead (cycles 0-1).
+- So the 1g nylon was fine all along: **~14-16 % loss per bedded cycle**, inside the 6-20 %
+  band. No refit; the retune attempt below was solving a measurement problem.
+- The friction part is only an estimate: it grew from 4 % to 7 % when pulling slower, so
+  the nylon loss is somewhere in ~10-16 % (loop area at low speed to internal sum).
+- **Shock cord refit:** the 1f rubber fit dissipated only ~6.5 % per cycle (it had been tuned
+  on the inflated loop area of the first cycles). Slider 15 % -> 35 % of the stiffness,
+  E 1.85 -> 2.25 MPa: loss 17 / 13 / 14 % over three cycles to ~100 % (target ~15 %), load
+  at 100 % 35 / 54 / 88 N for 6 / 8 / 10 mm (Marlow 27-40 / 48-70 / 80-120 N), break loads
+  2.1 / 3.3 / 5.4 kN as before ([shockcord_check.md](shockcord_check.md)).
+- Measure losses from `loss_int` from now on; the loop area stays in the tables for reference.
+- Same parameters, rerun: nylon break 8.30 kN (8.60 kN before): GPU run-to-run scatter (~3 %).
+
+### Retune attempt (before the measurement fix), reverted
 
 Goal: bring the bedded loop loss of the 1g nylon fit (~0) back into the weak 6-20 % band
 without losing the other targets, in at most two tuning rounds (6 candidates, 4 bedding
@@ -24,9 +58,8 @@ failed (peak 1.2 kN instead of ~7.9 kN). So it was **reverted to the 1g fit**.
 
 Finding: the loss read from the force-displacement loop scatters by about +-10 % between
 nearly identical runs and cycles (force noise ~+-25 N on a 1.6 kN loop of only ~4 % strain),
-larger than the target band itself. It cannot be tuned this way. **Open item:** measure the
-dissipation from the internal variables (slider work phi E A ys |d slip| plus fiber-fiber
-friction work, summed over the cycle), which is exact and noise-free, then retune.
+larger than the target band itself. It cannot be tuned this way, hence the internal
+dissipation measure above.
 
 ## Phase 1g: nylon recalibrated with the measured lay; interactive preview (2026-12-13)
 

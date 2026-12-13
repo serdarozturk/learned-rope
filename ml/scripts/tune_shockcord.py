@@ -1,8 +1,8 @@
 """Try rubber hysteresis parameters on the 8 mm shock cord. Each argument is a JSON dict of
 overrides for the rubber material, e.g.
   uv run python scripts/tune_shockcord.py '{"E": 2.0e6, "slip_fraction": 0.3, "slip_strain": 0.15}'
-Targets: load at 100 % elongation 48-70 N (Marlow), loop loss ~27 % per cycle to ~100 %
-(Fabris et al. 2012, 19 mm bungee cord).
+Targets: load at 100 % elongation 48-70 N (Marlow), loss ~15 % per cycle to ~100 %
+(plausible 10-27 %, docs/notes.md), measured from the internal dissipation (phase 1h).
 Env: TUNE_LENGTH (default 0.15), TUNE_CYCLES (default 3).
 """
 import dataclasses
@@ -38,7 +38,9 @@ for arg in sys.argv[1:] or ["{}"]:
     cyc = run_cyclic(with_rubber(shockcord_8mm(LENGTH), over), f100, lo=0.03, hi=1.0, cycles=CYCLES,
                      verbose=False)
     rows = cycle_metrics(cyc)
-    loss = [r["loss"] for r in rows]
+    loss = [r["loss_int"] for r in rows]   # internal dissipation (the loop area is biased)
+    loop = [r["loss"] for r in rows]
     print(f"{arg}\n  load at 100 % {f100:5.1f} N  loss per cycle {' '.join(f'{x:.3f}' for x in loss)}  "
-          f"mean {np.mean(loss):.3f}  tops {' '.join(f'{r['strain_top']:.2f}' for r in rows)}  "
+          f"mean {np.mean(loss):.3f}  (loop area {' '.join(f'{x:.3f}' for x in loop)})  "
+          f"tops {' '.join(f'{r['strain_top']:.2f}' for r in rows)}  "
           f"bottoms {' '.join(f'{r['strain_bottom']:.3f}' for r in rows)}", flush=True)

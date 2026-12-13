@@ -222,7 +222,7 @@ def solve_contacts(grid: wp.uint64, x: wp.array(dtype=wp.vec3), x_prev: wp.array
                    mu_seg: wp.array(dtype=float),
                    mid: wp.array(dtype=wp.vec3), query_r: float,
                    delta: wp.array(dtype=wp.vec3), count: wp.array(dtype=float),
-                   n_contacts: wp.array(dtype=int)):
+                   n_contacts: wp.array(dtype=int), dissip: wp.array(dtype=float), dt: float):
     i = wp.tid()
     if broken[i] != 0:
         return
@@ -279,6 +279,10 @@ def solve_contacts(grid: wp.uint64, x: wp.array(dtype=wp.vec3), x_prev: wp.array
         fric = rel_t
         if lt > mu * depth:
             fric = rel_t * (mu * depth / lt)
+            # sliding: friction work = Coulomb force (mu * normal impulse increment of this
+            # pass, F = dx / (W dt^2) with the same, possibly scaled, masses as the solve)
+            # times the slip left after the correction (Jacobi averaging ignored)
+            wp.atomic_add(dissip, 2, mu * depth / (W * dt * dt) * (lt - mu * depth))
         corr = (n * depth - fric) / W
         wp.atomic_add(delta, a0, corr * wa0)
         wp.atomic_add(delta, a1, corr * wa1)
@@ -331,13 +335,20 @@ def plasticity_and_breaks(x: wp.array(dtype=wp.vec3), p0: wp.array(dtype=int), p
                           eps_slip: wp.array(dtype=float), eps_p: wp.array(dtype=float),
                           break_strain: wp.array(dtype=float),
                           broken: wp.array(dtype=int), break_time: wp.array(dtype=float),
-                          t: wp.array(dtype=float)):
+                          t: wp.array(dtype=float), compliance: wp.array(dtype=float),
+                          stiffening: wp.array(dtype=float), dissip: wp.array(dtype=float)):
     s = wp.tid()
     if broken[s] != 0:
         return
-    eps = wp.length(x[p1[s]] - x[p0[s]]) / rest_len[s] - 1.0
+    L0 = rest_len[s]
+    ln = wp.length(x[p1[s]] - x[p0[s]])
+    eps = ln / L0 - 1.0
     y = yield_strain[s]
     ep = eps_set[s]
+    ep_old = ep
+    # axial stiffness of the combined spring (N/m), as in elastic_force
+    ec = ln / (L0 * (1.0 + eps_p[s])) - 1.0
+    k = (1.0 + stiffening[s] * ec * ec) / (compliance[s] * (1.0 + eps_p[s]))
     if y > 0.0:
         # main branch: 1D return mapping, linear hardening: elastic strain e <= y + h * eps_set
         h = hardening[s]
@@ -347,10 +358,14 @@ def plasticity_and_breaks(x: wp.array(dtype=wp.vec3), p0: wp.array(dtype=int), p
             ep = ep + f / (1.0 + h)
             eps_set[s] = ep
     phi = slip_frac[s]
+    # dissipated work = branch force x shift of its rest length (exact for the return maps)
+    if ep != ep_old:
+        wp.atomic_add(dissip, 0, wp.abs((1.0 - phi) * k * (ln - L0 * (1.0 + ep)) * L0 * (ep - ep_old)))
     es = 0.0
     if phi > 0.0:
         # Jenkins branch: its elastic strain is limited to +-slip_strain, beyond that it slips
         es = eps_slip[s]
+        es_old = es
         ys = slip_strain[s]
         ef = (1.0 + eps) / (1.0 + es) - 1.0
         if ef > ys:
@@ -358,6 +373,8 @@ def plasticity_and_breaks(x: wp.array(dtype=wp.vec3), p0: wp.array(dtype=int), p
         elif ef < -ys:
             es = (1.0 + eps) / (1.0 - ys) - 1.0
         eps_slip[s] = es
+        if es != es_old:
+            wp.atomic_add(dissip, 1, wp.abs(phi * k * (ln - L0 * (1.0 + es)) * L0 * (es - es_old)))
     # two parallel linear springs = one spring with the stiffness-weighted rest strain;
     # eps_p is that effective rest strain, used by the stretch constraint and force readout
     eps_p[s] = (1.0 - phi) * ep + phi * es
@@ -613,6 +630,10 @@ class RopeSim:
         self.disp = wp.zeros(1, dtype=float, device=d)   # clamp displacement along axis (m)
         self.force =wp.zeros(1, dtype=float, device=d)
         self.tension = wp.zeros(len(L), dtype=float, device=d)
+        # dissipated work (J) since the last frame: [plastic set, hysteresis slider, fiber-fiber
+        # friction]; frame() moves it into the float64 running total dissip_total
+        self.dissip = wp.zeros(3, dtype=float, device=d)
+        self.dissip_total = np.zeros(3)
         self.grid = wp.HashGrid(64, 64, 64, device=d)
 
         self.r_max = float(np.max(rad))
@@ -648,7 +669,8 @@ class RopeSim:
             wp.launch(solve_contacts, ns, inputs=[self.grid.id, self.x, self.x_prev, self.w, self.p0, self.p1,
                                                   self.fiber, self.local, self.broken, self.radius, self.rest_len,
                                                   self.poisson, self.mu, self.mid, query_r,
-                                                  self.delta, self.count, self.n_contacts], device=d)
+                                                  self.delta, self.count, self.n_contacts,
+                                                  self.dissip, dt], device=d)
             wp.launch(apply_deltas, npt, inputs=[self.x, self.delta, self.count], device=d)
         wp.launch(update_velocities, npt, inputs=[self.x, self.x_prev, self.v, self.w, dt], device=d)
         wp.launch(update_angular, ns, inputs=[self.q, self.q_prev, self.omega, self.wq, dt], device=d)
@@ -656,7 +678,8 @@ class RopeSim:
                                                      self.hardening, self.eps_set, self.slip_frac,
                                                      self.slip_strain, self.eps_slip, self.eps_p,
                                                      self.break_strain,
-                                                     self.broken, self.break_time, self.t], device=d)
+                                                     self.broken, self.break_time, self.t,
+                                                     self.compliance, self.stiffening, self.dissip], device=d)
         wp.launch(clamp_force, ns, inputs=[self.x, self.q, self.p0, self.p1, self.rest_len, self.compliance,
                                            self.stiffening, self.eps_p, self.flag, self.broken, self.axis,
                                            self.force], device=d)
@@ -684,4 +707,6 @@ class RopeSim:
         wp.launch(segment_tension, self.n_segments, inputs=[self.x, self.q, self.p0, self.p1, self.rest_len,
                                                              self.compliance, self.stiffening, self.eps_p,
                                                              self.broken, self.tension], device=d)
+        self.dissip_total += self.dissip.numpy().astype(np.float64)
+        self.dissip.zero_()
         return float(self.force.numpy()[0]) / substeps

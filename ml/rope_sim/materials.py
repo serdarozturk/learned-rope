@@ -92,10 +92,9 @@ NYLON_YARN = Material("nylon_yarn", E=3.55e9, G=1.0e9, density=1140, break_strai
 #    only part of the total.
 # Refitted in phase 1g for the measured rope lay of 4.4 D (Halabi et al. 2023; was 3.3 D):
 # the longer lay makes the rope stiffer, so E 5.0 -> 3.7 GPa, tangent 0.32 -> 0.45, break
-# strain 0.27 -> 0.23 (docs/notes.md, phase 1g). The previous fit is NYLON_LAY33. With the
-# refit the bedded loop loss reads ~0 +- 10 %: the force-displacement loop measurement is
-# noise-dominated (phase 1h tried a 0.1 % / 25 % slider: no clear gain, and the x0.75 lay run
-# failed, so it was reverted). Open item: measure the dissipation from the internal variables.
+# strain 0.27 -> 0.23 (docs/notes.md, phase 1g). The previous fit is NYLON_LAY33. Bedded loss
+# ~14-16 % per cycle from the internal dissipation (phase 1h); the loop area read ~0 because
+# it is biased by the mass-scaled dynamics.
 NYLON = Material("nylon", E=3.7e9, G=0.5e9, density=1140, break_strain=0.23, weibull_m=15,
                  friction=0.25, stiffening=120.0, yield_strain=0.003, tangent_ratio=0.45,
                  poisson=0.4, slip_fraction=0.2, slip_strain=0.004)
@@ -118,11 +117,12 @@ POLYESTER_SPUN = Material("polyester_spun", E=6e9, G=1.0e9, density=1380, break_
                           weibull_m=10, friction=0.3, yield_strain=0.02, tangent_ratio=0.45,
                           poisson=0.4)
 # Natural rubber thread: mild stiffening, ~500 % at break. Rate-independent hysteresis
-# (Jenkins branch, 15 % of the stiffness, slips at +-15 % strain) gives ~14.5 % loop loss per
-# cycle to 100 % on the 8 mm shock cord (sheath friction alone: ~2.6 %). Target ~15 %, PROVISIONAL:
-# 27 % from one used 19 mm bungee-jumping cord (Fabris et al. 2012), 12-20 % for braided
-# elastic cords from an unverified summary. E refitted to keep 48-70 N at 100 % (Marlow).
-# No Mullins softening: the first cycle is not lossier than later ones.
-RUBBER = Material("rubber", E=1.85e6, G=0.6e6, density=950, break_strain=5.0, weibull_m=8,
+# (Jenkins branch, 35 % of the stiffness, slips at +-15 % strain) gives ~15 % energy loss per
+# cycle to 100 % on the 8 mm shock cord, measured from the internal dissipation (phase 1h; the
+# phase 1f fit, 15 % / +-15 %, read ~14 % from the loop area but dissipated only ~6.5 %).
+# Target ~15 %, PROVISIONAL: 27 % from one used 19 mm bungee-jumping cord (Fabris et al. 2012),
+# 12-20 % for braided elastic cords from an unverified summary. E refitted to keep 48-70 N at
+# 100 % (Marlow). No Mullins softening: the first cycle is only slightly lossier.
+RUBBER = Material("rubber", E=2.25e6, G=0.6e6, density=950, break_strain=5.0, weibull_m=8,
                   friction=0.6, stiffening=0.05, poisson=0.5, ref_length=0.05,
-                  slip_fraction=0.15, slip_strain=0.15)
+                  slip_fraction=0.35, slip_strain=0.15)

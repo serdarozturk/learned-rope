@@ -74,10 +74,14 @@ def main():
                          f"({r['southern_break_kN']:.2f}) | {r['strain_at_peak']:.2f} |")
         lines.append("")
     if "cycles" in out:
-        lines += ["8 mm, cycled to ~100 % (target ~15 % loop loss, plausible 10-27 %; see docs/notes.md):", "",
-                  "| cycle | top strain | bottom strain | loop loss |", "| --- | --- | --- | --- |"]
+        lines += ["8 mm, cycled to ~100 % (target ~15 % energy loss per cycle, plausible 10-27 %; see",
+                  "docs/notes.md). Loss from the internal dissipation; the loop area of the force record",
+                  "is biased by the mass-scaled dynamics (phase 1h) and shown for reference only.", "",
+                  "| cycle | top strain | bottom strain | loss (internal) | loop area |",
+                  "| --- | --- | --- | --- | --- |"]
         for r in out["cycles"]["cycles"]:
-            lines.append(f"| {r['cycle']} | {r['strain_top']:.3f} | {r['strain_bottom']:.3f} | {r['loss']:.3f} |")
+            lines.append(f"| {r['cycle']} | {r['strain_top']:.3f} | {r['strain_bottom']:.3f} | "
+                         f"{r['loss_int']:.3f} | {r['loss']:.3f} |")
     (ROOT / "docs" / "shockcord_check.md").write_text("\n".join(lines) + "\n")
 
 

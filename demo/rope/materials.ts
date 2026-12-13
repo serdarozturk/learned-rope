@@ -46,12 +46,12 @@ export const MATERIALS: RopeMaterial[] = [
     setStrain: (em) => Math.max(0, em - steelT(em) / STEEL_EA),
   },
   {
-    // 8 mm shock cord (Marlow ~59 N at 100 %); the braided cover locks up past ~150 % and the
-    // cord breaks near 3.1 kN at ~240 % (fiber-level sim, docs/shockcord_check.md)
-    key: 'shockcord', label: '8 mm bungee (şok kordonu)', diameter: 8e-3, mu: 0.048, mbl: 3100, weibullM: 8,
+    // 8 mm shock cord (Marlow 48-70 N at 100 %, sim 54 N); the braided cover locks up past
+    // ~150 % and the cord breaks near 3.2 kN at ~240 % (fiber-level sim, docs/shockcord_check.md)
+    key: 'shockcord', label: '8 mm bungee (şok kordonu)', diameter: 8e-3, mu: 0.048, mbl: 3200, weibullM: 8,
     tension: (e) => {
       const x = Math.max(e, 0);
-      return 56 * x + 3425 * 0.1 * (softplus((x - 1.5) / 0.1) - softplus(-1.5 / 0.1));
+      return 54 * x + 3425 * 0.1 * (softplus((x - 1.5) / 0.1) - softplus(-1.5 / 0.1));
     },
     setStrain: (em) => 0.1 * em,   // rubber is mostly elastic; ~15 % loop loss (provisional)
   },

@@ -12,7 +12,8 @@ from .solver import RopeSim, SimConfig
 
 
 def run_cyclic(spec: RopeSpec, mbl, lo=0.004, hi=0.20, cycles=10, speed=None,
-               substeps_per_frame=100, seed=0, iterations=1, max_frames=20000, verbose=True):
+               substeps_per_frame=100, seed=0, iterations=1, max_frames=20000, verbose=True,
+               speed_factor=1.0):
     """Cycle the clamp between loads lo*mbl and hi*mbl (N).
 
     speed: clamp speed (m/s); default is the tensile-test speed for this rope, so results
@@ -24,11 +25,12 @@ def run_cyclic(spec: RopeSpec, mbl, lo=0.004, hi=0.20, cycles=10, speed=None,
     if speed is None:
         max_strain = spec.max_strain or 6.0 * spec.material.break_strain
         speed = max_strain * gauge / (96000 * cfg.dt)
+    speed *= speed_factor
     sim.pull_gauge = gauge
     if speed > 0.1 * sim.min_wave_speed:
         print(f"  WARNING: speed {speed:.3g} m/s is not << slowest wave speed {sim.min_wave_speed:.3g} m/s")
 
-    rec = dict(strain=[], force=[], cycle=[], direction=[], n_broken=[], eps_p_mean=[])
+    rec = dict(strain=[], force=[], cycle=[], direction=[], n_broken=[], eps_p_mean=[], dissip=[])
     direction, cycle = 1, 0
     t0 = time.time()
     for f in range(max_frames):
@@ -47,6 +49,7 @@ def run_cyclic(spec: RopeSpec, mbl, lo=0.004, hi=0.20, cycles=10, speed=None,
         rec["direction"].append(direction)
         rec["n_broken"].append(broken)
         rec["eps_p_mean"].append(float(sim.eps_p.numpy().mean()))
+        rec["dissip"].append(sim.dissip_total.copy())   # running total, J (3 components)
         if direction > 0 and force >= hi * mbl:
             direction = -1
             if verbose:
@@ -73,9 +76,20 @@ def run_cyclic(spec: RopeSpec, mbl, lo=0.004, hi=0.20, cycles=10, speed=None,
 
 def cycle_metrics(res):
     """Per cycle: strain at top and bottom, secant stiffness (EA/MBL), loading work and loop
-    area (both per unit gauge length and per MBL, i.e. in units of MBL*strain)."""
+    area (both per unit gauge length and per MBL, i.e. in units of MBL*strain).
+
+    Two loss ratios (energy lost / loading work):
+      loss        loop area of the force-strain record. Scatters by ~+-10 % on narrow loops:
+                  the loop is a small difference of two large, noisy integrals.
+      loss_int    dissipation summed from the solver's internal variables (plastic set,
+                  hysteresis slider, fiber-fiber friction), exact up to the friction estimate.
+                  dissip_parts splits it, in the same units.
+    """
     eps, F, cyc, mbl = res["strain"], res["force"] / res["mbl"], res["cycle"], res["mbl"]
+    D = res.get("dissip")
+    scale = 1.0 / (res["mbl"] * res["gauge"])   # J -> MBL * strain
     rows = []
+    idx = np.arange(len(cyc))
     for c in np.unique(cyc):
         m = cyc == c
         e, f, d = eps[m], F[m], res["direction"][m]
@@ -85,10 +99,17 @@ def cycle_metrics(res):
         up, down = slice(0, top + 1), slice(top, len(e))
         w_load = np.trapezoid(f[up], e[up])
         w_unload = -np.trapezoid(f[down], e[down])
-        rows.append(dict(
+        row = dict(
             cycle=int(c), strain_top=float(e[top]), strain_bottom=float(e[-1]),
             krd=float((f[top] - f[-1]) / max(e[top] - e[-1], 1e-9)),
             work_load=float(w_load), loop=float(w_load - w_unload),
             loss=float((w_load - w_unload) / max(w_load, 1e-12)),
-        ))
+        )
+        if D is not None and len(D):
+            i0, i1 = idx[m][0], idx[m][-1]
+            prev = D[i0 - 1] if i0 > 0 else np.zeros(3)
+            parts = (D[i1] - prev) * scale
+            row.update(dissip_parts=[float(p) for p in parts],
+                       loss_int=float(parts.sum() / max(w_load, 1e-12)))
+        rows.append(row)
     return rows
