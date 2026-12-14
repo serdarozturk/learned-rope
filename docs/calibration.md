@@ -12,10 +12,10 @@ Source: [Super Metal Products datasheet](https://www.supermetalproducts.ca/files
 | --- | --- | --- | --- |
 | Diameter | 5.0 mm | 5.2 mm | |
 | Mass | 130.0 g/m | 126.0 g/m | (fitted) |
-| Break load (minimum) | 22.50 kN | 21.83 kN | -3 % |
-| Break load per seed | | 22.01, 21.65 kN | |
-| Peak / strain at peak (raw) | | 21.83 kN at 1.2% | |
-| Run time | | 5 s, 1169 segments | |
+| Break load (minimum) | 22.50 kN | 22.95 kN | +2 % |
+| Break load per seed | | 23.27, 22.63 kN | |
+| Peak / strain at peak (raw) | | 22.95 kN at 1.5% | |
+| Run time | | 43 s, 1169 segments | |
 
 ### 6 mm 3-strand nylon
 
@@ -41,15 +41,15 @@ Source: [Marlow Ropes datasheet MA-DA-006](https://www.shopusa.marlowropes.com/c
 | --- | --- | --- | --- |
 | Diameter | 8.0 mm | 8.8 mm | |
 | Mass | 40.0 g/m | 40.0 g/m | (fitted) |
-| Break load (average) | 8.70 kN | 8.57 kN | -1 % |
+| Break load (average) | 8.70 kN | 9.35 kN | +7 % |
 | Break load (minimum) | 8.00 kN | | |
-| Free-length break load (datasheet / splice efficiency 85%-100%) | 8.70-10.24 kN | 8.57 kN | outside the band |
-| Break load per seed | | 7.73, 9.41 kN | |
+| Free-length break load (datasheet / splice efficiency 85%-100%) | 8.70-10.24 kN | 9.35 kN | inside the band |
+| Break load per seed | | 8.61, 10.09 kN | |
 | Elongation at 10% of break load | 1.7% | 1.1% | -0.6 pt |
-| Elongation at 20% of break load | 2.8% | 2.4% | -0.4 pt |
-| Elongation at break | 13.0% | 10.8% | -2.2 pt |
-| Peak / strain at peak (raw) | | 8.57 kN at 11.2% | |
-| Run time | | 29 s, 3584 segments | |
+| Elongation at 20% of break load | 2.8% | 2.5% | -0.3 pt |
+| Elongation at break | 13.0% | 11.8% | -1.2 pt |
+| Peak / strain at peak (raw) | | 9.35 kN at 12.2% | |
+| Run time | | 98 s, 3584 segments | |
 
 ### 8 mm polyester-covered shock cord (natural rubber core)
 

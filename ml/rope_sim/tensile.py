@@ -34,13 +34,14 @@ def section_force(x, axial, p0, p1, frac=0.5):
 
 
 def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=None, substeps_per_frame=100,
-                seed=0, iterations=1, verbose=True, prepare=None, cfg_kw=None):
+                seed=0, iterations=None, verbose=True, prepare=None, cfg_kw=None):
     """Pull until the rope has fully failed (force < 2% of peak) or max_strain is reached.
 
     Helical fibers can straighten after the core breaks, so ropes keep carrying load
     well past the fiber break strain; max_strain leaves room for that.
     substeps_total None: as many as the quasi-static speed QS_SPEED needs.
     """
+    iterations = iterations or spec.solver_iterations
     cfg = SimConfig(seed=seed, iterations=iterations, **{**QS_CFG, **(cfg_kw or {})})
     sim = RopeSim(spec, cfg)
     if prepare is not None:

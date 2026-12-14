@@ -24,6 +24,9 @@ class RopeSpec:
     materials: list = field(default_factory=list)  # Material per fiber
     area_scale: list = field(default_factory=list)  # load-bearing area / (pi r^2) per fiber
     max_strain: float | None = None                # tensile test limit (default 6x break strain)
+    # constraint iterations per substep the tests use: stiff ropes (steel, polyester) are not
+    # converged with one (break load ~6-10 % low; notes "Load measurement")
+    solver_iterations: int = 1
 
     def add(self, pts, r, strand, material: Material | None = None, area_scale=1.0):
         self.fibers.append(np.asarray(pts, dtype=np.float64))

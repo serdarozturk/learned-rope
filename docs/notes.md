@@ -314,10 +314,13 @@ The fitted parameters of steel and polyester absorbed this error.
 
 ### Open items
 
-1. Stiff ropes need >= 4 iterations: recalibrate steel and polyester (their misses, steel
-   3 % under the minimum and polyester 2 % under the band, may vanish), re-check their bend
-   factors, and check whether the shock cord's 13 % section-clamp gap (stiff sheath on a
-   soft core) is the same convergence error.
+1. **Shock cord load past sheath lock (unsolved; must be settled before the dataset).**
+   8/10 mm: section 13 % below the clamp at 100 %. Not convergence: with 4 iterations the
+   sections at 80 % of the peak spread 50-80 N against a 36 N clamp (worse than with 1).
+   Below sheath lock the two agree within ~10 %. Fine for the demo (Marlow's own band is
+   +-19 %), not for training data in the lock region. Next: an energy load cell (clamp work
+   = stored + dissipated energy) to tell which reading is right, then the sheath-core
+   contacts during lock.
 2. Cut tests of all ropes at the QS speed. Polyester break scatter (+-9 % between two
    seeds) needs more seeds there.
 2. Shape of the wire-rope bend curve (steel D/d 1 and 4).

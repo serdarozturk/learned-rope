@@ -53,12 +53,12 @@ class LegProbe:
         return out
 
 
-def run_bend(spec: RopeSpec, pin_radius, mu_pin=0.2, seed=0, iterations=1, max_strain=None,
+def run_bend(spec: RopeSpec, pin_radius, mu_pin=0.2, seed=0, iterations=None, max_strain=None,
              wrap_substeps=40000, settle_substeps=4000, pull_substeps=None,
              substeps_per_frame=100, cut=None, verbose=True):
     """pull_substeps None: pin speed from the quasi-static rule (tensile.QS_SPEED)."""
     from .tensile import QS_CFG, QS_SPEED
-    cfg = SimConfig(seed=seed, iterations=iterations, **QS_CFG)
+    cfg = SimConfig(seed=seed, iterations=iterations or spec.solver_iterations, **QS_CFG)
     sim = RopeSim(spec, cfg)
     if cut is not None:
         cut(sim)

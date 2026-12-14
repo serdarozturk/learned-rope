@@ -147,10 +147,11 @@ scale with the full fiber simulation.
 2. Phase 2a: reference simulator extensions: rigid obstacles (cylinders, edges) with
    friction, pre-cut fibers, imposed twist, unloading and cyclic loading, real-mass
    dynamic mode, rate-dependent and hysteretic materials (then creep).
-   Done so far: single pin bend, cut fibers (notes.md). In progress: gradual-grip
-   termination + correlated fiber strength (rigid clamps concentrate strain). Next, in
-   this order: several pins incl. reverse bending (added 2026-12-13), then the rate effect
-   (dynamic mode), then creep.
+   Done so far: single pin bend, cut fibers, protected ends + correlated fiber strength,
+   quasi-static pull speed rule, solver iterations for stiff ropes, recalibration
+   (notes.md). Next, in this order: cut tests at the QS speed, several pins incl. reverse
+   bending (added 2026-12-13), then the rate effect (dynamic mode), then creep.
+   **Before phase 2c:** settle the shock cord load past sheath lock (notes, open item 1).
 3. Phase 2b: validate each extension against published data (targets with sources in
    [literature.md](literature.md)).
 4. Phase 2c: decide the items in "Decisions" and generate the dataset

@@ -12,7 +12,7 @@ from .solver import RopeSim, SimConfig
 
 
 def run_cyclic(spec: RopeSpec, mbl, lo=0.004, hi=0.20, cycles=10, speed=None,
-               substeps_per_frame=100, seed=0, iterations=1, max_frames=20000, verbose=True,
+               substeps_per_frame=100, seed=0, iterations=None, max_frames=20000, verbose=True,
                speed_factor=1.0):
     """Cycle the clamp between loads lo*mbl and hi*mbl (N).
 
@@ -20,7 +20,7 @@ def run_cyclic(spec: RopeSpec, mbl, lo=0.004, hi=0.20, cycles=10, speed=None,
     (tensile.QS_SPEED), so results are comparable with the calibration runs.
     """
     from .tensile import QS_CFG, QS_SPEED
-    cfg = SimConfig(seed=seed, iterations=iterations, **QS_CFG)
+    cfg = SimConfig(seed=seed, iterations=iterations or spec.solver_iterations, **QS_CFG)
     sim = RopeSim(spec, cfg)
     gauge = spec.length - 2 * cfg.clamp_len
     if speed is None:

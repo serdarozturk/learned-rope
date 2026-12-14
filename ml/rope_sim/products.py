@@ -51,6 +51,9 @@ def _with_material(spec, mat):
     return spec
 
 
+STIFF_ITERATIONS = 4   # steel and polyester: converged from 4 (notes "Load measurement")
+
+
 def _correlate(spec, length):
     """Fiber strength varies over `length` (about a lay length) instead of per segment: a
     weak spot of a yarn is longer than one 1-2 mm segment, and per-segment strength let a
@@ -71,6 +74,7 @@ def guy_strand_5mm(length, grade=1500):
     Wire area from the datasheet wire diameter; the zinc coating adds mass but no strength."""
     spec = g.steel_cable(length=length, seg=1.5e-3, r=0.85e-3, lay=GUY_LAY_FACTOR * 5.0e-3)
     spec.name = f"guy_strand_5mm_g{grade}"
+    spec.solver_iterations = STIFF_ITERATIONS
     return _correlate(_with_material(spec, steel_grade(grade)), GUY_LAY_FACTOR * 5.0e-3)
 
 
@@ -81,6 +85,7 @@ def pc_strand_9_3mm(length, grade=1770):
     r = (52e-6 / 3.141592653589793 / (6 + core_ratio ** 2)) ** 0.5
     spec = g.steel_cable(length=length, seg=2.0e-3, r=r, lay=PC_LAY_FACTOR * 9.3e-3, core_r=r * core_ratio)
     spec.name = f"pc_strand_9_3mm_y{grade}"
+    spec.solver_iterations = STIFF_ITERATIONS
     return _correlate(_with_material(spec, steel_grade(grade)), PC_LAY_FACTOR * 9.3e-3)
 
 
@@ -110,6 +115,7 @@ def polyester_8plait_8mm(length):
     cover = [i for i, s in enumerate(spec.strand) if s != 0]
     spec.match_mass(40e-3 * CORE_MASS_FRACTION, core)
     spec.match_mass(40e-3, cover)
+    spec.solver_iterations = STIFF_ITERATIONS
     return _correlate(spec, 0.030)
 
 

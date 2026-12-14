@@ -74,7 +74,8 @@ def main():
         # break load scatters ~5 % between seeds: average two (one for the shock cord, which
         # has no break target and is slow)
         n_seeds = 1 if not target.min_break_kN else int(os.environ.get("CAL_SEEDS", "2"))
-        runs = [run_tensile(build(LENGTH), seed=s, iterations=int(os.environ.get("ROPE_ITERS", "1")),
+        iters = os.environ.get("ROPE_ITERS")   # default: the product's solver_iterations
+        runs = [run_tensile(build(LENGTH), seed=s, iterations=int(iters) if iters else None,
                             verbose=False) for s in range(n_seeds)]
         res = runs[0]
         np.savez_compressed(DATA / f"{name}.npz", **res)
