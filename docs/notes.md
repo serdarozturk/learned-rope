@@ -290,10 +290,34 @@ misses the axial friction of contacts that straddle the plane, and the sheath sh
 between planes (8 mm at 100 %: 13 / 4 / 3 N at 0.3 / 0.5 / 0.7 of the length), so the true
 load of the sheathed cord is uncertain by ~13 %. Not refitted for that reason.
 
+### Load measurement: the solver is not converged at 1 iteration for stiff ropes
+
+The section now sums the axial component of each crossing segment's full stretch-shear
+force (`sim.axial`; `tension` dropped the shear part). Clamp vs mean of 5 sections
+(0.3-0.7 of the length) at 30 / 50 / 80 % of the peak, and the peak, by solver iterations
+per substep (25 cm, seed 0):
+
+| | 1 iteration | 2 | 4 | 8 |
+| --- | --- | --- | --- | --- |
+| Steel: sections vs clamp | +7 / +4 / +5 % (planes differ 13 %) | +6 / +5 / +4 % | +6 / +5 / +1 % | 0 / +5 / -1 % |
+| Steel: peak | 22.0 kN | 22.2 | 23.3 | 23.5 |
+| Polyester: sections vs clamp | +10 / +8 / +7 % (planes differ 15 %) | +7 / +8 / +4 % | +3 / +3 / +1 % | +2 / +1 / +2 % |
+| Polyester: peak | 7.72 kN | 8.57 | 9.01 | 8.56 |
+| Nylon: sections vs clamp | 0 / +3 / +4 % | 0 / +1 / +1 % | -4 / +1 / +2 % | |
+| Nylon: peak | 9.23 kN | 9.12 | 9.08 | |
+
+With one iteration the axial force of the stiff ropes is not uniform along the rope (the
+strain-read force differs between planes) and the break load is low: polyester ~10 %,
+steel ~6 %. Nylon is converged at one iteration. From 4 iterations sections and clamp agree
+within ~2 % (polyester) and the peaks settle (polyester 4 vs 8 within the seed scatter).
+The fitted parameters of steel and polyester absorbed this error.
+
 ### Open items
 
-1. Shock cord load measurement: ~13 % between section and clamp on 8/10 mm; a load cell
-   that also counts contact friction across the plane would settle it.
+1. Stiff ropes need >= 4 iterations: recalibrate steel and polyester (their misses, steel
+   3 % under the minimum and polyester 2 % under the band, may vanish), re-check their bend
+   factors, and check whether the shock cord's 13 % section-clamp gap (stiff sheath on a
+   soft core) is the same convergence error.
 2. Cut tests of all ropes at the QS speed. Polyester break scatter (+-9 % between two
    seeds) needs more seeds there.
 2. Shape of the wire-rope bend curve (steel D/d 1 and 4).

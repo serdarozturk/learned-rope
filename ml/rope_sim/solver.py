@@ -616,6 +616,23 @@ def segment_tension(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
     out[s] = wp.dot(f, wp.normalize(xb - xa))
 
 
+@wp.kernel
+def segment_axial(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
+                  p0: wp.array(dtype=int), p1: wp.array(dtype=int), rest_len: wp.array(dtype=float),
+                  compliance: wp.array(dtype=float), stiffening: wp.array(dtype=float),
+                  eps_p: wp.array(dtype=float),
+                  broken: wp.array(dtype=int), axis: wp.vec3, out: wp.array(dtype=float)):
+    """Axial component of the full stretch-shear force of each segment (on its p0 end).
+    Unlike `tension` it keeps the shear part (force not along the segment when the frame's
+    director is tilted against it), which carries load in braids."""
+    s = wp.tid()
+    if broken[s] != 0:
+        out[s] = 0.0
+        return
+    f = elastic_force(x[p0[s]], x[p1[s]], q[s], rest_len[s], compliance[s], stiffening[s], eps_p[s])
+    out[s] = wp.dot(f, axis)
+
+
 # ----------------------------------------------------------------------------- host side
 
 def _frame_to_quat(d1, d2, d3):
@@ -854,6 +871,7 @@ class RopeSim:
         self.disp = wp.zeros(1, dtype=float, device=d)   # clamp displacement along axis (m)
         self.force = wp.zeros(1, dtype=float, device=d)
         self.tension = wp.zeros(len(L), dtype=float, device=d)
+        self.axial = wp.zeros(len(L), dtype=float, device=d)   # segment_axial, end of frame
         # dissipated work (J) since the last frame: [plastic set, hysteresis slider, fiber-fiber
         # friction]; frame() moves it into the float64 running total dissip_total
         self.dissip = wp.zeros(3, dtype=float, device=d)
@@ -1009,6 +1027,9 @@ class RopeSim:
         wp.launch(segment_tension, self.n_segments, inputs=[self.x, self.q, self.p0, self.p1, self.rest_len,
                                                              self.compliance, self.stiffening, self.eps_p,
                                                              self.broken, self.tension], device=d)
+        wp.launch(segment_axial, self.n_segments, inputs=[self.x, self.q, self.p0, self.p1, self.rest_len,
+                                                          self.compliance, self.stiffening, self.eps_p,
+                                                          self.broken, self.axis, self.axial], device=d)
         self.dissip_total += self.dissip.numpy().astype(np.float64)
         self.dissip.zero_()
         return float(self.force.numpy()[0]) / substeps

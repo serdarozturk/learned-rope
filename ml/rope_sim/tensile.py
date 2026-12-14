@@ -18,19 +18,19 @@ QS_SPEED = 0.0125                                  # pull speed / slowest axial 
 QS_CFG = dict(abs_damp_scale=0.25, rel_damp=0.1, grip_len=0.03)
 
 
-def section_force(x, tension, p0, p1, frac=0.5):
-    """Axial load across a plane through the specimen (default mid length), from the fiber
-    tensions at the end of the frame: a second load cell, independent of the clamp. The clamp
-    force averages the segments entering the clamp over the frame's substeps; where a fine
-    sheath jams against the clamped core (6 mm shock cord) those segments vibrate and that
-    average is wrong, while the section stays smooth (notes, "Shock cord 6 mm")."""
+def section_force(x, axial, p0, p1, frac=0.5):
+    """Axial load across a plane through the specimen (default mid length), from the axial
+    component of each crossing segment's full stretch-shear force (`sim.axial`) at the end of
+    the frame: a second load cell, independent of the clamp. The clamp force averages the
+    segments entering the clamp over the frame's substeps; where a fine sheath jams against
+    the clamped core (6 mm shock cord) those segments vibrate and that average is wrong,
+    while the section stays smooth (notes, "Shock cord 6 mm")."""
     z = x[:, 2]
     zp = z.min() + frac * (z.max() - z.min())
     za, zb = z[p0], z[p1]
     cross = (za - zp) * (zb - zp) < 0
-    d = x[p1[cross]] - x[p0[cross]]
-    ln = np.maximum(np.linalg.norm(d, axis=1), 1e-12)
-    return float(np.sum(tension[cross] * np.abs(d[:, 2]) / ln))
+    # axial = force on p0 along +z: tension when p1 lies above the plane
+    return float(np.sum(axial[cross] * np.sign(zb[cross] - za[cross])))
 
 
 def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=None, substeps_per_frame=100,
@@ -60,7 +60,7 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=None, substeps_p
               f"{sim.min_wave_speed:.3g} m/s; the test is not quasi-static")
 
     frames = dict(strain=[], force=[], section_force=[], n_broken=[], n_contacts=[], x=[], tension=[],
-                  broken=[], eps_p=[])
+                  axial=[], broken=[], eps_p=[])
     p0, p1 = sim.np_p0, sim.np_p1
     peak, below = 0.0, 0
     n_cut = int(sim.broken.numpy().sum())
@@ -73,7 +73,9 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=None, substeps_p
         x = sim.x.numpy()
         tension = sim.tension.numpy()
         frames["force"].append(force)
-        frames["section_force"].append(section_force(x, tension, p0, p1))
+        axial = sim.axial.numpy()
+        frames["section_force"].append(section_force(x, axial, p0, p1))
+        frames["axial"].append(axial.astype(np.float32))
         frames["n_broken"].append(int(broken.sum()))
         frames["n_contacts"].append(int(sim.n_contacts.numpy()[0]) // substeps_per_frame)
         frames["x"].append(x.astype(np.float32))
