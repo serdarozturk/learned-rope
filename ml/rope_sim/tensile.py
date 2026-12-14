@@ -33,6 +33,13 @@ def section_force(x, axial, p0, p1, frac=0.5):
     return float(np.sum(axial[cross] * np.sign(zb[cross] - za[cross])))
 
 
+# Planes for the averaged section load. One section of the shock cord at 1-4 iterations
+# scatters by 10-50 % around the converged value (the fine sheath's segment forces are not
+# converged where strands cross); the mean of five sections is within ~4 % of 16
+# iterations at 4 iterations (notes, "Shock cord past sheath lock").
+AVG_PLANES = (0.2, 0.35, 0.5, 0.65, 0.8)
+
+
 def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=None, substeps_per_frame=100,
                 seed=0, iterations=None, verbose=True, prepare=None, cfg_kw=None):
     """Pull until the rope has fully failed (force < 2% of peak) or max_strain is reached.
@@ -60,8 +67,8 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=None, substeps_p
         print(f"  WARNING: pull speed {sim.pull_speed:.3g} m/s is not << slowest wave speed "
               f"{sim.min_wave_speed:.3g} m/s; the test is not quasi-static")
 
-    frames = dict(strain=[], force=[], section_force=[], n_broken=[], n_contacts=[], x=[], tension=[],
-                  axial=[], broken=[], eps_p=[])
+    frames = dict(strain=[], force=[], section_force=[], section_force_avg=[], n_broken=[], n_contacts=[],
+                  x=[], tension=[], axial=[], broken=[], eps_p=[])
     p0, p1 = sim.np_p0, sim.np_p1
     peak, below = 0.0, 0
     n_cut = int(sim.broken.numpy().sum())
@@ -76,6 +83,8 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=None, substeps_p
         frames["force"].append(force)
         axial = sim.axial.numpy()
         frames["section_force"].append(section_force(x, axial, p0, p1))
+        frames["section_force_avg"].append(float(np.mean([section_force(x, axial, p0, p1, p)
+                                                          for p in AVG_PLANES])))
         frames["axial"].append(axial.astype(np.float32))
         frames["n_broken"].append(int(broken.sum()))
         frames["n_contacts"].append(int(sim.n_contacts.numpy()[0]) // substeps_per_frame)

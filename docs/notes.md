@@ -422,15 +422,53 @@ in the intact test at 80 % of its peak (fibers do not share load in proportion t
   tolerance. Fixed-point (int64) accumulation of the contact corrections would make runs
   repeatable; not done.
 
+### Regression set (2026-12-14)
+
+`scripts/regress.py`: seven one-seed checks, ~12 min (straight breaks of the three ropes and
+nylon elongation, shock cord load at 100 %, steel with one wire cut, steel and nylon at
+D/d 2). Tolerances just above the run-to-run noise. Run before accepting a physics change;
+`ml/regress_baseline.json` holds the reference values.
+
+### Shock cord past sheath lock (2026-12-14)
+
+8 mm, 0.25 m, clamp vs the section load at five planes (0.2 ... 0.8 of the length):
+
+| | 1 iteration | 4 iterations | 16 iterations |
+| --- | --- | --- | --- |
+| Section spread at 40 % / 100 % / 110 % strain | 30 / 48 / 89 % | 10 / 22 / 56 % | 17 / 12 / 11 % |
+| Mean of the sections at 100 % | 56 N | 53 N | 50 N |
+| Clamp at 100 % | 49 N | 40 N | 37 N |
+
+- Smaller time steps (dt / 4, 16x less mass scaling) changed nothing: the spread is a
+  fixed pattern, not inertia. It is convergence: the stiff fine sheath on the soft core
+  is far from converged at 1 iteration where strands cross, and single sections sample
+  that. The earlier "not convergence" (open item) was read at the peak and was wrong.
+- At 16 iterations the sections agree and the clamp reads ~25 % low past lock: load
+  reaches the clamped part through sheath contacts, which the clamp reading (segments
+  entering the clamp) does not see. The 6 mm clamp spoiling (above) is the same at 1
+  iteration; at 4 iterations the 6 mm clamp reads sensibly (31 N vs 34 N).
+- Change: the shock cord runs at 4 iterations (`STIFF_ITERATIONS`) and its load is read
+  from the mean of five sections (`section_force_avg`); the mean at 4 iterations is within
+  ~4 % of 16 iterations up to 100 %. Load at 100 %: 6 / 8 / 10 mm 34 / 54 / 84 N, all
+  inside the Marlow bands (27-40 / 48-70 / 80-120 N; before: 30 / 43 / 67).
+  Regression check: all other ropes unchanged.
+- **Break is not converged.** 8 mm peak (mean of sections) and strain at break:
+  1 iteration 2.7 kN at 2.31, 4 iterations 1.0 kN at 1.97 (clamp 1.3 kN), 8 iterations
+  0.54 kN at 1.82 (sheath breaks, the rubber core does not by 2.5). Better convergence
+  lets the strain concentrate in the locked sheath where strands cross, which breaks
+  earlier. A converged value needs 16+ iterations (8 already take 98 min for one pull).
+- Break targets: Robline's polyester shock cord table (25 / 45 / 81 g/m, close to
+  Marlow's) gives 66 / 111 / 166 daN for 6 / 8 / 10 mm; Southern Ropes' coarse classes
+  (300 / 500 / 500 kg) are 3-4x higher. At 4 iterations the clamp peaks were 0.80 / 1.23 /
+  1.91 kN, 10-20 % above Robline, without tuning.
+
 ### Open items
 
-1. **Shock cord load past sheath lock (unsolved; must be settled before the dataset).**
-   8/10 mm: section 13 % below the clamp at 100 %. Not convergence: with 4 iterations the
-   sections at 80 % of the peak spread 50-80 N against a 36 N clamp (worse than with 1).
-   Below sheath lock the two agree within ~10 %. Fine for the demo (Marlow's own band is
-   +-19 %), not for training data in the lock region. Next: an energy load cell (clamp work
-   = stored + dissipated energy) to tell which reading is right, then the sheath-core
-   contacts during lock.
+1. **Shock cord break (must be settled before the dataset).** The load up to 100 % is
+   settled (above); the break is not converged with iterations. Either calibrate the sheath
+   break at the production setting (4 iterations; the break then holds only there, as the
+   bend factors do), or make the solver converge faster on the sheath. The cyclic test
+   (hysteresis) has not been rerun at 4 iterations; its load control uses the clamp.
 2. Steel bend curve: too strong at D/d 1, dip at D/d 4 (5-seed sweep above). Needs 1x7
    strand data at small D/d, or a study of the wrap-to-lay ratio.
 3. Polyester core/cover load split (~80/20 in the model) not validated; it decides what a

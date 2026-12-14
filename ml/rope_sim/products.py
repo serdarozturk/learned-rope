@@ -51,7 +51,7 @@ def _with_material(spec, mat):
     return spec
 
 
-STIFF_ITERATIONS = 4   # steel and polyester: converged from 4 (notes "Load measurement")
+STIFF_ITERATIONS = 4   # steel, polyester, shock cord: converged from 4 (notes "Load measurement")
 
 
 def _correlate(spec, length):
@@ -146,6 +146,10 @@ def shockcord(length, d_mm=8):
     cover = [i for i, s in enumerate(spec.strand) if s != 0]
     spec.match_mass(mass * SHOCK_CORE_MASS_FRACTION, core)
     spec.match_mass(mass, cover)
+    # the stiff fine sheath on the soft core is not converged at 1 iteration: single sections
+    # scatter 30-90 % past sheath lock; at 4 their mean is within ~4 % of 16 iterations
+    # (notes, "Shock cord past sheath lock")
+    spec.solver_iterations = STIFF_ITERATIONS
     return _correlate(spec, 0.008 * k)   # sheath braid pitch: the sheath breaks
 
 
