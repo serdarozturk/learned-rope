@@ -852,7 +852,7 @@ class RopeSim:
         self.n_contacts = wp.zeros(1, dtype=int, device=d)
         self.t = wp.zeros(1, dtype=float, device=d)
         self.disp = wp.zeros(1, dtype=float, device=d)   # clamp displacement along axis (m)
-        self.force =wp.zeros(1, dtype=float, device=d)
+        self.force = wp.zeros(1, dtype=float, device=d)
         self.tension = wp.zeros(len(L), dtype=float, device=d)
         # dissipated work (J) since the last frame: [plastic set, hysteresis slider, fiber-fiber
         # friction]; frame() moves it into the float64 running total dissip_total

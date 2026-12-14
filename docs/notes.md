@@ -263,19 +263,37 @@ old speed, whose fake strength hid part of the bend damage. Refit (2 seeds each,
 * Nylon bedding-in (Weller protocol, 25 cm): Krd 4.5-4.8 (~4.9), set 6.5 % (5.8 %), no
   broken fibers. Shock cord loops: 16-19 % loss per cycle (~15 %).
 
-### Shock cord 6 mm: no stable load before the sheath locks (open)
+### Shock cord 6 mm: the clamp reading, not the cord
 
-At the QS speed the 6 mm shock cord reads 0-10 N up to 100 % extension with swings to
--35 N (target 27-40 N at 100 %); load only comes when the sheath locks (28 N at 120 %).
-8 mm reads 51 N (48-70), 10 mm 79 N (80-120). Same picture without the protected ends and
-with the old damping at the new speed (22.7 N at 100 %, swings to -24 N), so neither
-change alone causes it. Old result (39 N) was at the old fast speed with per-segment
-strength. Next: mean force over a window vs the fiber tension across the cord, and
-strength_length 0 (rubber core may break at a weak link).
+At the QS speed the 6 mm shock cord read 0-10 N at the clamp up to 100 % extension, with
+swings to -35 N (target 27-40 N). The cord itself is fine: no fiber breaks, and the axial
+fiber tension across three planes is smooth and equal (core 8.7 / 14.5 / 19.7 / 24 / 27 N at
+20 / 40 / 60 / 80 / 100 %, sheath a few N). The clamp force is the mean over the frame's
+substeps of the elastic force of the segments entering the moving clamp; at the end of a
+frame those segments carry the same 17 N as the mid section, but within the frame the fine
+sheath jammed against the clamped core vibrates and the mean is wrong. Ruled out:
+protected ends, reference-field damping (also off), correlated strength, contact forces on
+the clamped particles (adding them made it worse; reverted).
+
+`tensile.section_force` adds a second load cell (axial fiber tension across the mid-length
+plane at the end of each frame, `res["section_force"]`). The shock cord "load at 100 %" now
+uses it (5-frame mean):
+
+| d | Marlow at 100 % | Section | Clamp |
+| --- | --- | --- | --- |
+| 6 mm | 27-40 N | 30 N | 2 N (spoiled) |
+| 8 mm | 48-70 N | 43 N | 49 N |
+| 10 mm | 80-120 N | 67 N | 77 N |
+
+On 8 and 10 mm the section reads 13 % below the clamp (nylon: within 1-5 %). The section
+misses the axial friction of contacts that straddle the plane, and the sheath share varies
+between planes (8 mm at 100 %: 13 / 4 / 3 N at 0.3 / 0.5 / 0.7 of the length), so the true
+load of the sheathed cord is uncertain by ~13 %. Not refitted for that reason.
 
 ### Open items
 
-1. Shock cord 6 mm (above).
+1. Shock cord load measurement: ~13 % between section and clamp on 8/10 mm; a load cell
+   that also counts contact friction across the plane would settle it.
 2. Cut tests of all ropes at the QS speed. Polyester break scatter (+-9 % between two
    seeds) needs more seeds there.
 2. Shape of the wire-rope bend curve (steel D/d 1 and 4).

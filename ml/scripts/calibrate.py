@@ -48,8 +48,11 @@ def evaluate(res, target):
         for frac in (0.1, 0.2, 0.3, 0.5)
     }
     if target.load_at_elongation:
+        # shock cord: from the mid-length section, as in shockcord_check.py
         e = target.load_at_elongation[0]
-        out["load_at_%g" % e] = float(np.interp(e, res["strain"], res["force"]))
+        sec = np.convolve(res["section_force"], np.ones(5) / 5, mode="same")
+        out["load_at_%g" % e] = float(np.interp(e, res["strain"], sec))
+        out["load_at_%g_clamp" % e] = float(np.interp(e, res["strain"], res["force"]))
     return out
 
 
