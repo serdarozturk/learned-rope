@@ -348,6 +348,28 @@ Diagnosis (seed 0):
   scatter of up to ~0.1 per point, two seeds cannot fit the curve's shape. Needs >= 5 seeds
   per point (a batch run), for steel and polyester alike.
 
+### Bend sweep with 5 seeds (2026-12-14)
+
+Current factors (steel 0.01, polyester 0.25, nylon 0.55), D/d 1 / 2 / 4 / 8, mean +- standard
+deviation of 5 seeds (docs/bend.png):
+
+| | Result | Target |
+| --- | --- | --- |
+| Nylon | 0.41+-0.04 / 0.62+-0.06 / 0.77+-0.06 / 0.91+-0.07 | 0.45-0.65 / 0.63-0.73 / ~0.77 / 0.83-0.85 |
+| Polyester | 0.64+-0.04 / 0.60+-0.05 / 0.74+-0.06 / 0.90+-0.07 | same |
+| Steel | 0.66+-0.04 / 0.64+-0.04 / 0.59+-0.04 / 0.75+-0.01 | 0.50 / 0.65 / 0.75 / 0.83 |
+
+- Nylon and polyester: within about one standard deviation of the fibre-rope targets at
+  every D/d (D/d 8 slightly high). Factors kept; validated.
+- Steel: D/d 2 and 8 close, but too strong at D/d 1 (+0.16) and too weak at D/d 4 (-0.16),
+  well beyond the scatter. The D/d 4 dip is real at this specimen (5 of 5 seeds below
+  D/d 2). A possible physical cause, unverified: the wrap (pi (D + d) / 2) is ~0.34 lay
+  lengths at D/d 2, ~0.56 at D/d 4 and ~1 at D/d 8; with less than a full lay on the pin
+  some wires stay on the inside of the bend over the whole wrap and the load is shared
+  unevenly. The target is a formula for multi-strand wire ropes; no 1x7 strand data at
+  D/d < 10 was found. No single bend factor fits (0.005-0.02 tried); 0.01 kept as the
+  smallest overall error. Known limitation.
+
 ### Open items
 
 1. **Shock cord load past sheath lock (unsolved; must be settled before the dataset).**
@@ -359,8 +381,8 @@ Diagnosis (seed 0):
    contacts during lock.
 2. Cut tests of all ropes at the QS speed. Polyester break scatter (+-9 % between two
    seeds) needs more seeds there.
-2. Bend curves need >= 5 seeds per point (scatter ~0.1); steel's shape (too strong at
-   D/d 1) to be refitted from that batch (section above).
+2. Steel bend curve: too strong at D/d 1, dip at D/d 4 (5-seed sweep above). Needs 1x7
+   strand data at small D/d, or a study of the wrap-to-lay ratio.
 3. Clamp vs section 25 % apart in the cut rope at half load at speed 0.025 (not rechecked
    at 0.0125).
 3. Longer specimen for nylon at D/d 8.
