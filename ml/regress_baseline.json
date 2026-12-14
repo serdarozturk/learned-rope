@@ -1,0 +1,25 @@
+{
+ "steel_straight": {
+  "peak_kN": 23.2653125
+ },
+ "polyester_straight": {
+  "peak_kN": 9.127846250000001
+ },
+ "nylon_straight": {
+  "peak_kN": 9.1082075,
+  "elong_at_50pct": 0.18480753699404132
+ },
+ "shockcord8_straight": {
+  "load_at_100_N": 49.586094456568084,
+  "load_at_100_clamp_N": 51.733537545634114
+ },
+ "steel_cut": {
+  "residual_1_outer_wire": 0.8455487821507147
+ },
+ "steel_bend_dd2": {
+  "efficiency": 0.6073717927643185
+ },
+ "nylon_bend_dd2": {
+  "efficiency": 0.6563927542223688
+ }
+}
