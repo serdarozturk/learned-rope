@@ -71,7 +71,7 @@ def run_bend(spec: RopeSpec, pin_radius, mu_pin=0.2, seed=0, iterations=None, ma
         max_strain = spec.max_strain or 6.0 * spec.material.break_strain
 
     rec = dict(phase=[], pin_y=[], legs=[], pin_force=[], n_broken=[], n_contacts=[], x=[], tension=[],
-               broken=[])
+               broken=[], kappa=[])
     t0 = time.time()
 
     def record(phase, substeps):
@@ -85,6 +85,7 @@ def run_bend(spec: RopeSpec, pin_radius, mu_pin=0.2, seed=0, iterations=None, ma
         rec["x"].append(sim.x.numpy().astype(np.float32))
         rec["tension"].append(sim.tension.numpy().astype(np.float32))
         rec["broken"].append(br.astype(np.uint8))
+        rec["kappa"].append(sim.kappa.numpy().astype(np.float32))   # bend-term curvature
 
     n_wrap = (wrap_substeps + settle_substeps) // substeps_per_frame
     for f in range(n_wrap):

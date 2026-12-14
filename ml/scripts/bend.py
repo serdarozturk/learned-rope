@@ -40,11 +40,10 @@ CORTLAND = ([1, 2, 3, 5, 8, 25], [0.65, 0.725, 0.75, 0.80, 0.825, 1.0])
 
 BEND_FACTOR = os.environ.get("BEND_FACTOR")   # override Material.bend_factor (tuning)
 
-
 def build(key, length):
     spec = PRODUCTS[key][0](length)
+    from dataclasses import replace
     if BEND_FACTOR is not None:
-        from dataclasses import replace
         v = float(BEND_FACTOR)
         spec.materials = [replace(m, bend_factor=v) for m in spec.materials]
         spec.material = replace(spec.material, bend_factor=v)
@@ -53,7 +52,9 @@ def build(key, length):
 
 def specimen(key):
     d, lay = GEOM[key]
-    length = bend_length(None, d, max(DD), lay)
+    # the specimen for the largest pin of the full sweep, so that runs over a subset of D/d
+    # use the same length and stay comparable (the length changes the result)
+    length = bend_length(None, d, max(max(DD), 8.0), lay)
     return build(key, length), d
 
 

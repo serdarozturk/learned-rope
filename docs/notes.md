@@ -331,8 +331,22 @@ Polyester: seed scatter is large (D/d 4: 0.73 vs 0.58), left at 0.25. Steel: no 
 factor fits; the simulated curve is too flat (too strong at D/d 1, too weak at D/d 4) and
 dips at D/d 4 for every factor. The 1-iteration fit only looked right because the
 unconverged solver weakened the larger pins. 0.01 has the smallest overall error (rms ~0.13).
-Likely causes to check: the bend term's form (linear in the curvature change) vs the wire
-rope's 1/sqrt(D/d) law; at D/d 4 the wrap (~40 mm) is about half a lay length (70 mm).
+
+Diagnosis (seed 0):
+- The D/d 4 dip is noise: factor 0.01 gives 0.67 / 0.72 / 0.68 at D/d 3 / 5 / 6, and
+  without the bend term the sweep has no dip (0.72 / 0.75 / 0.72 / 0.83 at D/d 1/2/4/8).
+  Without the term the strand already loses ~25 % at D/d <= 4 (load sharing and contact
+  at the pin) and meets the target at D/d 4 and 8; the term should act only at D/d 1-2.
+- The curvature the term uses is right: the solver's r*kappa on the pin (max 0.195 / 0.101
+  at D/d 1 / 4) equals the wires' centerline curvature change (0.194 / 0.100) and scales
+  with the pin (geometric r/R 0.168 / 0.068).
+- A squared term, factor * (r*kappa)^2, was tried (0.06 / 0.12 / 0.25): 0.73/0.74/0.66/0.77,
+  0.60/0.62/0.59/0.77, 0.37/0.45/0.51/0.75. Not better; dropped.
+- The result is very noisy: the same settings (squared, 0.12, seed 0) gave 0.60 / 0.59 at
+  D/d 1 / 4 on the 0.357 m specimen and 0.73 / 0.76 on a shorter one (the bend specimen's
+  length followed the largest D/d of the run; now fixed to the D/d 8 length). With seed
+  scatter of up to ~0.1 per point, two seeds cannot fit the curve's shape. Needs >= 5 seeds
+  per point (a batch run), for steel and polyester alike.
 
 ### Open items
 
@@ -345,7 +359,8 @@ rope's 1/sqrt(D/d) law; at D/d 4 the wrap (~40 mm) is about half a lay length (7
    contacts during lock.
 2. Cut tests of all ropes at the QS speed. Polyester break scatter (+-9 % between two
    seeds) needs more seeds there.
-2. Shape of the wire-rope bend curve: too flat, dip at D/d 4 (section above).
+2. Bend curves need >= 5 seeds per point (scatter ~0.1); steel's shape (too strong at
+   D/d 1) to be refitted from that batch (section above).
 3. Clamp vs section 25 % apart in the cut rope at half load at speed 0.025 (not rechecked
    at 0.0125).
 3. Longer specimen for nylon at D/d 8.
