@@ -312,6 +312,28 @@ steel ~6 %. Nylon is converged at one iteration. From 4 iterations sections and 
 within ~2 % (polyester) and the peaks settle (polyester 4 vs 8 within the seed scatter).
 The fitted parameters of steel and polyester absorbed this error.
 
+### Bends at 4 iterations; steel bend factor
+
+Recalibration at 4 iterations, no parameter changed: steel 22.9 kN (seeds 23.3 / 22.6, min
+22.5), polyester 9.35 kN (8.6 / 10.1, band 8.70-10.2). Both misses of the 1-iteration
+calibration were the unconverged solver.
+
+Bend efficiency, D/d 1 / 2 / 4 / 8, mean of 2 seeds:
+
+| | Result | Target |
+| --- | --- | --- |
+| Polyester, factor 0.25 (unchanged) | 0.57 / 0.58 / 0.65 / 0.84 | 0.45-0.65 / 0.63-0.73 / ~0.77 / 0.83-0.85 |
+| Steel, factor 0.02 (old fit) | 0.50 / 0.47 / 0.48 / 0.65 | 0.50 / 0.65 / 0.75 / 0.83 |
+| Steel, factor 0.01 (chosen) | 0.69 / 0.68 / 0.61 / 0.76 | same |
+| Steel, factor 0.005 | 0.71 / 0.73 / 0.63 / 0.78 | same |
+
+Polyester: seed scatter is large (D/d 4: 0.73 vs 0.58), left at 0.25. Steel: no single
+factor fits; the simulated curve is too flat (too strong at D/d 1, too weak at D/d 4) and
+dips at D/d 4 for every factor. The 1-iteration fit only looked right because the
+unconverged solver weakened the larger pins. 0.01 has the smallest overall error (rms ~0.13).
+Likely causes to check: the bend term's form (linear in the curvature change) vs the wire
+rope's 1/sqrt(D/d) law; at D/d 4 the wrap (~40 mm) is about half a lay length (70 mm).
+
 ### Open items
 
 1. **Shock cord load past sheath lock (unsolved; must be settled before the dataset).**
@@ -323,7 +345,7 @@ The fitted parameters of steel and polyester absorbed this error.
    contacts during lock.
 2. Cut tests of all ropes at the QS speed. Polyester break scatter (+-9 % between two
    seeds) needs more seeds there.
-2. Shape of the wire-rope bend curve (steel D/d 1 and 4).
+2. Shape of the wire-rope bend curve: too flat, dip at D/d 4 (section above).
 3. Clamp vs section 25 % apart in the cut rope at half load at speed 0.025 (not rechecked
    at 0.0125).
 3. Longer specimen for nylon at D/d 8.

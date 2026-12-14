@@ -81,7 +81,10 @@ class Material:
 # Cold-drawn galvanised wire, grade 1770: yields ~1.55 GPa, 1.77 GPa at ~2 % total strain.
 STEEL = Material("steel", E=200e9, G=80e9, density=7850, break_strain=0.02, weibull_m=25,
                  friction=0.15, yield_strain=0.00775, tangent_ratio=0.09, poisson=0.3,
-                 bend_factor=0.02)
+                 bend_factor=0.01)
+# bend_factor 0.02 -> 0.01 at 4 solver iterations (2026-12-14): the converged solver resolves
+# the wire bending better. No single factor fits the wire-rope curve (notes "Steel bend
+# factor at 4 iterations"): too strong at D/d 1, too weak at D/d 4.
 
 
 def steel_grade(grade_mpa, name=None):
