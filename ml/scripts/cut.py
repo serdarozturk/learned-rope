@@ -17,9 +17,9 @@ from pathlib import Path
 import numpy as np
 import warp as wp
 
-from rope_sim.damage import cut_fibers, recovery_profile
+from rope_sim.damage import cut_fibers, recovery_length, recovery_profile
 from rope_sim.products import PRODUCTS
-from rope_sim.tensile import run_tensile
+from rope_sim.tensile import run_tensile, section_force
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data" / "cut"
@@ -43,6 +43,23 @@ CASES = {
 def area_fraction(spec, cut):
     A = [np.pi * r * r * a for r, a in zip(spec.radii, spec.area_scale)]
     return 1.0 - sum(A[i] for i in cut) / sum(A)
+
+
+def load_share(intact, cut, frac=0.8):
+    """Share of the axial load across the mid-length plane that the given fibers carry in
+    the intact test at `frac` of its peak: the load-weighted counterpart of the area
+    fraction (fibers of a rope do not share load in proportion to their area)."""
+    F = intact["force"]
+    i = int(np.argmax(F))
+    j = int(np.argmin(np.abs(F[: i + 1] - frac * F[i])))
+    x, ax, p0, p1 = intact["x"][j], intact["axial"][j], intact["p0"], intact["p1"]
+    z = x[:, 2]
+    zp = z.min() + 0.5 * (z.max() - z.min())
+    za, zb = z[p0], z[p1]
+    cross = (za - zp) * (zb - zp) < 0
+    f = ax * np.sign(zb - za)
+    sel = cross & np.isin(intact["fiber"], cut)
+    return float(np.sum(f[sel]) / np.sum(f[cross]))
 
 
 def main():
@@ -69,16 +86,28 @@ def main():
                 area = area_fraction(spec, cut)
                 # load recovery along a cut fiber at 80 % of the peak (before it)
                 j = int(np.argmin(np.abs(res["force"][: i + 1] - 0.8 * F)))
-                dz, ratio = recovery_profile(res, cut[0], j)
-                rec = float(np.min(np.abs(dz[ratio > 0.9]))) if np.any(ratio > 0.9) else float("nan")
-                print(f"   {label:26s}: {F:8.0f} N = {F / F0:.3f} of intact (area {area:.3f}); "
-                      f"cut fiber back to 90 % at {1e3 * rec:.0f} mm from the cut ({res['elapsed']:.0f} s)",
-                      flush=True)
+                dz, ratio = recovery_profile(res, ref, cut[0], j, length)
+                rec = recovery_length(dz, ratio)
+                # load cell check at 80 % of the peak: clamp vs a section a quarter of the
+                # length from the cut. Sections within ~5 cm of a cut read up to 10 % high
+                # while those further away agree with the clamp within 2 % (notes, "Cut
+                # tests"), so the mid-length section is not used here.
+                sec = section_force(res["x"][j], res["axial"][j], res["p0"], res["p1"], 0.25) / res["force"][j]
+                load = 1.0 - load_share(ref, cut)
+                print(f"   {label:26s}: {F:8.0f} N = {F / F0:.3f} of intact (area {area:.3f}, "
+                      f"load {load:.3f}); cut fiber back to 90 % at {1e3 * rec:.0f} mm from the cut; "
+                      f"section/clamp {sec:.2f} ({res['elapsed']:.0f} s)", flush=True)
                 rows.append(dict(seed=seed, label=label, cut=cut, peak=F, intact=F0, residual=F / F0,
-                                 area=area, recovery_90_mm=1e3 * rec))
+                                 area=area, load=load, recovery_90_mm=1e3 * rec, section_over_clamp=sec))
                 np.savez_compressed(DATA / f"{key}_{len(rows)}_s{seed}.npz", dz=dz, ratio=ratio,
                                     strain=res["strain"], force=res["force"])
-        summary[key] = dict(name=spec.name, length=length, rows=rows)
+        # keep rows of seeds not run this time (recovery_90_mm of rows from before the
+        # recovery fix is dropped: it measured the clamp, not the cut)
+        old = [r for r in summary.get(key, {}).get("rows", []) if r["seed"] not in SEEDS]
+        for r in old:
+            if "load" not in r:
+                r["recovery_90_mm"] = None
+        summary[key] = dict(name=spec.name, length=length, rows=sorted(old + rows, key=lambda r: r["seed"]))
         out_path.write_text(json.dumps(summary, indent=1))
     plot(summary)
 

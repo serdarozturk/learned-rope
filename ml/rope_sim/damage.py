@@ -23,17 +23,32 @@ def cut_fibers(fibers, z=None):
     return prepare
 
 
-def recovery_profile(res, fiber, frame):
-    """Tension of a cut fiber along its length at one frame, relative to the mean tension
-    of the intact fibers at the same height: (distance from the cut (m), ratio)."""
+def recovery_profile(res, intact, fiber, frame, length):
+    """Tension of a cut fiber along its length at one frame, relative to the same fiber of
+    the intact test (same seed) at the same clamp force: (rest distance from the cut (m),
+    ratio). The cut segment is found from its rest height (as cut_fibers places it), not
+    from the lowest tension, which also picks segments inside the clamps; the same fiber of
+    the intact test is the reference because fibers of a rope do not share load equally
+    (a braid's cover strands carry far less than its core yarns)."""
     fib = res["fiber"]
-    T = res["tension"][frame]
-    x = res["x"][frame]
     segs = np.where(fib == fiber)[0]
-    zc = 0.5 * (x[res["p0"][segs], 2] + x[res["p1"][segs], 2])
-    cut = segs[np.argmin(T[segs])]
-    z_cut = 0.5 * (x[res["p0"][cut], 2] + x[res["p1"][cut], 2])
-    others = np.where(~np.isin(fib, res["cut_fibers"]))[0]
-    zo = 0.5 * (x[res["p0"][others], 2] + x[res["p1"][others], 2])
-    ref = np.array([np.mean(T[others][np.abs(zo - z) < 2e-3]) for z in zc])
-    return zc - z_cut, T[segs] / np.maximum(ref, 1e-9)
+    x0 = res["x"][0]
+    z0 = 0.5 * (x0[res["p0"][segs], 2] + x0[res["p1"][segs], 2])
+    cut = int(np.argmin(np.abs(z0 - 0.5 * length)))
+    F = intact["force"]
+    jr = int(np.argmin(np.abs(F[: int(np.argmax(F)) + 1] - res["force"][frame])))
+    T = res["tension"][frame][segs]
+    T_ref = intact["tension"][jr][segs]
+    return z0 - z0[cut], T / np.maximum(T_ref, 1e-9)
+
+
+def recovery_length(dz, ratio, level=0.9):
+    """Mean over the two sides of the distance from the cut at which the cut fiber first
+    regains `level` of its intact tension (nan if a side never does)."""
+    out = []
+    for side in (dz > 0, dz < 0):
+        d = np.abs(dz[side])
+        r = ratio[side][np.argsort(d)]
+        hit = np.nonzero(r > level)[0]
+        out.append(np.sort(d)[hit[0]] if len(hit) else np.nan)
+    return float(np.mean(out))

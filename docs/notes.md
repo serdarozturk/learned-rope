@@ -370,6 +370,58 @@ deviation of 5 seeds (docs/bend.png):
   D/d < 10 was found. No single bend factor fits (0.005-0.02 tried); 0.01 kept as the
   smallest overall error. Known limitation.
 
+### Cut tests at the QS speed (2026-12-14)
+
+`scripts/cut.py`, 4 solver iterations for steel and polyester, protected ends, correlated
+strength. Residual = peak with the cut / intact peak of the same seed. "Load" is the new
+load-weighted fraction: the share of the mid-plane axial load that the uncut fibers carry
+in the intact test at 80 % of its peak (fibers do not share load in proportion to area).
+
+| Rope, cut | Seeds | Residual | Area | Load | Cut fiber back to 90 % |
+| --- | --- | --- | --- | --- | --- |
+| Steel 1x7 (0.3 m), 1 outer wire | 3 | 0.835+-0.015 | 0.857 | 0.857 | not within 15 cm |
+| 2 adjacent outer wires | 3 | 0.702+-0.004 | 0.714 | 0.715 | not within 15 cm |
+| 3 adjacent outer wires | 3 | 0.528+-0.004 | 0.571 | 0.572 | not within 15 cm |
+| centre wire | 3 | 0.875+-0.016 | 0.857 | 0.851 | - |
+| Polyester (0.6 m), 1 cover strand of 8 | 5 | 0.991+-0.024 | 0.922 | 0.978 | 7 cm (1 seed) |
+| 2 cover strands | 5 | 0.977+-0.021 | 0.845 | 0.956 | 2 cm (1 seed) |
+| 1 core yarn of 7 | 5 | 0.899+-0.058 | 0.946 | 0.875 | not within 30 cm |
+| Nylon (0.6 m), 1 yarn of 21 | 3 | 1.025+-0.048 | 0.952 | 0.951 | 8-11 cm |
+| 3 yarns of one strand | 3 | 0.731+-0.002 | 0.857 | 0.850 | 24-30 cm |
+| 1 whole strand of 3 | 3 | 0.675+-0.023 | 0.667 | 0.666 | 27-29 cm |
+
+- Steel: just below the net area, as it should be (1x7 with one outer wire cut <= 86 %).
+- Nylon: a whole strand cut gives the net area; three yarns cut from one strand cost much
+  more than their area (0.73 at 0.85), the eccentric-cut trend of the BSEE polyester
+  elements. The earlier 0.54 for a cut strand (speed study) was before the nylon bend factor
+  went 0.9 -> 0.55; not rechecked why. One yarn of 21 does not lower the strength: the cut
+  yarn is back to 90 % within ~10 cm, so the cut section (20/21 of the yarns) is not the
+  weakest place of a 0.6 m specimen whose strength scatters +-10 % between seeds; failure
+  happens elsewhere. Physical for small damage; the 1.08 of seed 2 is above that and
+  is run-to-run noise (below).
+- Polyester: the residuals follow the load fraction, not the area. In the model the core
+  (7 parallel filament yarns) carries ~80 % of the load and the 8 spun cover strands ~20 %,
+  so cutting cover strands costs little. Consistent, but **the core/cover load split is not
+  validated** (the 55/45 mass split is itself assumed); the BSEE target does not apply to a
+  cover cut (all their elements carried load).
+- **Recovery measurement fixed.** The first runs reported "back to 90 % within 2 mm" for the
+  polyester and the single nylon yarn: the cut was located as the lowest-tension segment of
+  the fiber, which found segments inside the clamps (also at zero tension), and the cut
+  fiber was compared with the mean of all other fibers (core and cover together). Now the
+  cut segment is found from its rest height and the fiber is compared with itself in the
+  intact test at the same clamp force (`damage.recovery_profile`). Physics unchanged.
+- **Section through a cut reads high.** Polyester, one core yarn cut, seed 0: sections at
+  0.2 / 0.35 / 0.65 / 0.8 of the length agree with the clamp within 2 % at 50 / 80 / 95 %
+  of the peak; those at 0.45 / 0.5 / 0.55 read up to 4 / 10 / 6 % high (intact: all within
+  2 %). The clamp is right; the check in cut.py now uses the section at 0.25. Why the
+  section through a cut reads high is not explained.
+- **Runs are not bit-reproducible.** The same seed gave intact peaks 1-3 % apart between
+  two runs (polyester 9235 / 9340 N; nylon 7986 / 7917 N); steel repeated exactly. Float
+  atomics (Jacobi contact accumulation) sum in a different order each run and fracture
+  amplifies it. Ratios of two runs therefore carry ~2-3 % noise; regression checks need a
+  tolerance. Fixed-point (int64) accumulation of the contact corrections would make runs
+  repeatable; not done.
+
 ### Open items
 
 1. **Shock cord load past sheath lock (unsolved; must be settled before the dataset).**
@@ -379,14 +431,15 @@ deviation of 5 seeds (docs/bend.png):
    +-19 %), not for training data in the lock region. Next: an energy load cell (clamp work
    = stored + dissipated energy) to tell which reading is right, then the sheath-core
    contacts during lock.
-2. Cut tests of all ropes at the QS speed. Polyester break scatter (+-9 % between two
-   seeds) needs more seeds there.
 2. Steel bend curve: too strong at D/d 1, dip at D/d 4 (5-seed sweep above). Needs 1x7
    strand data at small D/d, or a study of the wrap-to-lay ratio.
-3. Clamp vs section 25 % apart in the cut rope at half load at speed 0.025 (not rechecked
-   at 0.0125).
-3. Longer specimen for nylon at D/d 8.
-4. The pilot learned model and the demo materials predate phase 2a (no bend term).
+3. Polyester core/cover load split (~80/20 in the model) not validated; it decides what a
+   cover cut costs.
+4. Runs are not bit-reproducible (float atomics); a fast regression set with tolerances
+   is to run before any physics change is accepted.
+5. Longer specimen for nylon at D/d 8; longer steel specimen for the broken-wire
+   recovery length.
+6. The pilot learned model and the demo materials predate phase 2a (no bend term).
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 
