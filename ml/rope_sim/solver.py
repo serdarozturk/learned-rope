@@ -14,6 +14,12 @@ Weibull-drawn break strain (scaled per segment length, weakest-link).
 Mass scaling: for quasi-static tests (tensile, hanging load) the masses are scaled so
 that the stiffest mode satisfies omega*dt ~ 0.5. Forces are read from the material law,
 not from the XPBD multipliers. Dynamic scenarios must use real masses and a small dt.
+
+Positions are float64, everything else float32. With mass scaling (~1e5) a force of 1 N
+moves a sheath particle by ~1e-8 m per substep, the float32 spacing at z ~ 0.1 m: small
+forces were lost in rounding, more so at larger z, and the loose shock cord sheath crept
+towards the upper clamp (notes, "Float32 positions"). Kernels take the difference of two
+positions in float64 and go on in float32.
 """
 from dataclasses import dataclass
 
@@ -52,6 +58,12 @@ def closest_seg_seg(p1: wp.vec3, q1: wp.vec3, p2: wp.vec3, q2: wp.vec3):
 
 
 @wp.func
+def diff(a: wp.vec3d, b: wp.vec3d):
+    """a - b, subtracted in float64, as float32."""
+    return wp.vec3(a - b)
+
+
+@wp.func
 def thinned_radius(a: wp.vec3, b: wp.vec3, L: float, r0: float, nu: float):
     stretch = wp.max(wp.length(b - a) / L, 0.2)
     return r0 * wp.pow(stretch, -nu)
@@ -60,25 +72,25 @@ def thinned_radius(a: wp.vec3, b: wp.vec3, L: float, r0: float, nu: float):
 # ----------------------------------------------------------------------------- kernels
 
 @wp.kernel
-def advance_time(t: wp.array(dtype=float), disp: wp.array(dtype=float), dt: float, pull_speed: float):
-    t[0] = t[0] + dt
+def advance_time(t: wp.array(dtype=wp.float64), disp: wp.array(dtype=wp.float64), dt: float, pull_speed: float):
+    t[0] = t[0] + wp.float64(dt)
     # clamp displacement is integrated so the pull direction can reverse (cyclic tests)
-    disp[0] = disp[0] + pull_speed * dt
+    disp[0] = disp[0] + wp.float64(pull_speed) * wp.float64(dt)
 
 
 @wp.kernel
-def integrate_particles(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3),
-                        x_prev: wp.array(dtype=wp.vec3), w: wp.array(dtype=float),
-                        flag: wp.array(dtype=int), x_rest: wp.array(dtype=wp.vec3),
+def integrate_particles(x: wp.array(dtype=wp.vec3d), v: wp.array(dtype=wp.vec3),
+                        x_prev: wp.array(dtype=wp.vec3d), w: wp.array(dtype=float),
+                        flag: wp.array(dtype=int), x_rest: wp.array(dtype=wp.vec3d),
                         gravity: wp.vec3, dt: float, damp: float,
-                        disp: wp.array(dtype=float), pull_speed: float, axis: wp.vec3,
+                        disp: wp.array(dtype=wp.float64), pull_speed: float, axis: wp.vec3,
                         u_ref: wp.array(dtype=float), gauge: float, vref: wp.array(dtype=wp.vec3),
                         use_vref: int):
     i = wp.tid()
     x_prev[i] = x[i]
     if flag[i] == 2:
         if use_vref == 0:
-            x[i] = x_rest[i] + axis * disp[0]
+            x[i] = x_rest[i] + wp.vec3d(axis) * disp[0]
         return   # else: driven by drive_wrap
     if w[i] == 0.0:
         return
@@ -94,7 +106,7 @@ def integrate_particles(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3),
         v_ref = axis * (pull_speed * u_ref[i])
     vi = v_ref + (v[i] - v_ref) * (1.0 - damp * dt) + gravity * dt
     v[i] = vi
-    x[i] = x[i] + vi * dt
+    x[i] = x[i] + wp.vec3d(vi * dt)
 
 
 @wp.kernel
@@ -130,7 +142,7 @@ def zero_vec3(a: wp.array(dtype=wp.vec3)):
 
 
 @wp.kernel
-def solve_stretch(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
+def solve_stretch(x: wp.array(dtype=wp.vec3d), q: wp.array(dtype=wp.quat),
                   w: wp.array(dtype=float), wq: wp.array(dtype=float),
                   p0: wp.array(dtype=int), p1: wp.array(dtype=int),
                   rest_len: wp.array(dtype=float), parity: wp.array(dtype=int),
@@ -153,13 +165,14 @@ def solve_stretch(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
     xb = x[i1]
     qs = q[s]
     d3 = wp.quat_rotate(qs, E3)
-    C = xb - xa - d3 * L
-    eps = wp.length(xb - xa) / L - 1.0
+    ab = diff(xb, xa)
+    C = ab - d3 * L
+    eps = wp.length(ab) / L - 1.0
     alpha = compliance[s] * (1.0 + eps_p[s]) / (1.0 + stiffening[s] * eps * eps) / (dt * dt)
     dl = (-C - lam[s] * alpha) / (D + alpha)
     lam[s] = lam[s] + dl
-    x[i0] = xa - dl * w0
-    x[i1] = xb + dl * w1
+    x[i0] = xa - wp.vec3d(dl * w0)
+    x[i1] = xb + wp.vec3d(dl * w1)
     if wqs > 0.0:
         dq = wp.quat(dl[0], dl[1], dl[2], 0.0) * qs * wp.quat(0.0, 0.0, -1.0, 0.0)
         q[s] = wp.normalize(qs + dq * (-2.0 * wqs * L))
@@ -206,18 +219,23 @@ def solve_bend_twist(q: wp.array(dtype=wp.quat), wq: wp.array(dtype=float),
 
 
 @wp.kernel
-def compute_midpoints(x: wp.array(dtype=wp.vec3), p0: wp.array(dtype=int),
-                      p1: wp.array(dtype=int), mid: wp.array(dtype=wp.vec3),
-                      seg_len: wp.array(dtype=float)):
+def compute_midpoints(x: wp.array(dtype=wp.vec3d), p0: wp.array(dtype=int),
+                      p1: wp.array(dtype=int), broken: wp.array(dtype=int),
+                      mid: wp.array(dtype=wp.vec3), seg_len: wp.array(dtype=float)):
+    """seg_len sets the contact search radius. A broken segment has no contacts, and its
+    length is the growing gap between the fiber ends: left in, it made every search wider
+    after the first break (up to 9x slower frames)."""
     s = wp.tid()
     a = x[p0[s]]
     b = x[p1[s]]
-    mid[s] = (a + b) * 0.5
-    seg_len[s] = wp.length(b - a)
+    mid[s] = wp.vec3((a + b) * wp.float64(0.5))
+    seg_len[s] = 0.0
+    if broken[s] == 0:
+        seg_len[s] = wp.length(diff(b, a))
 
 
 @wp.kernel
-def solve_contacts(grid: wp.uint64, x: wp.array(dtype=wp.vec3), x_prev: wp.array(dtype=wp.vec3),
+def solve_contacts(grid: wp.uint64, x: wp.array(dtype=wp.vec3d), x_prev: wp.array(dtype=wp.vec3d),
                    w: wp.array(dtype=float), p0: wp.array(dtype=int), p1: wp.array(dtype=int),
                    fiber: wp.array(dtype=int), local: wp.array(dtype=int),
                    broken: wp.array(dtype=int), radius: wp.array(dtype=float),
@@ -230,7 +248,8 @@ def solve_contacts(grid: wp.uint64, x: wp.array(dtype=wp.vec3), x_prev: wp.array
     if broken[i] != 0:
         return
     query = wp.hash_grid_query(grid, mid[i], query_r)
-    ri = thinned_radius(x[p0[i]], x[p1[i]], rest_len[i], radius[i], poisson[i])
+    o = x[p0[i]]   # local origin
+    ri = thinned_radius(wp.vec3(0.0), diff(x[p1[i]], o), rest_len[i], radius[i], poisson[i])
     j = int(0)
     while wp.hash_grid_query_next(query, j):
         if j <= i:
@@ -249,23 +268,23 @@ def solve_contacts(grid: wp.uint64, x: wp.array(dtype=wp.vec3), x_prev: wp.array
         a1 = p1[i]
         b0 = p0[j]
         b1 = p1[j]
-        xa0 = x[a0]
-        xa1 = x[a1]
-        xb0 = x[b0]
-        xb1 = x[b1]
+        xa0 = diff(x[a0], o)
+        xa1 = diff(x[a1], o)
+        xb0 = diff(x[b0], o)
+        xb1 = diff(x[b1], o)
         st = closest_seg_seg(xa0, xa1, xb0, xb1)
         s = st[0]
         t = st[1]
         pa = xa0 * (1.0 - s) + xa1 * s
         pb = xb0 * (1.0 - t) + xb1 * t
-        diff = pa - pb
-        dist = wp.length(diff)
+        sep = pa - pb
+        dist = wp.length(sep)
         rj = thinned_radius(xb0, xb1, rest_len[j], radius[j], poisson[j])
         depth = ri + rj - dist
         if depth <= 0.0 or dist < 1.0e-12:
             continue
         mu = 0.5 * (mu_seg[i] + mu_seg[j])
-        n = diff / dist
+        n = sep / dist
         wa0 = w[a0] * (1.0 - s)
         wa1 = w[a1] * s
         wb0 = w[b0] * (1.0 - t)
@@ -274,8 +293,8 @@ def solve_contacts(grid: wp.uint64, x: wp.array(dtype=wp.vec3), x_prev: wp.array
         if W == 0.0:
             continue
         # friction from the relative motion during this substep
-        da = (xa0 - x_prev[a0]) * (1.0 - s) + (xa1 - x_prev[a1]) * s
-        db = (xb0 - x_prev[b0]) * (1.0 - t) + (xb1 - x_prev[b1]) * t
+        da = diff(x[a0], x_prev[a0]) * (1.0 - s) + diff(x[a1], x_prev[a1]) * s
+        db = diff(x[b0], x_prev[b0]) * (1.0 - t) + diff(x[b1], x_prev[b1]) * t
         rel = da - db
         rel_t = rel - n * wp.dot(rel, n)
         lt = wp.length(rel_t)
@@ -324,7 +343,7 @@ def wrap_map(xr: wp.vec3, phi: float, zm: float, Rc: float, cy: float):
 
 
 @wp.kernel
-def drive_wrap(x: wp.array(dtype=wp.vec3), x_rest: wp.array(dtype=wp.vec3),
+def drive_wrap(x: wp.array(dtype=wp.vec3d), x_rest: wp.array(dtype=wp.vec3d),
                flag: wp.array(dtype=int), vref: wp.array(dtype=wp.vec3),
                phi: float, phi_next: float, dt: float, zm: float, Rc: float, cy: float,
                pin_v: float, s_arc: float, s_end: float, pulling: int):
@@ -333,10 +352,10 @@ def drive_wrap(x: wp.array(dtype=wp.vec3), x_rest: wp.array(dtype=wp.vec3),
     fixed): the pin moves +y at pin_v; reference velocity pin_v on the pin, falling
     linearly to 0 at the clamps."""
     i = wp.tid()
-    xr = x_rest[i]
+    xr = wp.vec3(x_rest[i])
     p = wrap_map(xr, phi, zm, Rc, cy)
     if flag[i] != 0:
-        x[i] = p
+        x[i] = wp.vec3d(p)
     if pulling == 0:
         vref[i] = (wrap_map(xr, phi_next, zm, Rc, cy) - p) / dt
     else:
@@ -354,7 +373,7 @@ def drive_clamp_quats(q: wp.array(dtype=wp.quat), q_rest: wp.array(dtype=wp.quat
 
 
 @wp.kernel
-def solve_pin(x: wp.array(dtype=wp.vec3), x_prev: wp.array(dtype=wp.vec3),
+def solve_pin(x: wp.array(dtype=wp.vec3d), x_prev: wp.array(dtype=wp.vec3d),
               w: wp.array(dtype=float), p0: wp.array(dtype=int), p1: wp.array(dtype=int),
               broken: wp.array(dtype=int), radius: wp.array(dtype=float),
               rest_len: wp.array(dtype=float), poisson: wp.array(dtype=float),
@@ -368,26 +387,26 @@ def solve_pin(x: wp.array(dtype=wp.vec3), x_prev: wp.array(dtype=wp.vec3),
         return
     a0 = p0[i]
     a1 = p1[i]
-    xa0 = x[a0]
-    xa1 = x[a1]
+    xa0 = diff(x[a0], wp.vec3d(centre))
+    xa1 = diff(x[a1], wp.vec3d(centre))
     ax = wp.vec3(1.0, 0.0, 0.0)
-    st = closest_seg_seg(xa0, xa1, centre - ax, centre + ax)
+    st = closest_seg_seg(xa0, xa1, -ax, ax)
     s = st[0]
     pa = xa0 * (1.0 - s) + xa1 * s
-    pb = centre - ax + ax * (2.0 * st[1])
-    diff = pa - pb
-    dist = wp.length(diff)
+    pb = ax * (2.0 * st[1] - 1.0)
+    sep = pa - pb
+    dist = wp.length(sep)
     ri = thinned_radius(xa0, xa1, rest_len[i], radius[i], poisson[i])
     depth = R + ri - dist
     if depth <= 0.0 or dist < 1.0e-12:
         return
-    n = diff / dist
+    n = sep / dist
     wa0 = w[a0] * (1.0 - s)
     wa1 = w[a1] * s
     W = wa0 * (1.0 - s) + wa1 * s
     if W == 0.0:
         return
-    da = (xa0 - x_prev[a0]) * (1.0 - s) + (xa1 - x_prev[a1]) * s
+    da = diff(x[a0], x_prev[a0]) * (1.0 - s) + diff(x[a1], x_prev[a1]) * s
     rel = da - pin_dx
     rel_t = rel - n * wp.dot(rel, n)
     lt = wp.length(rel_t)
@@ -404,26 +423,26 @@ def solve_pin(x: wp.array(dtype=wp.vec3), x_prev: wp.array(dtype=wp.vec3),
 
 
 @wp.kernel
-def apply_deltas(x: wp.array(dtype=wp.vec3), delta: wp.array(dtype=wp.vec3),
+def apply_deltas(x: wp.array(dtype=wp.vec3d), delta: wp.array(dtype=wp.vec3),
                  count: wp.array(dtype=float)):
     i = wp.tid()
     c = count[i]
     if c > 0.0:
-        x[i] = x[i] + delta[i] / c
+        x[i] = x[i] + wp.vec3d(delta[i] / c)
     delta[i] = wp.vec3(0.0)
     count[i] = 0.0
 
 
 @wp.kernel
-def update_velocities(x: wp.array(dtype=wp.vec3), x_prev: wp.array(dtype=wp.vec3),
+def update_velocities(x: wp.array(dtype=wp.vec3d), x_prev: wp.array(dtype=wp.vec3d),
                       v: wp.array(dtype=wp.vec3), w: wp.array(dtype=float), dt: float):
     i = wp.tid()
     if w[i] > 0.0:
-        v[i] = (x[i] - x_prev[i]) / dt
+        v[i] = diff(x[i], x_prev[i]) / dt
 
 
 @wp.kernel
-def relative_damping(x: wp.array(dtype=wp.vec3), x_prev: wp.array(dtype=wp.vec3),
+def relative_damping(x: wp.array(dtype=wp.vec3d), x_prev: wp.array(dtype=wp.vec3d),
                      w: wp.array(dtype=float), p0: wp.array(dtype=int), p1: wp.array(dtype=int),
                      broken: wp.array(dtype=int), gamma: float, dt: float,
                      dv: wp.array(dtype=wp.vec3)):
@@ -439,7 +458,7 @@ def relative_damping(x: wp.array(dtype=wp.vec3), x_prev: wp.array(dtype=wp.vec3)
     wb = w[b]
     if wa + wb == 0.0:
         return
-    rel = (x[b] - x_prev[b]) / dt - (x[a] - x_prev[a]) / dt
+    rel = (diff(x[b], x_prev[b]) - diff(x[a], x_prev[a])) / dt
     j = rel * (gamma / (wa + wb))
     wp.atomic_add(dv, a, j * wa)
     wp.atomic_sub(dv, b, j * wb)
@@ -467,14 +486,14 @@ def update_angular(q: wp.array(dtype=wp.quat), q_prev: wp.array(dtype=wp.quat),
 
 
 @wp.kernel
-def plasticity_and_breaks(x: wp.array(dtype=wp.vec3), p0: wp.array(dtype=int), p1: wp.array(dtype=int),
+def plasticity_and_breaks(x: wp.array(dtype=wp.vec3d), p0: wp.array(dtype=int), p1: wp.array(dtype=int),
                           rest_len: wp.array(dtype=float), yield_strain: wp.array(dtype=float),
                           hardening: wp.array(dtype=float), eps_set: wp.array(dtype=float),
                           slip_frac: wp.array(dtype=float), slip_strain: wp.array(dtype=float),
                           eps_slip: wp.array(dtype=float), eps_p: wp.array(dtype=float),
                           break_strain: wp.array(dtype=float),
                           broken: wp.array(dtype=int), break_time: wp.array(dtype=float),
-                          t: wp.array(dtype=float), compliance: wp.array(dtype=float),
+                          t: wp.array(dtype=wp.float64), compliance: wp.array(dtype=float),
                           stiffening: wp.array(dtype=float), dissip: wp.array(dtype=float),
                           kappa: wp.array(dtype=float), radius: wp.array(dtype=float),
                           bend_factor: wp.array(dtype=float), s_break: wp.array(dtype=float)):
@@ -482,7 +501,7 @@ def plasticity_and_breaks(x: wp.array(dtype=wp.vec3), p0: wp.array(dtype=int), p
     if broken[s] != 0:
         return
     L0 = rest_len[s]
-    ln = wp.length(x[p1[s]] - x[p0[s]])
+    ln = wp.length(diff(x[p1[s]], x[p0[s]]))
     eps = ln / L0 - 1.0
     y = yield_strain[s]
     ep = eps_set[s]
@@ -535,7 +554,7 @@ def plasticity_and_breaks(x: wp.array(dtype=wp.vec3), p0: wp.array(dtype=int), p
             brk = 1
     if brk != 0:
         broken[s] = 1
-        break_time[s] = t[0]
+        break_time[s] = wp.float32(t[0])
 
 
 @wp.kernel
@@ -571,22 +590,22 @@ def zero_float(a: wp.array(dtype=float)):
 
 
 @wp.func
-def elastic_force(xa: wp.vec3, xb: wp.vec3, qs: wp.quat, L0: float, comp: float,
+def elastic_force(ab: wp.vec3, qs: wp.quat, L0: float, comp: float,
                   stiffening: float, ep: float):
-    """Elastic force the segment exerts on its p0 end (= -force on p1), from the material law.
+    """ab = x1 - x0. Elastic force the segment exerts on its p0 end (= -force on p1), from the material law.
 
     Read from the strain rather than from the XPBD multipliers, which with one iteration
     per substep under-estimate the force by 1 / (1 + D / alpha~).
     """
     L = L0 * (1.0 + ep)
-    C = xb - xa - wp.quat_rotate(qs, E3) * L
-    e = wp.length(xb - xa) / L - 1.0
+    C = ab - wp.quat_rotate(qs, E3) * L
+    e = wp.length(ab) / L - 1.0
     k = (1.0 + stiffening * e * e) / (comp * (1.0 + ep))
     return C * k
 
 
 @wp.kernel
-def clamp_force(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
+def clamp_force(x: wp.array(dtype=wp.vec3d), q: wp.array(dtype=wp.quat),
                 p0: wp.array(dtype=int), p1: wp.array(dtype=int), rest_len: wp.array(dtype=float),
                 compliance: wp.array(dtype=float), stiffening: wp.array(dtype=float),
                 eps_p: wp.array(dtype=float),
@@ -596,12 +615,12 @@ def clamp_force(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
     if broken[s] != 0:
         return
     if flag[p1[s]] == 2 and flag[p0[s]] != 2:
-        f = elastic_force(x[p0[s]], x[p1[s]], q[s], rest_len[s], compliance[s], stiffening[s], eps_p[s])
+        f = elastic_force(diff(x[p1[s]], x[p0[s]]), q[s], rest_len[s], compliance[s], stiffening[s], eps_p[s])
         wp.atomic_add(out, 0, wp.dot(f, axis))
 
 
 @wp.kernel
-def segment_tension(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
+def segment_tension(x: wp.array(dtype=wp.vec3d), q: wp.array(dtype=wp.quat),
                     p0: wp.array(dtype=int), p1: wp.array(dtype=int), rest_len: wp.array(dtype=float),
                     compliance: wp.array(dtype=float), stiffening: wp.array(dtype=float),
                     eps_p: wp.array(dtype=float),
@@ -610,14 +629,13 @@ def segment_tension(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
     if broken[s] != 0:
         out[s] = 0.0
         return
-    xa = x[p0[s]]
-    xb = x[p1[s]]
-    f = elastic_force(xa, xb, q[s], rest_len[s], compliance[s], stiffening[s], eps_p[s])
-    out[s] = wp.dot(f, wp.normalize(xb - xa))
+    ab = diff(x[p1[s]], x[p0[s]])
+    f = elastic_force(ab, q[s], rest_len[s], compliance[s], stiffening[s], eps_p[s])
+    out[s] = wp.dot(f, wp.normalize(ab))
 
 
 @wp.kernel
-def segment_axial(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
+def segment_axial(x: wp.array(dtype=wp.vec3d), q: wp.array(dtype=wp.quat),
                   p0: wp.array(dtype=int), p1: wp.array(dtype=int), rest_len: wp.array(dtype=float),
                   compliance: wp.array(dtype=float), stiffening: wp.array(dtype=float),
                   eps_p: wp.array(dtype=float),
@@ -629,7 +647,7 @@ def segment_axial(x: wp.array(dtype=wp.vec3), q: wp.array(dtype=wp.quat),
     if broken[s] != 0:
         out[s] = 0.0
         return
-    f = elastic_force(x[p0[s]], x[p1[s]], q[s], rest_len[s], compliance[s], stiffening[s], eps_p[s])
+    f = elastic_force(diff(x[p1[s]], x[p0[s]]), q[s], rest_len[s], compliance[s], stiffening[s], eps_p[s])
     out[s] = wp.dot(f, axis)
 
 
@@ -820,9 +838,9 @@ class RopeSim:
         f32 = lambda a: wp.array(np.asarray(a, dtype=np.float64), dtype=float, device=d)
         i32 = lambda a: wp.array(np.asarray(a, dtype=np.int32), dtype=int, device=d)
         self.n_particles, self.n_segments, self.n_pairs = len(x), len(L), len(pa)
-        self.x = wp.array(x, dtype=wp.vec3, device=d)
-        self.x_rest = wp.array(x, dtype=wp.vec3, device=d)
-        self.x_prev = wp.array(x, dtype=wp.vec3, device=d)
+        self.x = wp.array(x, dtype=wp.vec3d, device=d)
+        self.x_rest = wp.array(x, dtype=wp.vec3d, device=d)
+        self.x_prev = wp.array(x, dtype=wp.vec3d, device=d)
         self.v = wp.zeros(len(x), dtype=wp.vec3, device=d)
         self.w = f32(w)
         self.flag = i32(flag)
@@ -867,8 +885,8 @@ class RopeSim:
         self.delta = wp.zeros(len(x), dtype=wp.vec3, device=d)
         self.count = wp.zeros(len(x), dtype=float, device=d)
         self.n_contacts = wp.zeros(1, dtype=int, device=d)
-        self.t = wp.zeros(1, dtype=float, device=d)
-        self.disp = wp.zeros(1, dtype=float, device=d)   # clamp displacement along axis (m)
+        self.t = wp.zeros(1, dtype=wp.float64, device=d)
+        self.disp = wp.zeros(1, dtype=wp.float64, device=d)   # clamp displacement along axis (m)
         self.force = wp.zeros(1, dtype=float, device=d)
         self.tension = wp.zeros(len(L), dtype=float, device=d)
         self.axial = wp.zeros(len(L), dtype=float, device=d)   # segment_axial, end of frame
@@ -1015,7 +1033,8 @@ class RopeSim:
     def frame(self, substeps):
         """Advance `substeps` substeps; returns mean clamp force over them (N)."""
         d = self.device
-        wp.launch(compute_midpoints, self.n_segments, inputs=[self.x, self.p0, self.p1, self.mid, self.seg_len], device=d)
+        wp.launch(compute_midpoints, self.n_segments, inputs=[self.x, self.p0, self.p1, self.broken, self.mid,
+                                                              self.seg_len], device=d)
         lmax = float(self.seg_len.numpy().max())
         query_r = lmax + 2.0 * self.r_max + 0.5 * self.r_max
         self.grid.build(self.mid, query_r)

@@ -41,12 +41,15 @@ AVG_PLANES = (0.2, 0.35, 0.5, 0.65, 0.8)
 
 
 def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=None, substeps_per_frame=100,
-                seed=0, iterations=None, verbose=True, prepare=None, cfg_kw=None):
+                seed=0, iterations=None, verbose=True, prepare=None, cfg_kw=None, stop_frac=0.05):
     """Pull until the rope has fully failed (force < 2% of peak) or max_strain is reached.
 
     Helical fibers can straighten after the core breaks, so ropes keep carrying load
     well past the fiber break strain; max_strain leaves room for that.
     substeps_total None: as many as the quasi-static speed QS_SPEED needs.
+    stop_frac: stop once fibers have broken and the force is below this fraction of the
+    peak for 10 frames; raise it when only the peak matters (the pull after the break is
+    most of the run time of a nylon test).
     """
     iterations = iterations or spec.solver_iterations
     cfg = SimConfig(seed=seed, iterations=iterations, **{**QS_CFG, **(cfg_kw or {})})
@@ -95,7 +98,7 @@ def run_tensile(spec: RopeSpec, max_strain=None, substeps_total=None, substeps_p
         peak = max(peak, force)
         # only count as failed once fibers have actually broken (start-up transients can
         # briefly exceed the force of soft ropes)
-        failed = int(broken.sum()) > n_cut and peak > 0 and force < 0.05 * peak
+        failed = int(broken.sum()) > n_cut and peak > 0 and force < stop_frac * peak
         below = below + 1 if failed else 0
         if verbose and f % 25 == 0:
             print(f"  frame {f:4d} strain {disp / gauge:7.4f} force {force:10.2f} N "

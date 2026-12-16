@@ -462,19 +462,64 @@ D/d 2). Tolerances just above the run-to-run noise. Run before accepting a physi
   (300 / 500 / 500 kg) are 3-4x higher. At 4 iterations the clamp peaks were 0.80 / 1.23 /
   1.91 kN, 10-20 % above Robline, without tuning.
 
+### Float32 positions (2026-12-15): the shock cord was drifting, not unconverged
+
+The cyclic test at 4 iterations blew up while unloading (at ~30 % strain 523 J of friction
+in 20 frames, for ~3.6 J of loading work; 415 segments broken). The sheath had crept along
+the core and bunched at the upper clamp until it jammed.
+
+- **Cause: rounding of float32 positions.** The scaled mass makes the displacement of a
+  force per substep tiny (~1e-8 m for 1 N on a sheath particle), the spacing of float32 at
+  z ~ 0.1 m. Small forces are lost, more so at larger z. The same pull at other z offsets,
+  mean sheath slip at mid length at 85 % strain: normal 8.2 mm, centred on z = 0 0.6 mm,
+  moved by +1 m the whole cord drifts by 8-24 mm.
+- Not the cause: contact averaging (momentum-conserving version drifts too), absolute
+  damping, friction (only tested to 28 %). A smaller dt does not help, since mass scaling
+  keeps F dt^2 / m constant; that is why dt / 4 changed nothing in the section above.
+- **Fix: positions (and clamp displacement) in float64**, differences taken in float64, the
+  rest float32. At 99 % strain: sheath slip 14.5 -> 0.000 mm, five sections 44.2-48.9 N ->
+  44.7-45.1 N. No material parameter changed. Cost: ~1.8x run time on the shock cord.
+- Two cycles to 100 %, back to 1.6 N: no broken fibers, clamp within ~2 % of the sections
+  (it no longer needs the five-section mean), both cycles repeat (top 45.3 N, bottom strain
+  0.139). Loss 20 / 16 % from the internal dissipation, 29 / 21 % from the loop area
+  (target ~15 %, plausible 10-27 %). The ~5 % gap in the closed second loop is not
+  explained; the solver's velocity damping is not counted in the internal sum.
+- Two patches tried first, an axial sheath grip and a limit on the contact separation
+  speed, treated the symptom and were dropped.
+- **Other ropes (2026-12-16): no parameter changed.** Paired runs (same seeds 0 / 1 / 2)
+  of the float32 code, float64, and float64 without absolute damping:
+
+  | | float32 | float64 | float64, no abs. damping |
+  | --- | --- | --- | --- |
+  | Polyester break kN | 8.39 / 10.09 / 9.23 | 8.31 / 9.65 / 9.10 | 8.26 / 9.83 / 9.24 |
+  | Nylon D/d 2 efficiency | 0.61 / 0.65 / 0.66 | 0.52 / 0.63 / 0.64 | 0.51 / 0.64 / 0.65 |
+
+  A first one-seed check had flagged both (polyester -9 %, nylon bend -0.12). The polyester
+  flag was noise of the float32 code: seed 0 gave 9.13 kN one day and 8.39 kN the next. The
+  nylon bend mean is 0.60-0.61, the value the bend factor was fitted at (0.61), a little
+  under the 0.63-0.73 target. With float64 the polyester repeats to the last digit shown
+  (8.304 / 9.652 / 9.100 twice); the nylon bend still varies by up to 0.035 between repeats.
+- **Regression set:** three-seed means for polyester, nylon and nylon bend; pulls stop after
+  the break. New baseline: steel 23.11 kN, polyester 9.02 kN, nylon 8.91 kN (18.3 % at 50 %
+  load), steel cut 0.837, bends at D/d 2 steel 0.621 / nylon 0.612, shock cord 45.3 N at
+  100 %. ~29 min, 16 of them the shock cord.
+- **Contact search fixed (speed only).** The search radius used the longest segment, broken
+  ones included, whose "length" is the gap between the fiber ends: frames got up to 9x
+  slower after the first break. A nylon pull takes 5 min instead of 37.
+- **To redo with float64:** everything in "Shock cord past sheath lock" above (spread, clamp
+  deficit, iteration counts, break loads, load at 100 %: now 45 N against 48-70 N).
+
 ### Open items
 
-1. **Shock cord break (must be settled before the dataset).** The load up to 100 % is
-   settled (above); the break is not converged with iterations. Either calibrate the sheath
-   break at the production setting (4 iterations; the break then holds only there, as the
-   bend factors do), or make the solver converge faster on the sheath. The cyclic test
-   (hysteresis) has not been rerun at 4 iterations; its load control uses the clamp.
+1. **Shock cord (must be settled before the dataset).** Redo the 6 / 8 / 10 mm pulls, the
+   iteration check and, if needed, the rubber modulus with float64 positions (above); the
+   earlier break loads and convergence findings are void.
 2. Steel bend curve: too strong at D/d 1, dip at D/d 4 (5-seed sweep above). Needs 1x7
    strand data at small D/d, or a study of the wrap-to-lay ratio.
 3. Polyester core/cover load split (~80/20 in the model) not validated; it decides what a
    cover cut costs.
-4. Runs are not bit-reproducible (float atomics); a fast regression set with tolerances
-   is to run before any physics change is accepted.
+4. Runs are not fully reproducible (float atomics), less so since float64 positions; the
+   regression set (tolerances, three-seed means) runs before a physics change is accepted.
 5. Longer specimen for nylon at D/d 8; longer steel specimen for the broken-wire
    recovery length.
 6. The pilot learned model and the demo materials predate phase 2a (no bend term).

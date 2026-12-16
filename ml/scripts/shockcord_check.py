@@ -4,13 +4,13 @@
    from the Marlow table) -> load at 100 % elongation vs the Marlow min/max band, and the
    break load vs the Robline table (66 / 111 / 166 daN); Southern Ropes' coarse classes
    (6 mm 300 kg, 8-10 mm 500 kg) are 3-4x higher and kept for reference.
-2. Hysteresis: 8 mm cord cycled 3 times up to ~100 % elongation (load control) -> loop loss
+2. Hysteresis: 8 mm cord cycled 3 times up to 100 % elongation (back to 3 % of the load) -> loop loss
    = (loading work - unloading work) / loading work. Target ~15 %, plausible 10-27 %: 27 % for
    one used 19 mm braided bungee-jumping cord at 100 % (Fabris et al. 2012, reproducing Jones'
    accident analysis); 12-20 % for braided elastic cords from an unverified summary.
 
   uv run python scripts/shockcord_check.py [sizes|cycles]
-Env: SC_LENGTH (default 0.25), SC_CYC_LENGTH (default 0.15).
+Env: SC_LENGTH (default 0.25), SC_CYC_LENGTH (default 0.15), SC_SIZES (default 6,8,10).
 Writes ml/data/shockcord_check.json and docs/shockcord_check.md.
 """
 import json
@@ -34,12 +34,13 @@ BREAK_KG = {6: 300, 8: 500, 10: 500}   # Southern Ropes shock cord table (weak s
 # https://www.roblineropes.com/?p=110 (read 2026-12-14). Southern Ropes is 3-4x higher.
 ROBLINE_BREAK_DAN = {6: 66, 8: 111, 10: 166}
 KGF = 9.80665
+SIZES = [int(d) for d in os.environ.get("SC_SIZES", "6,8,10").split(",")]
 
 
 def sizes():
     rows = {}
-    for d in (6, 8, 10):
-        res = run_tensile(shockcord(LENGTH, d), verbose=False)
+    for d in SIZES:
+        res = run_tensile(shockcord(LENGTH, d))
         s, f = res["strain"], res["force"]
         # load at 100 % from the mean of five sections: the clamp reads ~25 % low past sheath
         # lock and is spoiled at 6 mm (notes, "Shock cord 6 mm" and "Shock cord past sheath
@@ -58,10 +59,12 @@ def sizes():
 
 
 def cycles():
-    # load control runs on the clamp reading, which at 4 iterations is ~40 N at 100 % for
-    # 8 mm (the sections read ~54 N; the clamp misses load near sheath lock)
-    ref = 40.0
-    res = run_cyclic(shockcord(CYC_LENGTH, 8), ref, lo=0.03, hi=1.0, cycles=3, verbose=True)
+    # Up to 100 % strain, back to 3 % of the load there, on the section load: the single-frame
+    # clamp reading touches 0 N at 66 % strain and ended the cycles early (notes).
+    ref = 54.0
+    res = run_cyclic(shockcord(CYC_LENGTH, 8), ref, lo=0.03, cycles=3, load_cell="section", strain_top=1.0)
+    np.savez_compressed(ROOT / "ml" / "data" / "shockcord_8mm_cycles.npz",
+                        **{k: res[k] for k in ("strain", "force", "force_clamp", "cycle", "direction", "dissip")})
     rows = cycle_metrics(res)
     for r in rows:
         print(json.dumps(r), flush=True)
@@ -93,9 +96,10 @@ def main():
                          f"{r['strain_at_peak']:.2f} |")
         lines.append("")
     if "cycles" in out:
-        lines += ["8 mm, cycled to ~100 % (target ~15 % energy loss per cycle, plausible 10-27 %; see",
-                  "docs/notes.md). Loss from the internal dissipation; the loop area of the force record",
-                  "is biased by the mass-scaled dynamics (phase 1h) and shown for reference only.", "",
+        lines += ["8 mm, cycled to 100 % (target ~15 % energy loss per cycle, plausible 10-27 %; see",
+                  "docs/notes.md). Loads from the sections. Loss from the internal dissipation; the loop",
+                  "area of the force record is biased by the mass-scaled dynamics (phase 1h) and shown",
+                  "for reference only.", "",
                   "| cycle | top strain | bottom strain | loss (internal) | loop area |",
                   "| --- | --- | --- | --- | --- |"]
         for r in out["cycles"]["cycles"]:
