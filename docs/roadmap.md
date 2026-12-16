@@ -26,7 +26,7 @@ solver if the local behaviour is right, and they are used for **validation**.
 | A few fibers/wires cut (residual strength, where it breaks next) | local, damage state | **yes**: pre-cut fibers at varied fractions and positions | sim supports it, no data yet |
 | Twist / torque (unlaying of twisted ropes under load) | local | yes | todo |
 | Cyclic loading, hysteresis (energy loss; bungee oscillation decay) | local, history | **yes** | todo: needs unloading + rubber/nylon hysteresis model |
-| Fast / shock loading (snatch when towing, bungee catch) | local, rate | **yes** | todo: reference sim with real masses + rate-dependent material |
+| Fast / shock loading (snatch when towing, bungee catch) | local, rate | **yes** | rate and creep are closed-form rope-level terms (`time_effects.py`, decided 2026-12-16), inertia comes from the real-time solver; no fiber-level dynamic mode. Check: drop test in phase 4 |
 | Rope wrapped around a pole holds or slips (capstan friction) | global solver + local friction | partly: effective rope-on-surface friction | todo: rigid obstacles in the web solver |
 | Throwing a rope at a pole: wraps or falls back, depending on weight and speed | global | no | phase 4 demo |
 | Bungee jump with different body masses | global + hysteresis + rate | no (validation) | phase 4 demo |
@@ -149,8 +149,8 @@ scale with the full fiber simulation.
    dynamic mode, rate-dependent and hysteretic materials (then creep).
    Done so far: single pin bend, cut fibers, protected ends + correlated fiber strength,
    quasi-static pull speed rule, solver iterations for stiff ropes, recalibration
-   (notes.md), cut tests at the QS speed, several pins incl. reverse bending. Next: the rate
-   effect (dynamic mode), then creep.
+   (notes.md), cut tests at the QS speed, several pins incl. reverse bending, rate and
+   creep (as rope-level terms, no simulation). Imposed twist is still open.
    **Phase 2c:** shock cord only up to ~170 % strain (notes, open item 1).
 3. Phase 2b: validate each extension against published data (targets with sources in
    [literature.md](literature.md)).

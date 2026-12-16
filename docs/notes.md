@@ -596,6 +596,31 @@ same length and seed, mean (std). Spacing = between arc middles, in lay lengths.
 Regression after the solver change (pin contact moved into a method): steel straight, steel and
 nylon bends unchanged.
 
+### Rate and creep as rope-level terms (2026-12-16)
+
+Decided with the user for the rate, same reasoning for creep: no fiber-level simulation, a
+closed-form factor per rope family on top of the learned law (`ml/rope_sim/time_effects.py`).
+The effects are small, the fiber simulator could only return the coefficient put into it, and
+the mass-scaled solver cannot do real dynamics anyway. Shock loads come mostly from the masses,
+which the real-time solver has.
+
+- **Rate:** only nylon, +7 % stiffness per decade of strain rate above 1e-3 /s, capped at +24 %.
+  Measured: +24 % from 100 s to 3 s periods at 0.4-1.5 % of the break load, almost nothing at
+  2.5-13 %, none when wet (literature.md). A choice between those; snatch rates (1-10 /s) are
+  far outside what was measured. No effect on the break load: no data. To be checked with the
+  80 kg drop test (9.2 kN at 0.16 s) once the real-time solver exists.
+- **Creep:** strain grows with log10(time), proportional to the load. Nylon 0.6 % x load
+  fraction per decade, from slopes measured on wet PA6 sub-ropes. Against the total creep of the
+  same tests, with the 1 s start time chosen beforehand: 1.13 / 1.84 / 2.04 % against measured
+  1.10 / 1.80 / 2.10 % after 424 / 838 / 405 days at 25 / 39 / 45 % load; after 3 h 0.61 / 0.94 /
+  1.09 % against 0.60 / 0.80 / 0.70 % (up to 0.4 points high).
+- Polyester 0.10 % per decade (load not stated, 30 % assumed); rubber 1.5 % of the deflection per
+  decade (gum natural rubber, not measured on shock cord); steel none.
+- In a scene of a few minutes: nylon +0.45 %, polyester +0.25 % at 30 % load, hardly visible;
+  shock cord at 100 % stretch +3.7 points.
+- **Not covered:** recovery after unloading (about two thirds of the nylon strain came back in
+  the tests), creep rupture (nylon at 50 % load can fail within a day), wet against dry.
+
 ### Open items
 
 1. **Shock cord past ~170 % strain (known gap).** Clamp and section loads disagree after

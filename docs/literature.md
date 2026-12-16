@@ -226,6 +226,16 @@ A "dynamic stiffness 2–3× static" statement surfaced only in an unverified se
 | Fibre breaking strain vs rate | Rate-dependent; impact is worst case (no number) | Patent background | [USPTO 4426875](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/4426875) | TECH |
 | Climbing-rope "time-delayed friction" | Little dissipation before peak force; Δt/t1 = 0.157 between force and elongation maxima, then fast relaxation | UIAA drop | [Leuthäusser 2015](https://www.sigmadewe.com/fileadmin/user_upload/pdf-Dateien/SEILPHYSIK.pdf) | TECH |
 
+Creep (added 2026-12-16):
+
+| Quantity | Value | Conditions | Source | Quality |
+|---|---|---|---|---|
+| Nylon creep rate | 0.16 / 0.21 / 0.28 % strain per decade of time at 25 / 39 / 45 % MBL (0.2 / 0.3 / 0.35 beyond 100 days) | PA6 sub-rope, MBL 40 kN, in water, 424 / 838 / 405 days; nearly proportional to load; 3 h tests give 0.16 / 0.18 / 0.29 | [Ifremer, archimer 89841](https://archimer.ifremer.fr/doc/00786/89841/95786.pdf), table 3 | PR |
+| Nylon time-dependent strain | 1.1 / 1.8 / 2.1 %, of 10.4 / 13.4 / 14.1 % total | same tests; about 67 % of the total strain recovered after unloading | same, table 2 | PR |
+| Nylon 6.6 braid | 13.3 % total after 17 days at 32 % MBL, ~80 % of it instantaneous | cited in the same paper | same | PR (secondary) |
+| Polyester creep rate | 0.10 % per decade | sub-rope in water, load not stated where cited | same | PR (secondary) |
+| Gum natural rubber creep | 1-2 % of the deflection per decade | pure-gum vulcanizates | "Creep of Pure-Gum Rubber Vulcanizates from Indentation-Time Measurements" ([record](https://scilit.com/publications/17277b046719a4fd4a0e626d69f74afb)) | PR, **snippet only** |
+
 **How we use it:** *cyclic* and *dynamic/drop*. Target a weak stiffness rate dependence (derived: about 5–10% per decade for dry nylon) and rate-independent hysteresis. Do not add a Kelvin–Voigt dashpot active from t = 0, because it contradicts the drop-test data. The learned model's rate input should be low-sensitivity and regularized, since no rope-level break-strength-versus-strain-rate data exist to calibrate it.
 
 ### Drop test: a 10.3 mm rope peaks at 9.2 kN after 160 ms
