@@ -506,14 +506,45 @@ the core and bunched at the upper clamp until it jammed.
 - **Contact search fixed (speed only).** The search radius used the longest segment, broken
   ones included, whose "length" is the gap between the fiber ends: frames got up to 9x
   slower after the first break. A nylon pull takes 5 min instead of 37.
-- **To redo with float64:** everything in "Shock cord past sheath lock" above (spread, clamp
-  deficit, iteration counts, break loads, load at 100 %: now 45 N against 48-70 N).
+- **Void since float64:** everything in "Shock cord past sheath lock" above (spread, clamp
+  deficit, iteration counts, break loads). Redone below.
+
+### Shock cord closed with a known gap (2026-12-16)
+
+One refit with float64 positions, then no more: rubber E 2.25 -> 2.7 MPa (load at 100 % had
+dropped to 45 N) and sheath E 7.0 -> 4.1 GPa (textile polyester, assumed, picked for the 8 mm
+break). Pulls at 4 iterations, one seed each; sections = mean of five planes:
+
+| | Load at 100 % N (Marlow) | Break, sections kN | Break, clamp kN | Robline kN |
+| --- | --- | --- | --- | --- |
+| 6 mm | 37 (27-40) | 0.64 | 1.33 | 0.66 |
+| 8 mm | 52 (48-70) | 1.44 | 1.99 | 1.11 |
+| 10 mm | 84 (80-120) | 2.20 | 3.25 | 1.66 |
+
+Three cycles of 8 mm to 100 % and back to 1.6 N: no broken fibers, cycles 2 and 3 identical,
+loss 21 / 17 / 17 % from the internal dissipation, 30 / 22 / 22 % from the loop area
+(target ~15 %, plausible 10-27 %).
+
+- **Usable:** load-extension up to ~170 % strain and the cycle loss. Size scaling at 100 %
+  holds for 6 and 10 mm, which were not fitted.
+- **Not validated: the break load.** 8 and 10 mm are 30-33 % above Robline on the sections and
+  80-100 % above on the clamp. 6 mm matches on the sections but is twice Robline on the clamp,
+  so that match proves nothing.
+- **Unexplained: clamp against sections after lock.** Within ~6 % up to ~170 % strain, then
+  the sections read 0.44-0.48 (6 mm) and 0.63-0.72 (8 and 10 mm) of the clamp, steadily and
+  before any fiber breaks, so it is not noise or rupture. A static rope carries the same load
+  everywhere. Candidates, none tested: load crossing the plane through contacts, which the
+  section sum does not count; contact and stretch constraints not converged at 4 iterations;
+  damping drag.
+- Convergence of the break with iterations was not checked with float64.
+- For the dataset: use the shock cord up to ~170 % strain; leave out lock-up and break until
+  the two load readings agree.
 
 ### Open items
 
-1. **Shock cord (must be settled before the dataset).** Redo the 6 / 8 / 10 mm pulls, the
-   iteration check and, if needed, the rubber modulus with float64 positions (above); the
-   earlier break loads and convergence findings are void.
+1. **Shock cord past ~170 % strain (known gap).** Clamp and section loads disagree after
+   sheath lock and the break load is 30-100 % above Robline; usable below that (section
+   "Shock cord closed with a known gap").
 2. Steel bend curve: too strong at D/d 1, dip at D/d 4 (5-seed sweep above). Needs 1x7
    strand data at small D/d, or a study of the wrap-to-lay ratio.
 3. Polyester core/cover load split (~80/20 in the model) not validated; it decides what a

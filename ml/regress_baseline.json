@@ -10,8 +10,8 @@
   "elong_at_50pct": 0.18263813253207686
  },
  "shockcord8_straight": {
-  "load_at_100_N": 45.25982730178372,
-  "load_at_100_clamp_N": 45.83638297832678
+  "load_at_100_N": 51.798033306704134,
+  "load_at_100_clamp_N": 52.140758906866836
  },
  "steel_cut": {
   "residual_1_outer_wire": 0.83709915223406

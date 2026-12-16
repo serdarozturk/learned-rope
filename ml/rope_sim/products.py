@@ -123,7 +123,11 @@ SHOCK_CORE_MASS_FRACTION = 0.75   # assumption
 # Sheath without the fibre bending term (phase 2a): the fine braid bends sharply around the
 # core as it locks, which the bending term read as damage (-27 % straight break); there are
 # no bend data for shock cord to fit it to.
-SHOCK_SHEATH = replace(POLYESTER, name="polyester_sheath", bend_factor=0.0)
+# E lowered from 7.0 to 4.1 GPa at the same break strain: ~0.55 GPa (~40 cN/tex), textile
+# instead of high-tenacity rope polyester. Assumed, picked to bring the 8 mm break down to
+# Robline's 1.11 kN; it did not get there (1.84 -> 1.44 kN on the sections, 1.99 on the
+# clamp). The break load of the shock cord is NOT validated (notes, "known gap").
+SHOCK_SHEATH = replace(POLYESTER, name="polyester_sheath", E=4.1e9, bend_factor=0.0)
 
 
 # Marlow standard shock cord (MA-DA-014): diameter mm -> (g/m, load at 100 % min N, max N)
