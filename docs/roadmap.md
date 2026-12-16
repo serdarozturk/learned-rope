@@ -22,7 +22,7 @@ solver if the local behaviour is right, and they are used for **validation**.
 | --- | --- | --- | --- |
 | Tensile test to failure | local | yes | done (phase 1) |
 | Rope bent over a bar / edge / sheave at different radii and wrap angles (strength loss with D/d, contact pressure) | local | **yes**: cylinder radius x wrap angle x tension | single pin, 180 deg: done (phase 2a, fitted bend term) |
-| Rope over several bars: same-direction bends (U, L shapes) and reverse bending (S shape); bars closer than ~a lay length interact | local, but spans several contacts when the bars are close | **yes**: pin count, spacing (in lay lengths), bend direction | todo (after the termination fix): multi-pin support in the reference sim; checks: capstan product e^(mu sum theta), consistency with the single pin; reverse-bending static data wanted (Feyrer, "Wire Ropes") |
+| Rope over several bars: same-direction bends (U, L shapes) and reverse bending (S shape); bars closer than ~a lay length interact | local, but spans several contacts when the bars are close | **yes**: pin count, spacing (in lay lengths), bend direction | reference sim done (phase 2a, notes "Several bars"); U against S depends on rope type and spacing; no measured data to validate it (Feyrer, "Wire Ropes" still wanted) |
 | A few fibers/wires cut (residual strength, where it breaks next) | local, damage state | **yes**: pre-cut fibers at varied fractions and positions | sim supports it, no data yet |
 | Twist / torque (unlaying of twisted ropes under load) | local | yes | todo |
 | Cyclic loading, hysteresis (energy loss; bungee oscillation decay) | local, history | **yes** | todo: needs unloading + rubber/nylon hysteresis model |
@@ -149,9 +149,9 @@ scale with the full fiber simulation.
    dynamic mode, rate-dependent and hysteretic materials (then creep).
    Done so far: single pin bend, cut fibers, protected ends + correlated fiber strength,
    quasi-static pull speed rule, solver iterations for stiff ropes, recalibration
-   (notes.md). Next, in this order: cut tests at the QS speed, several pins incl. reverse
-   bending (added 2026-12-13), then the rate effect (dynamic mode), then creep.
-   **Before phase 2c:** settle the shock cord load past sheath lock (notes, open item 1).
+   (notes.md), cut tests at the QS speed, several pins incl. reverse bending. Next: the rate
+   effect (dynamic mode), then creep.
+   **Phase 2c:** shock cord only up to ~170 % strain (notes, open item 1).
 3. Phase 2b: validate each extension against published data (targets with sources in
    [literature.md](literature.md)).
 4. Phase 2c: decide the items in "Decisions" and generate the dataset

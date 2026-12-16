@@ -540,6 +540,62 @@ loss 21 / 17 / 17 % from the internal dissipation, 30 / 22 / 22 % from the loop 
 - For the dataset: use the shock cord up to ~170 % strain; leave out lock-up and break until
   the two load readings agree.
 
+### Several bars: same-direction and reverse bends (2026-12-16)
+
+`rope_sim/pins.py`, `scripts/multibar.py`: any number of fixed pins along a planar path of
+arcs and straight gaps; the rope is laid on, then both clamps pull outward (strength) or only
+one (capstan). bend.py is unchanged and serves as the check.
+
+**Checks**
+- One pin, 180 deg, steel, seed 0: 15.97 kN per leg against 16.16 kN from bend.py (bent the
+  other way 14.46). Load-travel curves, pin force and wire tensions agree up to the first break.
+- **How the rope is laid on matters for the steel peak.** Bending the whole arc at once instead
+  of laying it on from the middle gave 12.9-13.0 kN against 15.1-16.2 kN (3 seeds, both
+  directions). The load when the first wire breaks differed by only a few percent; what changed
+  is whether the other wires pick the load up again.
+- Capstan T1/T0, mu 0.2, one 90 deg pin (theory 1.37): plain fiber 1.33 at 4 iterations, 1.18
+  at 1; its S path 1.90 (theory 1.87). Nylon rope 1.36-1.42 at 1 iteration. Steel 1.25 / 1.25 /
+  1.30 at 4 / 8 / 16 iterations, 5-9 % low; over two pins 1.48 (U) and 1.6 (S) against 1.87 at
+  4 iterations. The steel deficit is only partly convergence, the rest is unexplained.
+- `pin_force` is not a usable load: a plain fiber reads ~40 % high at 4 iterations and ~30 %
+  low at 1. Nothing uses it for strength.
+
+**Strength**, D/d 2, 90 deg per pin, mu 0.2, peak of the mean leg load / straight break of the
+same length and seed, mean (std). Spacing = between arc middles, in lay lengths.
+
+| Steel 1x7 | one pin | U (same direction) | S (reverse) |
+| --- | --- | --- | --- |
+| spacing 0.42, 3 seeds | 0.73 (0.03) | 0.80 (0.02) | 0.68 (0.02) |
+| spacing 0.75, 2 seeds | 0.71 (0.02) | 0.75 (0.02) | 0.60 (0.01) |
+| spacing 1.17, 3 seeds | 0.73 (0.03) | 0.66 (0.01) | 0.80 (0.01) |
+| spacing 1.50, 2 seeds | 0.71 (0.02) | 0.81 (0.01) | 0.72 (0.02) |
+
+| Gap between arcs | one pin | U | S |
+| --- | --- | --- | --- |
+| Nylon 0.25 lay, 3 seeds | 0.62 (0.08) | 0.60 (0.05) | 0.68 (0.06) |
+| Nylon 1 lay | same | 0.59 (0.06) | 0.61 (0.04) |
+| Polyester 0.25 lay, 3 seeds | 0.73 (0.04) | 0.56 (0.01) | 0.67 (0.01) |
+| Polyester 1 lay | same | 0.60 (0.01) | 0.73 (0.05) |
+
+- **Steel: which of U and S is weaker depends on the spacing**, by 10-15 points. Idea tested:
+  a whole lay apart, the same wires are on the inside of both U bends; half a lay apart, of
+  both S bends. It predicted spacing 1.50 (U strong, S weak: yes) but also U = S at 0.75 (no:
+  0.75 against 0.60). So wire position matters, but that rule alone does not describe it.
+- **Polyester: U is 11-13 points weaker than S** at both spacings, in every seed; S at 1 lay
+  equals one pin. Possible reason, untested: in a U the length difference between inner and
+  outer yarns adds up over both bends, in an S it cancels. The clamps, ~2 lay lengths away, stop
+  yarns from evening it out, so a longer rope may show less.
+- **Nylon:** S at the close spacing is 5-10 points stronger than U in each seed; at 1 lay
+  there is no difference beyond the scatter.
+- In the fiber ropes single yarns break from 4 % of the break load on, so the first break says
+  nothing about strength there; it is only useful for steel.
+- **No measured data** for any of these ropes over two pins was found: these are predictions.
+- **For the dataset:** spacing (in lay lengths) and bend direction must both be varied. A
+  model that sees only the local curvature cannot reproduce the steel result.
+
+Regression after the solver change (pin contact moved into a method): steel straight, steel and
+nylon bends unchanged.
+
 ### Open items
 
 1. **Shock cord past ~170 % strain (known gap).** Clamp and section loads disagree after
@@ -554,6 +610,8 @@ loss 21 / 17 / 17 % from the internal dissipation, 30 / 22 / 22 % from the loop 
 5. Longer specimen for nylon at D/d 8; longer steel specimen for the broken-wire
    recovery length.
 6. The pilot learned model and the demo materials predate phase 2a (no bend term).
+7. Two pins: steel capstan ratio 5-9 % low per 90 deg; no measured two-pin strength to check
+   against; effect of the specimen length on U against S not tested.
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 

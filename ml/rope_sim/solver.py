@@ -962,6 +962,13 @@ class RopeSim:
         b = self.bend
         return wp.vec3(0.0, b["cy"] + b["pin_y"], b["zm"])
 
+    def _solve_pin(self, pin_c, pin_dx, dt):   # pins.PinsSim overrides this for several pins
+        b = self.bend
+        wp.launch(solve_pin, self.n_segments,
+                  inputs=[self.x, self.x_prev, self.w, self.p0, self.p1, self.broken, self.radius, self.rest_len,
+                          self.poisson, pin_c, b["R"], b["mu"], pin_dx, self.delta, self.count, self.pin_force,
+                          self.dissip, dt], device=self.device)
+
     # one substep
     def _substep(self, query_r):
         d, dt, ns, npt = self.device, self.cfg.dt, self.n_segments, self.n_particles
@@ -994,10 +1001,7 @@ class RopeSim:
                                                   self.delta, self.count, self.n_contacts,
                                                   self.dissip, dt], device=d)
             if b is not None:
-                wp.launch(solve_pin, ns, inputs=[self.x, self.x_prev, self.w, self.p0, self.p1, self.broken,
-                                                 self.radius, self.rest_len, self.poisson, pin_c, b["R"],
-                                                 b["mu"], pin_dx, self.delta, self.count, self.pin_force,
-                                                 self.dissip, dt], device=d)
+                self._solve_pin(pin_c, pin_dx, dt)
             wp.launch(apply_deltas, npt, inputs=[self.x, self.delta, self.count], device=d)
         wp.launch(update_velocities, npt, inputs=[self.x, self.x_prev, self.v, self.w, dt], device=d)
         if self.cfg.rel_damp > 0.0:
