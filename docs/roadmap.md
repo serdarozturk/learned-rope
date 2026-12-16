@@ -118,6 +118,19 @@ Additions from the literature review ([literature.md](literature.md), design les
      against direct evaluation, as in the pilot (identical results within 0.5 %).
    - The HUD warns when a segment leaves the trained range and lists the model's known gaps.
 
+8. **What the dataset stores** (decided 2026-12-16, `ml/rope_sim/record.py`): rope-level fields
+   on material planes one rope diameter apart (fiber points, centre, orientation, force,
+   moment, tension per fiber) and per slab and fiber the utilisation, breaks and rest strain.
+   Model inputs (items 2 and 3: strain, curvature, history, neighbourhood averages, coarser
+   segments) are computed from these at training time, so changing them needs no new simulation.
+   - Failure is split: the model predicts the fiber utilisation (load / mean strength), which
+     is deterministic; the random strength is drawn on top. Fewer seeds are needed.
+   - Contact line load comes from equilibrium (change of the force from plane to plane).
+   - Rope diameter is not varied: the dimensionless quantities scale geometrically, except the
+     size effect of the strength, which is analytic. Only the four calibrated ropes are
+     simulated; lay and grade stay reserved descriptor slots. Imposed twist too.
+   - The shock cord stops at 140 % strain. The browser must warn beyond that.
+
 ## Where the training data comes from, and how we trust it
 
 The training set is **synthetic**, produced by our fiber-level simulator: real measurements
@@ -151,11 +164,13 @@ scale with the full fiber simulation.
    quasi-static pull speed rule, solver iterations for stiff ropes, recalibration
    (notes.md), cut tests at the QS speed, several pins incl. reverse bending, rate and
    creep (as rope-level terms, no simulation). Imposed twist is still open.
-   **Phase 2c:** shock cord only up to ~170 % strain (notes, open item 1).
+   **Phase 2c:** shock cord only up to 140 % strain (notes, open item 1).
 3. Phase 2b: validate each extension against published data (targets with sources in
    [literature.md](literature.md)).
 4. Phase 2c: decide the items in "Decisions" and generate the dataset
-   (homogenised to coarse segments, many seeds and parameters).
+   (homogenised to coarse segments, many seeds and parameters). Recorder, load programs
+   and case list done and tried on 28 cases (`ml/scripts/dataset.py`, notes.md); the full
+   set is next.
 5. Phase 3: train the material model (PyTorch), export weights to the browser format.
 6. Phase 4: WebGPU rod solver with the learned material; interactive scenarios
    (grab, drag, hang weights, throw at a pole, bungee, towing, cut fibers) and a

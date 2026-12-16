@@ -62,7 +62,7 @@ def curve_point(s_q, s, kappa, start):
     y, z, a = start
     for k in range(len(kappa)):
         h = min(s_q, s[k + 1]) - s[k]
-        if h <= 0.0 and k > 0:
+        if h < 0.0:   # not at 0: before wrapping the arcs have no length, but the rope goes on
             break
         kl = kappa[k]
         if abs(kl) < 1e-9:
@@ -107,7 +107,8 @@ def curve_map(xr: wp.vec3d, s: wp.array(dtype=wp.float64), kappa: wp.array(dtype
 @wp.kernel
 def drive_path(x: wp.array(dtype=wp.vec3d), x_rest: wp.array(dtype=wp.vec3d), flag: wp.array(dtype=int),
                vref: wp.array(dtype=wp.vec3), s: wp.array(dtype=wp.float64), kappa: wp.array(dtype=wp.float64),
-               n: int, start: wp.vec3d, s_next: wp.array(dtype=wp.float64), start_next: wp.vec3d,
+               n: int, start: wp.vec3d, s_next: wp.array(dtype=wp.float64),
+               kappa_next: wp.array(dtype=wp.float64), start_next: wp.vec3d,
                dt: float, length: wp.float64, u0: wp.float64, u1: wp.float64, v0: float, v1: float,
                pulling: int):
     """Clamped particles follow the curve plus the clamp displacements u0, u1 along the rope.
@@ -121,7 +122,7 @@ def drive_path(x: wp.array(dtype=wp.vec3d), x_rest: wp.array(dtype=wp.vec3d), fl
     if flag[i] == 2:
         x[i] = wp.vec3d(p[0], p[1], p[2]) + t * u1
     if pulling == 0:
-        pn = curve_map(x_rest[i], s_next, kappa, n, start_next)
+        pn = curve_map(x_rest[i], s_next, kappa_next, n, start_next)
         vref[i] = wp.vec3(wp.vec3d(pn[0] - p[0], pn[1] - p[1], pn[2] - p[2])) / dt
     else:
         f = float(x_rest[i][2] / length)
@@ -244,7 +245,7 @@ class PinsSim(RopeSim):
             self.cs_next.assign(s2)
         wp.launch(drive_path, self.n_particles,
                   inputs=[self.x, self.x_rest, self.flag, self.vref, self.cs, self.ck, len(c["kappa"]),
-                          wp.vec3d(*st), self.cs_next, wp.vec3d(*st2), dt, self.spec.length, b["u"][0], b["u"][1],
+                          wp.vec3d(*st), self.cs_next, self.ck, wp.vec3d(*st2), dt, self.spec.length, b["u"][0], b["u"][1],
                           b["v"][0], b["v"][1], b["pulling"]], device=self.device)
         turn = float(np.sum(c["kappa"] * np.diff(s)))
         wp.launch(turn_clamps, self.n_segments,

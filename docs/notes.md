@@ -621,11 +621,52 @@ which the real-time solver has.
 - **Not covered:** recovery after unloading (about two thirds of the nylon strain came back in
   the tests), creep rupture (nylon at 50 % load can fail within a day), wet against dry.
 
+### Training data: recorder and trial set (2026-12-16)
+
+`rope_sim/record.py` (what is stored), `rope_sim/protocol.py` (load programs),
+`scripts/dataset.py` (case list, generation, checks, report). Six scenarios per rope: straight
+with load cycles, cut fibers, one pin, sliding over a pin, two pins, free bending.
+
+Checks (`dataset.py check`):
+
+| | Result |
+| --- | --- |
+| Loose steel rods bent in an S, M / kappa against 3 EI | 1.013 |
+| Straight pull against `run_tensile` | steel 22.94 / 23.14 kN, nylon 8.68 / 8.56 kN |
+| One pin, 180 deg, D/d 2, steel, against `run_pins` | 14.43 / 14.54 kN |
+| Work at the ends against work in the slabs, largest gap | nylon axial cycle 0.1 %, steel free bend 2.8 %, polyester free bend 9 %, nylon free bend 52 % (below) |
+
+- **`pins.py` bug fixed:** on a path with two arcs the clamps jumped by millimetres while nothing
+  was wrapped yet. The two-pin results above start wrapped and do not change (steel U 0.25 lay
+  18.18 against 18.01 kN, S 1 lay 17.83 against 17.86 kN).
+- **Known limit, bending moment while fibers slide.** In free bending the recorded nylon moment
+  misses the moment balance by up to 17 %. The error is proportional to the fiber friction
+  (zero without it) and vanishes when the bend is held: friction between fibers across the
+  plane is not counted. Learn the bending moment from settled records (stage `hold`).
+- **Cut and broken fibers are left out of the section fit.** A cut fiber slides back from its gap;
+  with it in the fit the slab at the cut read 490 % strain in a shock cord stretched to 165 %.
+- **The shock cord is recorded up to 140 % strain only.** Past ~150 % the sheath locks from the
+  ends inwards and the force is no longer the same along the rope: its range between the
+  protected ends is 0.8 / 1.1 / 3.5 / 13 % of the peak at 140 / 150 / 160 / 165 % (with cuts 1.8 /
+  5.4 / 24 % at 140 / 150 / 160 %). Such a rope is not in equilibrium, so the earlier limit of
+  ~170 % was too generous, and the clamp against section gap (open item 1) is at least partly this.
+- The same measure for the other ropes just before the first break: nylon 2-3 %, steel 2-3 %,
+  polyester 5-8 %. `report` prints it.
+- The polyester peaks of the trial set (10.45 and 9.07 kN) differ by seed, like the three-seed
+  scatter above.
+- Cut cases rerun with both changes, largest slab strain just before the first break (rope
+  median in brackets): steel 11.5 -> 1.45 % (1.42), nylon 28 -> 25 % (24), polyester 25 -> 15 % (13),
+  shock cord at 139 % 297 -> 148 % (142). Peaks unchanged within 0.7 %.
+- **Cost, mean per case:** nylon 62 s, polyester 95 s, steel 61 s, shock cord 673 s (at the old
+  165 % limit). 100 cases each of the first three take ~6 h or more (later cases have more load
+  cycles than the trial's), 20 of the shock cord ~4 h. Under 2 GB.
+
 ### Open items
 
-1. **Shock cord past ~170 % strain (known gap).** Clamp and section loads disagree after
-   sheath lock and the break load is 30-100 % above Robline; usable below that (section
-   "Shock cord closed with a known gap").
+1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
+   the sheath locks, clamp and section loads disagree after that and the break load is
+   30-100 % above Robline; usable below that (sections "Shock cord closed with a known gap"
+   and "Training data").
 2. Steel bend curve: too strong at D/d 1, dip at D/d 4 (5-seed sweep above). Needs 1x7
    strand data at small D/d, or a study of the wrap-to-lay ratio.
 3. Polyester core/cover load split (~80/20 in the model) not validated; it decides what a
