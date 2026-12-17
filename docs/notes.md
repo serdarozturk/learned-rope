@@ -661,6 +661,46 @@ Checks (`dataset.py check`):
   165 % limit). 100 cases each of the first three take ~6 h or more (later cases have more load
   cycles than the trial's), 20 of the shock cord ~4 h. Under 2 GB.
 
+### Dataset generated, first material model (2026-12-17)
+
+**Data.** Nylon and steel: 100 cases each (blocks of 20 in the scenario shares), 273 / 199 MB,
+mean 95 s per case when run alone. No bad values, no case hit the record limit. Peaks: straight
+nylon 0.83-1.01, steel 0.97-1.01 of the reference break load. Two jobs sharing the GPU each ran
+~2x slower: no gain from running cases in parallel. Shock cord (20) and polyester (100) follow.
+- Nylon free bending gives few rows (3.8 k): the specimen is short and most of it is in the
+  protected ends. Bending is learned mostly from the pin cases.
+- Cut cases: the force along the rope varies by up to 10-13 % of the peak (fiber-fiber contact
+  across the plane is not counted near a cut; see "Section through a cut reads high").
+
+**Features** (`scripts/features.py`): one row per record and slab. Three findings changed them:
+- A cut or broken steel wire is slack for centimetres from its break, so the slab's own
+  broken fraction did not explain the tension. Added `near2/8/32`: broken area weighted by
+  exp(-distance to the fiber's nearest break / 2, 8, 32 d).
+- On pins a laid rope turns: the measured twist changes the steel tension a lot. Twist is now
+  the third strain of the energy and the torque a target (was a reserved zero slot).
+- A wire changes side every half lay and on a pin the wire tensions even out over about a lay
+  (steel lay 14 d). Added the strains averaged over one lay (`eps_lay`, `kd_lay`, `twd_lay`).
+
+**Model** (`scripts/train.py`): energy g(strain, curvature, twist | context) with tension,
+moment and torque as its derivatives, Hessian penalty for a stable solver, plus a head for the
+fiber utilisation; 3 x 64 SiLU, 6000 steps on the CPU (2 min). Held-out cases (index % 10 == 9),
+rms error of the tension in % of the break load:
+
+| | ax | cut | free | pin | slide | two |
+| --- | --- | --- | --- | --- | --- | --- |
+| Nylon, first version (slab inputs only) | 2.9 | 3.6 | 0.9 | 3.1 | 3.2 | 3.6 |
+| Nylon, with twist, nearby breaks, lay averages | 2.0 | 1.7 | 0.2 | 2.2 | 1.6 | 2.9 |
+| Steel, first version | 5.5 | 7.8 | 4.1 | 7.6 | 14.5 | 11.2 |
+| Steel, with twist, nearby breaks, lay averages | 1.7 | 2.1 | 2.1 | 5.6 | 14.0 | 7.6 |
+
+- **Gap: steel over pins.** On the pin the error is 7-14 % in training and in test; one held-out
+  slide case (D/d 5.2, pin friction 0.27, load cycles) is 24 % too high. That case is
+  physical: wires yield bending over the pin and come off it with a permanent set, so its legs
+  carry 0.57 of the break load at 0.9 % strain where a straight strand carries 0.92. Only the
+  15 slide cases show this. Next: more slide data or weight, a larger network, training on
+  the GPU once generation ends.
+- Moments: nylon bending moment 8-15 % of its scale (trusted in held bends only), steel 1-6 %.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
