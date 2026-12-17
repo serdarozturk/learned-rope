@@ -12,8 +12,8 @@ context is held fixed in the derivatives: at a given loading history the rope is
 history changes are events (roadmap, decision 7). A penalty keeps the Hessian of g in x
 positive (stable solver). A second network gives the fiber utilisation (largest, mean).
 
-  uv run python scripts/train.py [rope ...]   env: TR_STEPS, TR_HIDDEN, TR_DEVICE, TR_OUT
-Cases with index % 10 == 9 are held out.
+  uv run python scripts/train.py [rope ...]   env: TR_STEPS, TR_HIDDEN, TR_DEVICE, TR_OUT, TR_FEAT, TR_FOLD
+Cases with index % 10 == TR_FOLD (default 9) are held out.
 """
 import json
 import os
@@ -26,13 +26,14 @@ import torch
 from torch import nn
 
 ROOT = Path(__file__).resolve().parents[1]
-FEAT = ROOT / "data" / "features"
+FEAT = Path(os.environ.get("TR_FEAT", ROOT / "data" / "features"))
+FOLD = int(os.environ.get("TR_FOLD", 9))     # held-out cases: index % 10 == FOLD
 FAMILIES = ["rope3", "braid", "steel", "elastic"]
 CONTEXT = ["eps_lay", "kd_lay", "twd_lay", "eps_max", "eps_rev", "dir", "kd_max", "pin_curv", "qn", "cut", "brk", "near2", "near8", "near32", "set"]
 N_RESERVED = 1          # rate, zero until its data exists
 X_MAX = 2.0            # rows with a strain above this many eps_ref are left out
 STEPS = int(os.environ.get("TR_STEPS", 6000))
-HIDDEN = int(os.environ.get("TR_HIDDEN", 64))
+HIDDEN = int(os.environ.get("TR_HIDDEN", 256))
 DEV = os.environ.get("TR_DEVICE", "cpu")
 OUT = Path(os.environ.get("TR_OUT", ROOT / "runs" / "train_v1"))
 torch.set_num_threads(4)
@@ -63,7 +64,7 @@ def load(key):
     return dict(key=key, ref=ref, k_ref=k_ref, m_scale=m_scale, q_scale=q_scale,
                 x=np.column_stack([g("eps") / ref, g("kd") / k_ref, g("twd") / t_ref]),
                 c=ctx.astype(np.float32), N=g("N"), M=g("Mb") / m_scale, Q=g("Q") / q_scale, m_ok=m_ok, U=np.column_stack([g("util_max"), g("util_mean")]),
-                test=case % 10 == 9, sc=sc, unload=g("dir") < 0, pin=g("pin_dd") > 0)
+                test=case % 10 == FOLD, sc=sc, unload=g("dir") < 0, pin=g("pin_dd") > 0)
 
 
 class MLP(nn.Module):

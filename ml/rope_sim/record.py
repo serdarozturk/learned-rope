@@ -193,6 +193,25 @@ class SectionRecorder:
         return dict({k: np.array(v) for k, v in self.rec.items()}, s=self.s)
 
 
+def wire_strain(c, X, use):
+    """Mean axial strain of the fibers per slab: c (T, P, 3) plane centres, X (T, P, F, 3) fiber
+    points relative to them, use (T, P - 1, F) the fibers to average. The arc of a fiber between
+    two planes comes from its chord and its turning angle at both ends (circle through three
+    points), as for the rope's own strain; the first record is the rest length."""
+    P = c[:, :, None].astype(np.float64) + X.astype(np.float64)
+    a = np.diff(P, axis=1)
+    L = np.linalg.norm(a, axis=-1)
+    u = a / np.maximum(L[..., None], 1e-12)
+    beta = np.arccos(np.clip(np.sum(u[:, 1:] * u[:, :-1], -1), -1.0, 1.0))
+    h = np.zeros_like(L)           # half the angle the chord subtends
+    h[:, 1:] += 0.25 * beta
+    h[:, :-1] += 0.25 * beta
+    h[:, [0, -1]] *= 2.0
+    arc = L * np.where(h > 1e-6, h / np.maximum(np.sin(h), 1e-12), 1.0)
+    e = arc / arc[:1] - 1.0
+    return np.sum(e * use, -1) / np.maximum(use.sum(-1), 1)
+
+
 def slab_strains(run, merge=1):
     """Rope-level strains and conjugate loads from a recorded run, on slabs of `merge` planes.
 

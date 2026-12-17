@@ -697,9 +697,46 @@ rms error of the tension in % of the break load:
   slide case (D/d 5.2, pin friction 0.27, load cycles) is 24 % too high. That case is
   physical: wires yield bending over the pin and come off it with a permanent set, so its legs
   carry 0.57 of the break load at 0.9 % strain where a straight strand carries 0.92. Only the
-  15 slide cases show this. Next: more slide data or weight, a larger network, training on
-  the GPU once generation ends.
+  15 slide cases show this. Closed below ("Steel strain on pins").
 - Moments: nylon bending moment 8-15 % of its scale (trusted in held bends only), steel 1-6 %.
+
+**Steel strain on pins (2026-12-17).** The steel pin error was as large in training (5-9 %) as
+in test, so the inputs, not the network, were short. Rows of other cases with nearly the same
+inputs differed by 4.5-6 % in tension, rows of the same case by 1 %. The cause:
+- On pins with D/d < 8 the 1x7 strand flattens: the outer ring opens on the far side, the core
+  wire reaches the pin (in >= 10 % of the contact rows; at D/d >= 8 it stays 1.5 wire diameters
+  off, as for a round strand) and the wires lie side by side, 6.9 mm wide for a 5 mm strand.
+  The section centre sinks up to 1.2 mm (median 0.1 d) and its strain drops by up to
+  0.8 of the reference strain while the wires keep their load (e.g. centre strain -0.0003 at
+  0.49 of the break load, legs +0.0049 at 0.59).
+- The mean wire strain follows the tension through the bend, but not in straight legs: a wire
+  that slipped over the pin stays slack along the whole leg (strains 0.0005-0.008 in one
+  section), and N / strain then scatters 1.74-2.71 between cases, against 2.03-2.06 for the
+  centre strain.
+- So the steel strain input (`features.py`, `WIRE_STRAIN`, `WIRE_KD`) goes from the centre
+  strain at kd <= 0.01 to 1.115 x the mean wire strain at kd >= 0.04 (factor fit on straight
+  slabs, rms 5e-4). Fiber ropes keep the centre strain (working strain 10-100 x the effect).
+- Whether a real 1x7 strand lets its core through to a pin is doubtful; if not, the reference
+  sim over-flattens strands at D/d < 8 (open item 8).
+
+The network is now 3 x 256 (CPU, ~12 min). Held-out tension error, % of the break load:
+
+| | ax | cut | free | pin | slide | two |
+| --- | --- | --- | --- | --- | --- | --- |
+| Nylon, 3 x 256 | 1.3 | 1.5 | 0.3 | 1.5 | 1.2 | 2.7 |
+| Steel, centre strain, 3 x 64 | 1.7 | 2.1 | 2.1 | 5.6 | 14.0 | 7.6 |
+| Steel, centre strain, 3 x 256 (steel alone) | 1.3 | 1.4 | 1.8 | 4.9 | 12.7 | 6.7 |
+| Steel, wire strain, 3 x 256 | 1.5 | 2.2 | 0.8 | 2.8 | 7.0 | 4.1 |
+| Steel, blended strain, 3 x 256 | 1.4 | 1.6 | 1.0 | 3.1 | 10.9 | 4.1 |
+| Steel, wire strain, 3 x 256, held-out fold 8 | 1.1 | 5.7 | 0.4 | 4.6 | 6.2 | 3.5 |
+| Steel, blended strain, 3 x 256, held-out fold 8 | 1.2 | 5.1 | 0.8 | 2.9 | 3.4 | 3.3 |
+
+- The held-out slide column is one case (two in fold 8), so it is noisy; over both folds the
+  blend is better on pins (3.0 against 3.7) and the wire strain on slides (6.6 against 7.1).
+  The blend is kept: it is also the one that is consistent in straight legs.
+- Where the rest is (all rows, blended, 3 x 64): intact legs 1.9-2.9 %, as straight pulls;
+  legs near broken wires 5.5-7.9 %, legs with plastic set 6-7 %, on the pin 6-7 %. What is
+  left is post-break and post-yield history, not the strain measure.
 
 ### Open items
 
@@ -718,6 +755,9 @@ rms error of the tension in % of the break load:
 6. The pilot learned model and the demo materials predate phase 2a (no bend term).
 7. Two pins: steel capstan ratio 5-9 % low per 90 deg; no measured two-pin strength to check
    against; effect of the specimen length on U against S not tested.
+8. Steel strand flattening on pins at D/d < 8: the core wire reaches the pin through the outer
+   ring. Check against strand flattening data; the model input works around it ("Steel strain
+   on pins").
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 

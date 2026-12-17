@@ -9,7 +9,8 @@ are dimensionless: strains / the rope's reference strain where noted, curvature 
 the straight break load (mbl), moments / (mbl d).
 
 Inputs
-  eps         axial strain (arc length, not chord)
+  eps         axial strain (arc length, not chord); steel in bends: from the wire strain (WIRE_STRAIN)
+  eps_c       the strain of the section centres, kept for checks
   kd, twd     |curvature| x d, twist x d
   eps_max     largest strain so far, eps_rev  strain at the last load reversal, dir  +1 / -1
               (reversals with a dead band of 0.5 % of the reference strain, as in the browser)
@@ -45,15 +46,27 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rope_sim.products import PRODUCTS  # noqa: E402
-from rope_sim.record import slab_strains  # noqa: E402
+from rope_sim.record import slab_strains, wire_strain  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "data" / "dataset"
 OUT = ROOT / "data" / "features"
 # reference strain per rope: about the strain at the straight break (shock cord: the data limit)
 EPS_REF = {"rope3": 0.24, "braid": 0.13, "steel": 0.016, "elastic": 1.4}
+# ropes whose strain input in bends comes from the mean fiber strain x this factor (fit on
+# straight slabs, 2026-12-17: rope strain = 1.115 x mean wire strain, rms 5e-4, twist adds
+# nothing). On a pin a 1x7 strand flattens (D/d < 8: centre 0.1 d deep, at the 90th percentile
+# 0.25 d) and the centre line, and with it the centre strain, drops by up to 0.8 of the reference
+# strain while the wires keep their load. In straight parts the centre strain is the consistent
+# one (N / strain 2.03-2.06 in the legs of all pin cases): a wire that slipped over the pin stays
+# slack along the whole leg and pulls the wire mean down (N / strain 1.74-2.71). So the input
+# goes from the centre strain at kd <= WIRE_KD[0] to the wire strain at kd >= WIRE_KD[1].
+# Fiber ropes keep the centre strain: their working strain is 10-100 times the flattening
+# effect, and constructional stretch makes the fiber strain a poor proxy (rms 0.045).
+WIRE_STRAIN = {"steel": 1.115}
+WIRE_KD = (0.01, 0.04)
 STAGES = ["bend", "hold", "up", "down", "pull"]
-COLUMNS = ["eps", "kd", "twd", "eps_lay", "kd_lay", "twd_lay", "eps_max", "eps_rev", "dir", "kd_max", "on_pin", "pin_dd", "qn", "cut", "brk", "near2",
+COLUMNS = ["eps", "eps_c", "kd", "twd", "eps_lay", "kd_lay", "twd_lay", "eps_max", "eps_rev", "dir", "kd_max", "on_pin", "pin_dd", "qn", "cut", "brk", "near2",
            "near8", "near32", "set", "N", "Mb", "Q", "util_max", "util_mean"]
 
 
@@ -100,6 +113,14 @@ def case_features(path):
     ref = EPS_REF[key]
     run = {k: z[k] for k in ("s", "c", "R", "F", "M")}
     q = slab_strains(run)
+    eps_c = q["eps"]
+    if key in WIRE_STRAIN:
+        # fibers never broken anywhere, as in the section fit (record.SectionRecorder)
+        bk = z["broken"]
+        whole = bk.max((0, 1)) == 0
+        use = np.broadcast_to(whole, bk.shape) if whole.sum() >= 3 else bk == 0
+        w = np.clip((np.linalg.norm(q["kappa"], axis=2) * d - WIRE_KD[0]) / (WIRE_KD[1] - WIRE_KD[0]), 0.0, 1.0)
+        q["eps"] = eps_c + w * (WIRE_STRAIN[key] * wire_strain(z["c"], z["X"], use) - eps_c)
     T, J = q["eps"].shape
     kap = q["kappa"]
     kn = np.linalg.norm(kap, axis=2)
@@ -147,7 +168,7 @@ def case_features(path):
 
     win = max(1, int(round(meta["lay"] / d)))
     box = lambda a: _box(a, win)
-    cols = dict(eps_lay=box(q["eps"]), kd_lay=box(kd), twd_lay=box(q["twist"] * d), eps=q["eps"], kd=kd, twd=q["twist"] * d, eps_max=emax, eps_rev=erev, dir=dirn, kd_max=kd_max,
+    cols = dict(eps_lay=box(q["eps"]), kd_lay=box(kd), twd_lay=box(q["twist"] * d), eps=q["eps"], eps_c=eps_c, kd=kd, twd=q["twist"] * d, eps_max=emax, eps_rev=erev, dir=dirn, kd_max=kd_max,
                 on_pin=on_pin, pin_dd=pin_dd, qn=qn, cut=cut, brk=brk, set=st, N=q["N"] / mbl, Mb=Mb, Q=q["Q"] / (mbl * d),
                 **near,
                 util_max=util.max(2), util_mean=util @ w)
