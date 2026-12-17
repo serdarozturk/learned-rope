@@ -66,6 +66,12 @@ EPS_REF = {"rope3": 0.24, "braid": 0.13, "steel": 0.016, "elastic": 1.4}
 WIRE_STRAIN = {"steel": 1.115}
 WIRE_KD = (0.01, 0.04)
 STAGES = ["bend", "hold", "up", "down", "pull"]
+# Ropes whose records stop at the first fiber break. Shock cord break is not modelled yet, and
+# the one break in its set (slide 2) is a numerical release: the core, held at strain 1.0 on the
+# pin while the legs unload to 0.05, jumps to strain 6 in one record at 3 % of the break load.
+STOP_AT_BREAK = ("elastic",)
+TIMED = ("stage", "u", "lam", "load", "strain", "n_broken", "dissip", "X", "c", "R", "F", "M", "T", "util",
+         "broken", "set")
 COLUMNS = ["eps", "eps_c", "kd", "twd", "eps_lay", "kd_lay", "twd_lay", "eps_max", "eps_rev", "dir", "kd_max", "on_pin", "pin_dd", "qn", "cut", "brk", "near2",
            "near8", "near32", "set", "N", "Mb", "Q", "util_max", "util_mean"]
 
@@ -110,6 +116,10 @@ def case_features(path):
     z = np.load(path)
     meta = json.loads(str(z["meta"]))
     key, d, mbl = meta["rope"], meta["d"], float(z["mbl"])
+    z = {k: z[k] for k in z.files}
+    new = (z["broken"] > z["broken"][:1]).reshape(len(z["broken"]), -1).any(1)   # cuts are broken from the start
+    if key in STOP_AT_BREAK and new.any():
+        z.update({k: z[k][:int(np.argmax(new))] for k in TIMED})
     ref = EPS_REF[key]
     run = {k: z[k] for k in ("s", "c", "R", "F", "M")}
     q = slab_strains(run)

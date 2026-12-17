@@ -758,6 +758,11 @@ The network is now 3 x 256 (CPU, ~12 min). Held-out tension error, % of the brea
 8. Steel strand flattening on pins at D/d < 8: the core wire reaches the pin through the outer
    ring. Check against strand flattening data; the model input works around it ("Steel strain
    on pins").
+9. Shock cord on pins: the rubber core keeps a local strain of 1.0-1.2 on the pin while the
+   legs unload (slide 1: core 1.2 at gauge 0.59; slide 2: 1.0 at 0.12, then a numerical release
+   to strain 6 at 3 % of the break load). Friction on the pin alone (mu 0.13, 111 deg) cannot
+   hold that ratio, so the core is locked inside the sheath there. Check whether this is
+   physical; features.py stops shock cord records at the first fiber break (STOP_AT_BREAK).
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 
