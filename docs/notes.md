@@ -1116,10 +1116,14 @@ network.
 
 - **Table** (`bendTable`, `demo/rope/learned.ts`): M(kd) at zero tension, first loading, 13
   points to kd = 1 (quadratic spacing), minus M(0), made non-decreasing. EI = M / kappa:
-  nylon 1.5-2.2e-3, polyester 0.009-0.012, steel 0.43-0.56 N m^2 (full-slip 7-wire value 0.53),
-  shock cord ~5e-7 (open item 11; no bending pass for it). Under tension the network gives a
-  nonzero M at kappa -> 0 (it was trained on pin cases where tension and curvature come
-  together), so the table is the zero-tension one and the stiffness does not change with tension.
+  nylon 1.5-2.2e-3, polyester 0.009-0.012, steel 0.43-0.56 N m^2 (full-slip 7-wire value 0.53).
+  The fibre-level held free bends (settled rows, under 0.2 % of the break load, kd 0.01-0.04)
+  give 2.2e-3, 0.011 and 0.57: the tables agree. The shock cord's table is 5e-7 against 5.5e-5
+  in its 86 rows (p10-p90 2.4e-5 - 1.2e-4; open item 11), so the cord uses that median,
+  linear in the curvature. With 5e-7 a lying cord folded at single nodes. Under tension the
+  network gives a nonzero M at kappa -> 0 (it was trained on pin cases where tension and
+  curvature come together), so the table is the zero-tension one and the stiffness does not
+  change with tension.
 - **Constraint** (`Chain.bendSolve`): per interior node C = x_i - (a x_{i-1} + b x_{i+1}),
   a = l2 / (l1 + l2), vector XPBD with K = (EI / lbar) c^2, c = (L0a + L0b) / (L0a L0b), EI the
   secant M(kappa d) / kappa at kappa = theta / lbar. Three node colours (Gauss-Seidel), 4 sweeps
@@ -1134,6 +1138,11 @@ network.
     650 kN, the network called thousands of times per step;
   - restoring a shortened segment to its rest length in one substep did the same (~20 m/s).
   Without either the drop is unchanged (10.38 kN).
+  A segment shorter than half its length has no Euler cap (still only back at 0.1 m/s): a shock
+  cord recoiling on the ground pushed a segment through zero length, which then pointed
+  backwards, a collinear 180 deg Z fold. That is a stationary point of the bending term (its
+  correction is along the line), and it stayed. A contact keeping nodes i, i+1 and i, i+2 a rope
+  diameter apart did not stop it: at 25 mm segments a 6-8 mm floor still allows the fold.
 
 **Check**
 
@@ -1150,7 +1159,9 @@ network.
   discretisation); 1 sweep instead of 4 gives steel 1.5-1.9x (20 iterations: within 4 %).
 - Lift (`tools/lift_test.ts`), 2 m on the ground, one end raised to 1.5 m: steel, polyester and
   nylon curve off the ground (largest node angle 1.8 / 3.7 / 6.5 deg), length kept to 1e-6.
-  Without bending nylon turned 180 deg at one node and shortened 1 %.
+  Without bending nylon turned 180 deg at one node and shortened 1 %. Shock cord: no lasting
+  fold (largest angle 64 deg at 4 s; 180 deg folds for ~0.5 s while it recoils), 3 % of its
+  length in buckled segments; in the demo a dropped cord falls in soft loops.
 - Unchanged: drops 10.38 / 5.97 / 9.13 kN, settle (steel 1000 kg 9.80-9.82 kN, nylon and
   polyester 300 kg 2.86-3.06 kN), hand test 40 / 40 with no break and with bars at 6 / 2 / 1 cm,
   bar breaks (81 and 161 nodes, 6 seeds) identical to the table of "Thin bars".
@@ -1194,8 +1205,11 @@ network.
    physical; features.py stops shock cord records at the first fiber break (STOP_AT_BREAK).
 10. Polyester after a bend: straight legs stretch 1.3-1.6 x more than a straight pull at low
     tension; the context has no measure of this settling, so pin cases stay at 4-6 %.
-11. Shock cord bending moment: few held bends (one held-out case, 65 % of a tiny scale); more
-    held-bend data if the cord's bending shape matters in the showcase.
+11. Shock cord bending moment: few held bends (one held-out case, 65 % of a tiny scale). The
+    network's zero-tension stiffness is 100x below the held free-bend rows (5e-7 against
+    5.5e-5 N m^2), so the demo takes the rows' median ("Learned bending stiffness in the chain").
+    More held free bends (at several curvatures, zero and small tension) and a retrain would
+    put it back in the network.
 12. Polyester energy loss: a first catch loses 10 % (nylon 55-58 %). The polyester fibers have
     no hysteresis term yet (phase 1d) and its set stays near zero below 0.8 of the trained
     strain, so the loss is mostly friction. Needs measured first-cycle loss of a braided
@@ -1214,9 +1228,10 @@ network.
     the arc is frictionless, so a thin bar has no capstan ratio between its sides. Friction on
     the arc (tension drop e^(mu theta) along the wrapped segment) is the next step there. A sharp
     edge (radius near zero) is untested.
-16. Slack shock cord lying on the ground folds segments to near zero length (180 deg at a
-    node); it did before bending too, and the cord has no bending pass. A neighbour contact
-    (nodes i and i + 2 kept a rope diameter apart) would stop it for every rope.
+16. Buckled segments: a slack rope lying on the ground keeps segments shortened by up to 50 %
+    (the shock cord after a recoil: 3 % of its length hidden this way, ~0.1 s 180 deg folds
+    while it recoils). A segment's chord cannot show a sub-segment curl; finer segments where the
+    rope is slack would.
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 

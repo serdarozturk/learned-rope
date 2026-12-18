@@ -453,6 +453,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       // a shortened segment pushes only, back towards its start length + unbuckleSpeed h
       // (Chain.solve, unbuckleSpeed 0.1 m/s)
       pushO = bmOn && d < -1e-3 && wSide == 0.0;
+      if (pushO && d < -0.5) { capL = 1e30; }   // no Euler cap under half its length
       var lTgt = L0 * (1.0 + es);
       if (pushO) { lTgt = min(lTgt, length(gp(t + 1u) - gp(t)) + 0.1 * h); }
       gam = 0.0;

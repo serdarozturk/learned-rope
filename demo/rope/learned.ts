@@ -15,7 +15,7 @@ const CAVEATS: Record<string, string> = {
   rope3: 'zincir önizlemesi: uzama ve eğilme sertliği modelden (eğilme gerilimsiz durumdan), çubukta bükülme kaybı lif simülasyonu tablosundan; hız etkisi literatürden, ölçüm aralığının dışında tahmini',
   braid: 'zincir önizlemesi: uzama ve eğilme sertliği modelden (eğilme gerilimsiz durumdan), çubukta bükülme kaybı lif simülasyonu tablosundan; pimde ve kesikte model hatası %4-6',
   steel: 'zincir önizlemesi: uzama ve eğilme sertliği modelden (eğilme gerilimsiz durumdan), çubukta bükülme kaybı lif simülasyonu tablosundan',
-  elastic: 'zincir önizlemesi: sadece uzama (eğilme sertliği yok denecek kadar küçük), çubukta bükülme kaybı yok (veri yok); %140 uzamanın üstü bilinen boşluk (kılıf kilitlenmesi)',
+  elastic: 'zincir önizlemesi: uzama modelden, eğilme sertliği doğrudan lif simülasyonundan (model az veriyle tutturamadı), çubukta bükülme kaybı yok (veri yok); %140 uzamanın üstü bilinen boşluk (kılıf kilitlenmesi)',
 };
 
 // demo material key -> rope in the model
@@ -202,9 +202,7 @@ function learned(base: RopeMaterial, net: RopeNet): RopeMaterial {
     trainedStrain: eMax,
     caveat: CAVEATS[ROPE[base.key]],
     time: TIME_EFFECTS[base.key],
-    // the shock cord's table is ~5e-7 N m^2 (open item 11: few held bends), far below anything
-    // that shapes the chain: no bending pass for it
-    bendM: base.key === 'shockcord' ? undefined : bendTable(net),
+    bendM: base.key === 'shockcord' ? linearBend(CORD_EI, d) : bendTable(net),
   };
 }
 
@@ -236,6 +234,18 @@ function bendTable(net: RopeNet) {
     M.push(Math.max(i ? M[i - 1] : 0, moment(kd) - m0));
   }
   M[0] = 0;
+  return { kdMax: BEND_KD_MAX, M };
+}
+
+// Shock cord: the network's zero-tension table gives EI ~5e-7 N m^2, 100x below the fibre-level
+// held free bends it was trained on (2 cases, 86 settled rows at kd ~0.012 and under 0.2 % of
+// the break load: EI 2.4e-5 / 5.5e-5 / 1.2e-4 at p10 / 50 / 90; the other three ropes' tables
+// agree with their rows). Too few rows for the network to fit (open item 11), so the cord takes
+// the median of those rows, linear in the curvature.
+const CORD_EI = 5.5e-5;   // N m^2
+function linearBend(EI: number, d: number) {
+  const M: number[] = [];
+  for (let i = 0; i < BEND_N; i++) M.push(EI / d * BEND_KD_MAX * (i / (BEND_N - 1)) ** 2);
   return { kdMax: BEND_KD_MAX, M };
 }
 

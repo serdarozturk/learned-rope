@@ -491,7 +491,10 @@ export class Chain {
       // segments collapsed, 650 kN); left slack, slow drifts collapsed segments to zero length
       // (a steel rope lifted off the ground turned at one node).
       let target = L0[k] * (1 + es);
-      this.pushOnly[k] = this.bendOn && d < -1e-3 && this.wrapSide[k] === 0 ? 1 : 0;
+      // 2: shorter than half its length, no Euler cap (it must not pass through zero length: the
+      // segment then points backwards, a 180 deg fold the bending term cannot open, a shock cord
+      // recoiling on the ground kept a Z fold)
+      this.pushOnly[k] = this.bendOn && d < -1e-3 && this.wrapSide[k] === 0 ? (d < -0.5 ? 2 : 1) : 0;
       if (this.pushOnly[k]) target = Math.min(target, this.segLen[k] + this.unbuckleSpeed * h);
       R[k] = -(len - target) - alpha * lam[k] - g * rate;
     }
@@ -516,7 +519,7 @@ export class Chain {
     if (this.bendOn) {
       const tab = mat.bendM!, kd1 = tab.kdMax / (tab.M.length - 1) ** 2;
       const pe = Math.PI * Math.PI * tab.M[1] / (kd1 / mat.diameter) * h * h;
-      for (let k = 0; k < m; k++) cap[k] = pe / (L0[k] * L0[k]);
+      for (let k = 0; k < m; k++) cap[k] = this.pushOnly[k] === 2 ? Infinity : pe / (L0[k] * L0[k]);
     }
     for (let pass = 0; pass < 8; pass++) {
       for (let k = 0; k < m; k++) {
