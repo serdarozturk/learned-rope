@@ -208,6 +208,57 @@ for (const [key, kg] of [['steel_learned', 1000], ['steel_learned', 225], ['nylo
 }
 result.hand = handRes;
 
+// ---- break over a bar (tools/bar_test.ts): a U round a frictionless bar on a 161-node chain
+// (12.5 mm segments: node contacts resolve a bar of about two segments or more; 6 mm nylon at
+// D/d 4 and 8, 5 mm steel at D/d 8 and 16), the block rising from 1.5 % to 1.3 MBL over 12 s;
+// break load, segment and strength factor ----
+const barRes: Record<string, unknown> = {};
+const BN = 161;
+for (const [key, Dd] of [['nylon_learned', 4], ['nylon_learned', 8], ['steel_learned', 8], ['steel_learned', 16]] as const) {
+  const mat = mats.find((m) => m.key === key)!;
+  const rr = mat.diameter / 2, bar = { x: 0, y: 2.6, r: Dd * rr, z0: -0.6, z1: 0.6, mu: 0 };
+  const R = bar.r + rr + 0.001, P: number[][] = [[-R, 1.6], [-R, bar.y]];
+  for (let a = 1; a <= 48; a++) { const th = Math.PI - Math.PI * a / 48; P.push([R * Math.cos(th), bar.y + R * Math.sin(th)]); }
+  P.push([R, bar.y - 1.0]);
+  const len = 2 + Math.PI * R;
+  const at = (t: number) => {
+    for (let j = 0; j + 1 < P.length; j++) {
+      const L = Math.hypot(P[j + 1][0] - P[j][0], P[j + 1][1] - P[j][1]);
+      if (t <= L || j + 2 === P.length) { const u = t / L; return [P[j][0] + (P[j + 1][0] - P[j][0]) * u, P[j][1] + (P[j + 1][1] - P[j][1]) * u, 0]; }
+      t -= L;
+    }
+    return [0, 0, 0];
+  };
+  const mk = () => {
+    const c = new Chain(mat, Array.from({ length: BN }, (_, i) => at(i * len / (BN - 1))), 1);
+    c.bars.push(bar); c.pin(0);
+    return c;
+  };
+  const cpu = mk();
+  const g = new ChainGPU(device, gpu, mk(), model.nets[ROPE[key]], { ropes: 1, netKey: ROPE[key], family: model.index.families.indexOf(ROPE[key]) });
+  const top = 1.3 * mat.mbl / 9.81;
+  let gBreak = NaN, gSeg = -1, gBf = 1, gPeak = 0, minBf = [1, 1];
+  for (let s = 0; s < 12 * 60 + 120; s++) {
+    cpu.hang(BN - 1, top * (0.015 + 0.985 * Math.min(1, s / 60 / 12)));
+    g.setNode(BN - 1, cpu.mass[BN - 1], cpu.nodeR[BN - 1], false);
+    if (cpu.brokeAt < 0) cpu.step(1 / 60);
+    if (gSeg < 0) {
+      g.step(1 / 60);
+      const r = await g.read();
+      const k = r.broken.findIndex((b) => b > 0);
+      if (k >= 0) { gBreak = gPeak; gSeg = k; gBf = r.bend[k]; }
+      else { gPeak = Math.max(gPeak, ...r.tension); minBf[1] = Math.min(minBf[1], ...r.bend); }
+    }
+    if (cpu.brokeAt < 0) minBf[0] = Math.min(minBf[0], ...cpu.bendFactor);
+    if (cpu.brokeAt >= 0 && gSeg >= 0) break;
+  }
+  barRes[`${key}_${Dd}`] = { cpu: [cpu.peakBeforeBreak, cpu.brokeAt, minBf[0]], gpu: [gBreak, gSeg, minBf[1]] };
+  log(`${key} over a bar D/d ${Dd}: break CPU ${(cpu.peakBeforeBreak / 1e3).toFixed(2)} kN at seg ${cpu.brokeAt}, GPU ${(gBreak / 1e3).toFixed(2)} kN at seg ${gSeg} (bend factor ${gBf.toFixed(2)}); ` +
+    `smallest strength factor on the bar CPU ${minBf[0].toFixed(3)} / GPU ${minBf[1].toFixed(3)}; MBL ${(mat.mbl / 1e3).toFixed(2)} kN`);
+  g.destroy();
+}
+result.bar = barRes;
+
 // speed: many ropes, one step of 1/60 s with the chain's substeps (24)
 const perf: Record<number, number> = {};
 const nylon = mats.find((m) => m.key === 'nylon_learned')!;

@@ -4,7 +4,7 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Chain, G, weightSide } from './rope/chain';
-import { MATERIALS, RopeMaterial } from './rope/materials';
+import { MATERIALS, RopeMaterial, bendEfficiency } from './rope/materials';
 import { loadLearnedMaterials } from './rope/learned';
 import { GpuChain, initGpu } from './rope/gpuChain';
 
@@ -88,7 +88,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     <div class="legend"><span>gerilim / yerel dayanım:</span><span class="bar"></span><span>0 → 1</span></div>
     <div style="font-size:11px;color:#999;margin-top:6px">İpi fareyle tutup sürükle, bırakınca fırlar. El bir insan kadar güçlü: en çok 0,6 kN çeker, fazlasında ip elde kayar. Boş yerde sürüklemek kamerayı döndürür.
       Klasik fizik önizlemesi: malzeme eğrileri kalibre edilmiş ürünlerden. "Öğrenilmiş" seçenekleri
-      lif simülasyonundan eğitilmiş halat ağlarını kullanır (bu zincirde sadece eksenel: uzama, yükleme geçmişi, kalıcı uzama).</div>`;
+      lif simülasyonundan eğitilmiş halat ağlarını kullanır (bu zincirde sadece eksenel: uzama, yükleme geçmişi, kalıcı uzama).
+      Çubuk üzerinde bükülen ip, lif simülasyonunun pim deneylerindeki kadar zayıflar.</div>`;
   const matSel = ui.querySelector<HTMLSelectElement>('#mat')!;
   const scnSel = ui.querySelector<HTMLSelectElement>('#scn')!;
   const kgIn = ui.querySelector<HTMLInputElement>('#kg')!;
@@ -234,7 +235,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       tmp.scale.set(ropeVisR, len, ropeVisR);
       tmp.updateMatrix();
       rope.setMatrixAt(k, tmp.matrix);
-      const r = Math.min(chain.tension[k] / chain.strength[k], 1);
+      const r = Math.min(chain.tension[k] / (chain.strength[k] * chain.bendFactor[k]), 1);
       col.setHSL((223 - 223 * r) / 360, 0.85, 0.35 + 0.25 * r);
       rope.setColorAt(k, col);
     }
@@ -266,6 +267,21 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     if (scenario === 'bar') {
       // tension on each side of the bar: anchor side (first segment), weight side (last)
       html += `<br>çubuk: ağırlık tarafı ${kN(chain.tension[chain.n - 2])} kN · bağlı uç tarafı ${kN(chain.tension[0])} kN`;
+      // the run of segments on the bar (strength factor < 1) and its wrap, from the directions of
+      // the segments before and after it; the expected break over the bar against the straight
+      // rope is the bend efficiency at this D/d and wrap (the factor of each segment is lower:
+      // it also carries the weakest-link size correction)
+      let k0 = -1, k1 = -1;
+      for (let k = 0; k < chain.n - 1; k++) if (!chain.broken[k] && chain.bendFactor[k] < 1) { if (k0 < 0) k0 = k; k1 = k; }
+      if (mat.bendEff && k0 > 0 && k1 < chain.n - 2) {
+        const X = chain.x, dir = (k: number) => [X[3 * k + 3] - X[3 * k], X[3 * k + 4] - X[3 * k + 1]];
+        const [ax, ay] = dir(k0 - 1), [bx, by] = dir(k1 + 1);
+        const wrap = Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by));
+        const Dd = 2 * BAR.r / mat.diameter;
+        const e = bendEfficiency(mat.bendEff, Dd, wrap);
+        html += `<br>çubukta bükülme: D/d ${Dd.toFixed(1)}, sarma ${(wrap * 180 / Math.PI).toFixed(0)}° · ` +
+          `beklenen kopma ≈ ${kN(e * mat.mbl)} kN (düz ip × ${e.toFixed(2)})`;
+      }
     }
     if (weightNode >= 0) {
       html += ` · ağırlık ${kgNow.toFixed(0)} kg (${kN(weightN)} kN)`;

@@ -8,7 +8,7 @@
 // inactive. Segments break when their tension exceeds a Weibull-distributed strength.
 //
 // Later the material law is replaced by the learned model and the solver moves to WebGPU.
-import { RopeMaterial, gamma, mulberry32 } from './materials';
+import { RopeMaterial, bendEfficiency, gamma, mulberry32 } from './materials';
 import { creepStep, stiffnessFactor } from '../../src/material/timeEffects';
 
 export const G = 9.81;
@@ -22,6 +22,8 @@ export class Chain {
   L0: Float64Array;           // segment rest lengths
   broken: Uint8Array;
   strength: Float64Array;     // N
+  bendFactor: Float64Array;   // strength factor from bending over a bar (1: straight), see bend()
+  private barAt: Int16Array; private ang: Float64Array;
   tension: Float64Array;      // N, last substep
   epsMax: Float64Array;       // largest strain each segment has reached
   epsSet: Float64Array;       // its permanent set
@@ -121,6 +123,8 @@ export class Chain {
     const scale = mat.mbl * Math.pow(m, 1 / M) / gamma(1 + 1 / M);
     this.strength = new Float64Array(m);
     for (let k = 0; k < m; k++) this.strength[k] = scale * Math.pow(-Math.log(1 - rnd()), 1 / M);
+    this.bendFactor = new Float64Array(m).fill(1);
+    this.barAt = new Int16Array(n); this.ang = new Float64Array(n);
     this.updateMasses();
   }
 
@@ -226,6 +230,7 @@ export class Chain {
         this.handF = this.handStiffness * Math.hypot(a[0] - x[o], a[1] - x[o + 1], a[2] - x[o + 2]);
       }
       this.damp(h);
+      this.bend();
       this.updateTension(h);
     }
     if (hp) this.handFrom = [...this.heldTarget];
@@ -319,7 +324,7 @@ export class Chain {
   // Contacts with the ground (y = 0) and with horizontal bars along z. Position-based Coulomb
   // friction: the tangential motion of this substep is cut by mu * penetration depth.
   private ground() {
-    const { x, p, n, w, nodeR } = this;
+    const { x, n, w, nodeR } = this;
     const mu = this.groundFriction;
     for (let i = 0; i < n; i++) {
       const o = 3 * i;
@@ -339,7 +344,6 @@ export class Chain {
         this.friction(o, nx, ny, 0, pb, b.mu);
       }
     }
-    void p;
   }
 
   private friction(o: number, nx: number, ny: number, nz: number, pen: number, mu: number) {
@@ -351,6 +355,63 @@ export class Chain {
     if (dt < 1e-12) return;
     const f = Math.min(1, mu * pen / dt);
     x[o] -= dx * f; x[o + 1] -= dy * f; x[o + 2] -= dz * f;
+  }
+
+  // Strength lost where the rope bends over a bar: segment k's strength is multiplied by the
+  // material's bend efficiency at the bar's D/d (mat.bendEff), with the loss scaled by the wrap
+  // angle of the contact run it belongs to: the turning angles at the nodes of the run's
+  // segments, its two end nodes included (where the rope comes onto and leaves the bar).
+  // A segment is on a bar when its nearest point is within half a rope radius of the surface.
+  // The rope conforms to the bar, so the bar's diameter, not the discrete curvature of the
+  // chain, sets the bend: a bar thinner than a segment sits between two kinks of the chain.
+  // Only bars count; a sharp free bend at a weight or the hand is not a pin (open item 14).
+  private bend() {
+    const tab = this.mat.bendEff, bf = this.bendFactor;
+    bf.fill(1);
+    if (!tab || this.bars.length === 0) return;
+    const { x, n, barAt, ang, broken } = this;
+    const m = n - 1;
+    for (let i = 0; i < n; i++) {
+      ang[i] = 0;
+      if (i === 0 || i === n - 1 || broken[i - 1] || broken[i]) continue;
+      const o = 3 * i;
+      const ax = x[o] - x[o - 3], ay = x[o + 1] - x[o - 2], az = x[o + 2] - x[o - 1];
+      const bx = x[o + 3] - x[o], by = x[o + 4] - x[o + 1], bz = x[o + 5] - x[o + 2];
+      const c = (ax * bx + ay * by + az * bz) / (Math.hypot(ax, ay, az) * Math.hypot(bx, by, bz) || 1);
+      ang[i] = Math.acos(Math.min(1, Math.max(-1, c)));
+    }
+    for (let k = 0; k < m; k++) {
+      barAt[k] = -1;
+      if (broken[k]) continue;
+      const oi = 3 * k, oj = oi + 3;
+      for (let j = 0; j < this.bars.length; j++) {
+        const b = this.bars[j];
+        const zm = 0.5 * (x[oi + 2] + x[oj + 2]);
+        if (zm < b.z0 || zm > b.z1) continue;
+        const ax = x[oi] - b.x, ay = x[oi + 1] - b.y, ex = x[oj] - x[oi], ey = x[oj + 1] - x[oi + 1];
+        const ee = ex * ex + ey * ey;
+        const t = ee > 1e-18 ? Math.min(1, Math.max(0, -(ax * ex + ay * ey) / ee)) : 0;
+        if (Math.hypot(ax + t * ex, ay + t * ey) < b.r + 1.5 * this.radius) { barAt[k] = j; break; }
+      }
+    }
+    for (let k0 = 0; k0 < m;) {
+      const j = barAt[k0];
+      if (j < 0) { k0++; continue; }
+      let k1 = k0;
+      while (k1 + 1 < m && barAt[k1 + 1] === j) k1++;
+      let wrap = 0;
+      for (let i = k0; i <= k1 + 1; i++) wrap += ang[i];
+      // The efficiency is relative to the straight rope's break load, the expected weakest of
+      // all m segments; the few segments on the bar are on average stronger by (m / run)^(1/M)
+      // (weakest link), which would let a rope over a bar hold ~25 % more than the reference
+      // says. Scaled back so the run's expected break is efficiency x MBL. (A bar with
+      // efficiency ~1 then competes with the rest of the rope and lowers the break ~4 %.)
+      // With the wrap: a rope that only touches a bar is not weakened.
+      const e = bendEfficiency(tab, 2 * this.bars[j].r / this.mat.diameter, wrap);
+      const size = Math.pow((k1 - k0 + 1) / m, Math.min(1, wrap / Math.PI) / this.mat.weibullM);
+      for (let k = k0; k <= k1; k++) bf[k] = e * size;
+      k0 = k1 + 1;
+    }
   }
 
   private damp(h: number) {
@@ -441,7 +502,7 @@ export class Chain {
       if (this.brokeAt < 0 && T > this.peakBeforeBreak) this.peakBeforeBreak = T;
       // break after the overload has lasted a few substeps (~2 ms): single-substep spikes
       // from the discrete snap-back of an already broken rope are filtered out
-      this.over[k] = T > this.strength[k] ? this.over[k] + 1 : 0;
+      this.over[k] = T > this.strength[k] * this.bendFactor[k] ? this.over[k] + 1 : 0;
       if (this.over[k] >= 3) {
         this.broken[k] = 1;
         if (this.brokeAt < 0) this.brokeAt = k;

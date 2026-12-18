@@ -889,6 +889,81 @@ break (a break needs ~3 substeps over the strength). Steel really is that harsh 
 The steel drop check's peak is a second catch after a bounce and moves with small changes
 (CPU / GPU now 13.3 / 11.6 kN; quasi-static energy balance 10.7 kN).
 
+### Breaks over a bar (2026-12-18)
+
+The chain now breaks a rope bent over a bar earlier, as much as the fibre-level pin tests say.
+
+**The learned utilisation network as the break criterion, tried first.** `tools/util_probe.ts`
+feeds it what the chain would give for a uniform 180 deg wrap round a pin (curvature x d =
+2 / (D/d + 1), its lay average, pin curvature d/D, contact load = tension x curvature, history
+of a first loading) and looks for the tension where the largest fibre utilisation reaches a
+threshold.
+- With the straight break's utilisation as the threshold (nylon 0.47, polyester 0.76, steel
+  0.99) the rope keeps only 3-40 % of its strength over a pin: in the data, the fibres on a pin
+  reach ~1 while a straight rope breaks with its most loaded fibre at 0.5-0.9 (load sharing
+  and progressive failure), so one level cannot serve both.
+- With a separate threshold for bends (fitted per rope, full as soon as kd > 0.1): polyester
+  within 0.03 of the reference sweep (0.65 / 0.62 / 0.70 / 0.92 against 0.64 / 0.60 / 0.74 /
+  0.90 at D/d 1 / 2 / 4 / 8), nylon within ~0.1 (0.27 / 0.59 / 0.86 / 1.00 against 0.41 / 0.62 /
+  0.77 / 0.91), steel not (no loss at D/d 8, 0.82 at D/d 4 against 0.59). On a pin the steel
+  strand twists (twist x d / lay up to -0.27 in the data), which drives its wire utilisation; the
+  chain has no twist to give the network.
+So the chain does not run the network for breaks. It uses the reference sweep itself
+(`RopeMaterial.bendEff`), which the network only approximated, at no cost per substep.
+
+**What the chain does** (`Chain.bend`, the same in chainGPU.ts):
+- Efficiency table per rope at D/d 1-64 (log-interpolated): D/d 1-8 from the 5-seed sweep made
+  non-decreasing (polyester 0.64 / 0.60 and steel 0.66 / 0.64 / 0.59 pooled: flat within their
+  scatter), D/d 16-64 continued to 1 with the shape of the published curves. Nylon 0.41 / 0.62 /
+  0.77 / 0.91 / 0.95 / 0.98 / 1; polyester 0.62 / 0.62 / 0.74 / 0.90 / ...; steel 0.63 / 0.63 /
+  0.63 / 0.75 / 0.87 / 0.95 / 1. The shock cord has no sweep: no bend loss.
+- A segment is on a bar when its nearest point is within half a rope radius of the surface;
+  contiguous segments on one bar form a run, whose wrap is the sum of the turning angles at its
+  nodes (both end nodes included). The bar's own D/d sets the bend (the rope conforms to it; the
+  chain's discrete curvature cannot resolve a bar thinner than a segment).
+- The loss scales with the wrap up to 180 deg (the reference only has 180 deg wraps; assumed
+  linear, open item 14).
+- Weakest link: the efficiency is relative to the straight rope's break load, the expected
+  weakest of all 80 segments, but the 2-3 segments on a bar are on average stronger by
+  (80 / run)^(1/M) (~25 % for nylon). Their factor carries (run / m)^(wrap / pi / M), so the run's
+  expected break is efficiency x MBL.
+- Contacts stay on the nodes. A bar thinner than about two segments is not resolved: a loaded
+  rope slides its nodes round it until a segment cuts through and the rope falls off. Three
+  fixes were tried on the CPU and dropped, because each one threw a steel rope off the bar or
+  snapped it at first touch (9-40 kN spikes from a 1 mm settle):
+  - pushing the nearest point of a segment out of the bar (split over its two nodes);
+  - keeping the nodes on the side they came from;
+  - a node contact distance at which the chord to the neighbour clears the bar.
+  Moving a segment's middle out lengthens its neighbours, and a steel rope reads a 0.1 %
+  stretch as kN. So the demo bar (6 cm) is about two of its 3.25 cm segments, and the bar tests
+  use 161-node chains (12.5 mm segments) with bars of about two segments or more. A thinner bar
+  needs shorter segments (or segment contacts that do not shock a stiff rope: open item 15).
+
+**Check** (`tools/bar_test.ts`, 161 nodes, U over a frictionless bar, one leg pinned, the block
+on the other rising from 1.5 % to 1.3 x MBL over 12 s; break load / MBL, mean of 12 seeds;
+the MBL is the expected break of the straight chain):
+
+| Rope | D/d | Bar | Chain | Table |
+|---|---|---|---|---|
+| Nylon 6 mm | 4 | 24 mm | 0.80 | 0.77 |
+| Nylon 6 mm | 8 | 48 mm | 0.90 | 0.91 |
+| Polyester 8 mm | 4 | 32 mm | 0.78 | 0.74 |
+| Polyester 8 mm | 8 | 64 mm | 0.89 | 0.90 |
+| Steel 5 mm | 8 | 40 mm | 0.76 | 0.75 |
+| Steel 5 mm | 16 | 80 mm | 0.87 | 0.87 |
+
+- The breaks are on the bar, at strength x factor of the segment that breaks.
+- Over a frictionless bar the rope slides as it stretches, so more segments pass over the bar
+  than its run (nylon: segments 63-66 break, 15 behind the top).
+- With 4 seeds the spread was up to 0.08 (Weibull M 15: one run of ~7 segments scatters
+  ~9 %).
+- Not resolved (the rope slides through or snaps at first touch): nylon D/d 2 (12 mm),
+  polyester D/d 2 (16 mm, 0.71 against 0.62), steel D/d 2 and 4 (10 and 20 mm; 20 mm also at
+  256 nodes).
+- GPU: same break segment as the CPU, load within 4 % (`gpu-check.html`).
+- Demo (6 cm bar, 225 kg, all mouse moves of the hand test): no break. The steel bar scenario
+  peaks at 6.95 kN (15.6 before, with the old start shape).
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -904,7 +979,9 @@ The steel drop check's peak is a second catch after a bounce and moves with smal
 5. Longer specimen for nylon at D/d 8; longer steel specimen for the broken-wire
    recovery length.
 6. The demo chain uses the learned axial law only: bending, contact and damage inputs are zero
-   until the WebGPU rod solver carries them (the pilot model is gone).
+   until the WebGPU rod solver carries them (the pilot model is gone). Breaks over bars use the
+   reference bend sweep ("Breaks over a bar"); the utilisation network needs the strand's twist
+   on a pin before it can replace it for steel.
 7. Two pins: steel capstan ratio 5-9 % low per 90 deg; no measured two-pin strength to check
    against; effect of the specimen length on U against S not tested.
 8. Steel strand flattening on pins at D/d < 8: the core wire reaches the pin through the outer
@@ -929,6 +1006,13 @@ The steel drop check's peak is a second catch after a bounce and moves with smal
     penalty (reload work >= unload work over a cycle) in the training loss, or the branch as an
     offset from the force at the reversal. Small-amplitude loops are ~3 % wide for nylon and
     polyester, so a heavy block on them still swings for many seconds.
+14. Bend loss against the wrap angle: the chain scales the 180 deg loss linearly with the wrap.
+    A fibre-level sweep at 30 / 60 / 90 deg wraps would settle it; free sharp bends (at a weight
+    hook, a knot, the hand) carry no loss yet.
+15. Thin bars in the chain: node contacts resolve a bar of about two segments or more (demo:
+    6 cm). Thinner bars (a carabiner, an edge) need contacts along the segments that do not
+    snap a stiff rope at first touch (the attempts are in "Breaks over a bar"). The WebGPU rod
+    solver with capsule contacts is the likely place.
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 

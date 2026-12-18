@@ -11,10 +11,10 @@ let calls = 0, firstBuilds = 0, unloadBuilds = 0, directCalls = 0;
 
 // known gaps of the model (docs/notes.md, "All four ropes" and the open items)
 const CAVEATS: Record<string, string> = {
-  rope3: 'zincir önizlemesi: sadece eksenel (bükülme, temas henüz yok); hız etkisi literatürden, ölçüm aralığının dışında tahmini',
-  braid: 'zincir önizlemesi: sadece eksenel; pimde ve kesikte model hatası %4-6',
-  steel: 'zincir önizlemesi: sadece eksenel (bükülme, temas henüz yok)',
-  elastic: 'zincir önizlemesi: sadece eksenel; %140 uzamanın üstü bilinen boşluk (kılıf kilitlenmesi)',
+  rope3: 'zincir önizlemesi: ip modeli sadece eksenel, çubukta bükülme kaybı lif simülasyonu tablosundan; hız etkisi literatürden, ölçüm aralığının dışında tahmini',
+  braid: 'zincir önizlemesi: ip modeli sadece eksenel, çubukta bükülme kaybı lif simülasyonu tablosundan; pimde ve kesikte model hatası %4-6',
+  steel: 'zincir önizlemesi: ip modeli sadece eksenel, çubukta bükülme kaybı lif simülasyonu tablosundan',
+  elastic: 'zincir önizlemesi: sadece eksenel, çubukta bükülme kaybı yok (veri yok); %140 uzamanın üstü bilinen boşluk (kılıf kilitlenmesi)',
 };
 
 // demo material key -> rope in the model

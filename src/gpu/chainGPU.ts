@@ -32,8 +32,10 @@ const C = {
   mbl: 0, ref: 1, eTop: 2, band: 3, q: 4, kMin: 5, tol: 6, tau: 7, drag: 8, massScale: 9,
   massRelax: 10, groundMu: 11, iterations: 12, rateSlope: 13, rateMax: 14, creepLoad: 15,
   creepStrain: 16, timeOn: 17, g: 18, nBars: 19, family: 20, nNodes: 21, setNT: 22, sMax: 23,
-  setStep: 24, setN: 25, nRopes: 26, handK: 27, handMax: 28, setTab: 32, setExp: 100, bars: 164,
+  setStep: 24, setN: 25, nRopes: 26, handK: 27, handMax: 28, diam: 29, weibullM: 30, bendOn: 31,
+  setTab: 32, setExp: 100, bars: 164, bendTab: 232,
 } as const;
+const BEND_N = 7;   // bend efficiencies at D/d = 1, 2, 4, ..., 64 (RopeMaterial.bendEff)
 
 const WGSL_COMMON = /* wgsl */ `
 struct Seg {
@@ -44,7 +46,8 @@ struct Seg {
   strength: f32, broken: f32, over: f32, firstKey: f32,
   uEm: f32, uEr: f32, uDir: f32, uLo: f32,
   uSpan: f32, rate: f32, aE: f32, aF: f32,       // anchoring of the unloading table (see
-  aDa: f32, aD1: f32, aPend: f32, pad0: f32,    // demo/rope/learned.ts): strain, force, offsets
+  aDa: f32, aD1: f32, aPend: f32, bend: f32,    // demo/rope/learned.ts): strain, force, offsets;
+                                                // bend: strength factor over a bar (Chain.bend)
   tab: array<f32, 66>,   // [0, 49) first loading, [49, 66) unloading
 }
 @group(0) @binding(5) var<uniform> cst: array<vec4f, 64>;
@@ -87,6 +90,8 @@ var<workgroup> sCP: array<f32, 256>;
 var<workgroup> sdl: array<f32, 256>;
 var<workgroup> sbrk: array<f32, 256>;
 var<workgroup> sT: array<f32, 256>;
+var<workgroup> sAng: array<f32, 256>;   // turning angle at each node (bend factors)
+var<workgroup> sBar: array<i32, 256>;   // bar each segment lies on, -1: none
 var<workgroup> flag: u32;
 var<workgroup> wTime: f32;
 var<workgroup> wS: u32;
@@ -206,6 +211,14 @@ fn friction(d: vec3f, nrm: vec3f, pen: f32, mu: f32) -> vec3f {
   return d - tg * min(1.0, mu * pen / dt);
 }
 
+// bend efficiency at D/d over the wrap angle (materials.ts bendEfficiency)
+fn bendEff(Dd: f32, wrap: f32) -> f32 {
+  let u = clamp(log2(max(Dd, 1e-6)), 0.0, ${BEND_N - 1}.0);
+  let i = u32(min(floor(u), ${BEND_N - 2}.0)); let f = u - f32(i);
+  let a = C(${C.bendTab}u + i); let b = C(${C.bendTab}u + i + 1u);
+  return 1.0 - (1.0 - (a + (b - a) * f)) * min(1.0, max(wrap, 0.0) / 3.14159265);
+}
+
 @compute @workgroup_size(256)
 fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t: u32) {
   let r = wg.x;
@@ -273,13 +286,13 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
   var lam = 0.0;
   var kk = 1.0; var gam = 0.0;
   let iters = u32(C(${C.iterations}u));
+  let nBars = u32(C(${C.nBars}u));
   for (var it = 0u; it < iters; it++) {
     if (it > 0u && isNode && w > 0.0) {   // ground and bars
       var dd = gd(t); let pi = gp(t); let nr = q.z;
       let pen = nr - (pi.y + dd.y);
       if (pen > 0.0) { dd.y += pen; dd = friction(dd, vec3f(0.0, 1.0, 0.0), pen, C(${C.groundMu}u)); }
-      let nb = u32(C(${C.nBars}u));
-      for (var b = 0u; b < nb; b++) {
+      for (var b = 0u; b < nBars; b++) {
         let o = ${C.bars}u + 8u * b;
         let xi = pi + dd;
         if (xi.z < C(o + 3u) || xi.z > C(o + 4u)) { continue; }
@@ -390,6 +403,47 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     nodes[gi].q = q;
   }
 
+  // ---- strength factors over bars (Chain.bend) ----
+  var bf = 1.0;
+  if (C(${C.bendOn}u) > 0.5 && nBars > 0u) {
+    if (isNode) {
+      var an = 0.0;
+      if (t > 0u && t < m && sbrk[t - 1u] < 0.5 && sbrk[t] < 0.5) {
+        let a = segVec(t - 1u); let b = segVec(t);
+        an = acos(clamp(dot(a, b) / max(length(a) * length(b), 1e-20), -1.0, 1.0));
+      }
+      sAng[t] = an;
+    }
+    if (isSeg) {
+      var ba = -1;
+      if (sbrk[t] < 0.5) {
+        let pi = gp(t) + gd(t); let e = segVec(t);
+        let ee = dot(e.xy, e.xy);
+        for (var b = 0u; b < nBars; b++) {
+          let o = ${C.bars}u + 8u * b;
+          let zm = pi.z + 0.5 * e.z;
+          if (zm < C(o + 3u) || zm > C(o + 4u)) { continue; }
+          let a = pi.xy - vec2f(C(o), C(o + 1u));
+          let u = select(0.0, clamp(-dot(a, e.xy) / ee, 0.0, 1.0), ee > 1e-18);
+          if (length(a + u * e.xy) < C(o + 2u) + 0.75 * C(${C.diam}u)) { ba = i32(b); break; }
+        }
+      }
+      sBar[t] = ba;
+    }
+    workgroupBarrier();
+    if (isSeg && sBar[t] >= 0) {
+      let j = sBar[t];
+      var k0 = t; var k1 = t;
+      while (k0 > 0u && t - k0 < 64u && sBar[k0 - 1u] == j) { k0 -= 1u; }
+      while (k1 + 1u < m && k1 - t < 64u && sBar[k1 + 1u] == j) { k1 += 1u; }
+      var wrap = 0.0;
+      for (var i = k0; i <= k1 + 1u; i++) { wrap += sAng[i]; }
+      let e = bendEff(2.0 * C(${C.bars}u + 8u * u32(j) + 2u) / C(${C.diam}u), wrap);
+      let size = pow(f32(k1 - k0 + 1u) / f32(m), min(1.0, wrap / 3.14159265) / C(${C.weibullM}u));
+      bf = e * size;
+    }
+  }
+
   // ---- tension, loading history, rate, creep, breaks, table requests ----
   if (isSeg) {
     var sg = segs[gk];
@@ -441,7 +495,8 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
         }
       }
       // breaks after ~3 substeps of overload
-      sg.over = select(0.0, sg.over + 1.0, T > sg.strength);
+      sg.bend = bf;
+      sg.over = select(0.0, sg.over + 1.0, T > sg.strength * bf);
       if (sg.over >= 3.0) { sg.broken = 1.0; }
 
       // tables for the new history
@@ -574,6 +629,11 @@ export class ChainGPU {
     if (cpu.bars.length > 8) throw new Error('chainGPU: at most 8 bars');
     c[C.nBars] = cpu.bars.length;
     cpu.bars.forEach((b, i) => { c.set([b.x, b.y, b.r, b.z0, b.z1, b.mu], C.bars + 8 * i); });
+    c[C.diam] = mat.diameter; c[C.weibullM] = mat.weibullM;
+    if (mat.bendEff) {
+      if (mat.bendEff.length !== BEND_N) throw new Error(`chainGPU: bendEff needs ${BEND_N} values`);
+      c[C.bendOn] = 1; c.set(mat.bendEff, C.bendTab);
+    }
 
     // first-loading table at reversal strain 0, on the CPU (the GPU builds the later ones)
     const first = new Float32Array(NF + 1);
@@ -596,9 +656,9 @@ export class ChainGPU {
         const o = (r * m + k) * SEG_FLOATS;
         const k0 = k1 / cpu.L0[k];
         // L0 epsMax epsSet fMax kSec k0 epsF epsExt tExt dir epsRev legE0 legT0 rateF creep tension
-        // strength broken over firstKey uEm uEr uDir uLo uSpan rate aE aF aDa aD1 aPend
+        // strength broken over firstKey uEm uEr uDir uLo uSpan rate aE aF aDa aD1 aPend bend
         segData.set([cpu.L0[k], 0, 0, 0, k0, k0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0,
-          cpu.strength[k], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], o);
+          cpu.strength[k], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], o);
         segData.set(first, o + 32);
       }
     }
@@ -697,16 +757,18 @@ export class ChainGPU {
     const all = new Float32Array(rd.getMappedRange().slice(0));
     rd.unmap(); rd.destroy();
     const x = new Float64Array(3 * N), tension = new Float64Array(m), broken = new Uint8Array(m), creep = new Float64Array(m), rateF = new Float64Array(m);
+    const bend = new Float64Array(m);
     for (let i = 0; i < N; i++) for (let d = 0; d < 3; d++) x[3 * i + d] = all[i * NODE_FLOATS + d];
     const s0 = N * NODE_FLOATS;
     for (let k = 0; k < m; k++) {
       const o = s0 + k * SEG_FLOATS;
       tension[k] = all[o + 15]; broken[k] = all[o + 17]; creep[k] = all[o + 14]; rateF[k] = all[o + 13];
+      bend[k] = all[o + 31];
     }
     const ro = s0 + m * SEG_FLOATS;
     const args = new Uint32Array(all.buffer, (ro + ROPE_WORDS) * 4, 8);
     const seg = (k: number) => all.slice(s0 + k * SEG_FLOATS, s0 + (k + 1) * SEG_FLOATS);
-    return { x, tension, broken, creep, rateF, time: all[ro + 8], peak: all[ro + 11], itemsTotal: args[7], seg };
+    return { x, tension, broken, creep, rateF, bend, time: all[ro + 8], peak: all[ro + 11], itemsTotal: args[7], seg };
   }
 
   destroy() { for (const b of Object.values(this.bufs)) b.destroy(); }

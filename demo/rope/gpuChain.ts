@@ -49,6 +49,8 @@ export class GpuChain {
   get tension() { return this.cpu.tension; }
   get broken() { return this.cpu.broken; }
   get strength() { return this.cpu.strength; }
+  get bendFactor() { return this.cpu.bendFactor; }
+  get bars() { return this.cpu.bars; }
   get epsMax() { return this.cpu.epsMax; }
   get pinned() { return this.cpu.pinned; }
   get nodeR() { return this.cpu.nodeR; }
@@ -80,6 +82,7 @@ export class GpuChain {
     this.gpu.read().then((r) => {
       this.cpu.x.set(r.x);
       this.cpu.tension.set(r.tension);
+      this.cpu.bendFactor.set(r.bend);
       for (let k = 0; k < this.n - 1; k++) {
         this.cpu.epsMax[k] = r.seg(k)[1];
         if (r.broken[k] && !this.cpu.broken[k]) { this.cpu.broken[k] = 1; if (this.brokeAt < 0) this.brokeAt = k; }

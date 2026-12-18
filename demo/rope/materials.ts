@@ -29,6 +29,31 @@ export interface RopeMaterial {
   caveat?: string;
   // rope-level rate and creep terms (src/material/timeEffects.ts), used with the learned law
   time?: TimeEffects;
+  // bend efficiency (break load over a pin / straight break load) at D/d = 1, 2, 4, ..., 64,
+  // for a 180 deg wrap; see bendEfficiency
+  bendEff?: number[];
+}
+
+// Bend efficiencies from the fibre-level reference (bend sweep with 5 seeds, docs/notes.md):
+// D/d 1-8 measured, made non-decreasing (polyester 0.64 / 0.60 and steel 0.66 / 0.64 / 0.59 are
+// within the seed scatter of a flat run and pooled); D/d 16-64 continue to 1 with the shape of
+// the published curves (fibre rope ~0.95 at 16, wire rope ~0.87 at 16 and ~0.95 at 32).
+// The learned utilisation network was tried first (break where its largest fibre utilisation
+// reaches a calibrated level): within ~0.03 of these for polyester and ~0.1 for nylon, but for
+// steel it gives no loss at D/d 8, because the chain cannot give it the twist the strand takes
+// on a pin (docs/notes.md, "Breaks over a bar").
+const BEND_NYLON = [0.41, 0.62, 0.77, 0.91, 0.95, 0.98, 1];
+const BEND_POLYESTER = [0.62, 0.62, 0.74, 0.90, 0.95, 0.98, 1];
+const BEND_STEEL = [0.63, 0.63, 0.63, 0.75, 0.87, 0.95, 1];
+
+/** Strength factor of a rope bent over a pin of diameter D (Dd = D / d) through the wrap angle
+ *  `wrap` (rad): the table value, log-interpolated in D/d, with the loss scaled by the wrap up to
+ *  the reference's 180 deg (an assumption: the reference only has 180 deg wraps). */
+export function bendEfficiency(tab: number[], Dd: number, wrap: number) {
+  const u = Math.min(Math.max(Math.log2(Math.max(Dd, 1e-6)), 0), tab.length - 1);
+  const i = Math.min(Math.floor(u), tab.length - 2), f = u - i;
+  const e = tab[i] + (tab[i + 1] - tab[i]) * f;
+  return 1 - (1 - e) * Math.min(1, Math.max(wrap, 0) / Math.PI);
 }
 
 const softplus = (x: number) => (x > 30 ? x : Math.log1p(Math.exp(x)));
@@ -45,12 +70,14 @@ export const MATERIALS: RopeMaterial[] = [
     tension: (e) => 8340 * Math.pow(Math.max(e, 0) / 0.29, 1.5),
     // fiber sim, 0.4 -> 20 % MBL: ~9.5 % first range, ~5.6 % residual right after unloading
     setStrain: (em) => 0.55 * em,
+    bendEff: BEND_NYLON,
   },
   {
     // 8 mm polyester 8-plait (Marlow): 8.7 kN, 1.7 % at 10 %, 2.8 % at 20 %, 13 % at break
     key: 'polyester', label: '8 mm örgü polyester', diameter: 8e-3, mu: 0.040, mbl: 8700, weibullM: 15,
     tension: (e) => 8700 * Math.pow(Math.max(e, 0) / 0.13, 1.05),
     setStrain: (em) => 0.3 * em,   // assumed (no cyclic data for polyester yet)
+    bendEff: BEND_POLYESTER,
   },
   {
     // 5 mm 1x7 steel guy strand (CSA G12 grade 1500): EA ~3.0 MN, yield ~0.9 MBL, ~22 kN
@@ -58,6 +85,7 @@ export const MATERIALS: RopeMaterial[] = [
     tension: steelT,
     // elastic unloading with the initial stiffness: set only after yielding
     setStrain: (em) => Math.max(0, em - steelT(em) / STEEL_EA),
+    bendEff: BEND_STEEL,
   },
   {
     // 8 mm shock cord (Marlow 48-70 N at 100 %, sim 54 N); the braided cover locks up past

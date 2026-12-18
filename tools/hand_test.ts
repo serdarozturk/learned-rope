@@ -18,7 +18,7 @@ const learned = await loadLearnedMaterials(async (name) => {
 
 const N = 81, dt = 1 / 60;
 const KG = Number(process.argv[2] ?? 225), only = process.argv[3] ?? '';
-const BAR = { x: 0, y: 2.4, r: 0.03, z0: -0.6, z1: 0.6, mu: 0.25 }, ANCHOR = [-0.8, 2.0];
+const BAR = { x: 0, y: 2.4, r: Number(process.env.BAR_D ?? 0.06) / 2, z0: -0.6, z1: 0.6, mu: 0.25 }, ANCHOR = [-0.8, 2.0];
 
 function polyline(P: number[][]) {
   return (t: number) => {
