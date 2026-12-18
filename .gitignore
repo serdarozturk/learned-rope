@@ -9,5 +9,6 @@ ml/data/
 ml/runs/
 ml/checkpoints/
 public/tensile/
+public/model/
 *.pt
 .DS_Store

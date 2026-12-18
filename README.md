@@ -39,4 +39,10 @@ npm run dev
 cd ml
 uv sync
 uv run python scripts/check_gpu.py
+
+# learned material for the browser: train (one network per rope), export to public/model/,
+# check the browser inference against PyTorch
+uv run python scripts/train.py                 # TR_OUT=runs/train_v8
+uv run python scripts/export_model.py runs/train_v8
+cd .. && node tools/check_model.ts
 ```
