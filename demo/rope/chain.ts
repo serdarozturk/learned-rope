@@ -140,6 +140,18 @@ export class Chain {
   private lamCap: Float64Array;   // largest (pushing) length multiplier, see solve()
   private pushOnly: Uint8Array;   // a shortened segment: pushes only, see solve()
   unbuckleSpeed = 0.1;            // m/s
+  private fA: Float64Array; private fB: Float64Array;   // capstan scaling of a row, see solve()
+  // Capstan friction at the nodes on a bar, see contacts(): per node 0 = no friction contact,
+  // 2 = stuck, +1 / -1 = sliding towards the higher / lower node indices
+  cState: Int8Array;
+  private cQ: Float64Array;       // tension ratio across a sliding node (1: none)
+  private cBar: Int32Array;       // the bar a node rests on (-1: none, e.g. the end of an arc)
+  private tT: Float64Array;       // slip direction of a stuck node (zero vector for the others)
+  private cMphi: Float64Array;    // mu phi of a node on a bar (0: none), contacts()
+  private cU: Float64Array;       // its slip speed in the last substep
+  private lenTmp: Float64Array;
+  private vSlip: Float64Array;    // node velocities at the end of the last substep
+  capstanSlip = 1e-3;             // m/s: a node arriving on a bar faster than this slides
 
   constructor(public mat: RopeMaterial, points: number[][], seed = 1) {
     this.n = points.length;
@@ -171,6 +183,11 @@ export class Chain {
     this.B = new Float64Array(m); this.R = new Float64Array(m); this.CP = new Float64Array(m);
     this.bendOn = !!mat.bendM; this.lamB = new Float64Array(3 * n); this.lamCap = new Float64Array(m);
     this.pushOnly = new Uint8Array(m);
+    this.fA = new Float64Array(m).fill(1); this.fB = new Float64Array(m).fill(1);
+    this.cState = new Int8Array(n); this.cQ = new Float64Array(n).fill(1);
+    this.cBar = new Int32Array(n).fill(-1); this.tT = new Float64Array(3 * n);
+    this.cMphi = new Float64Array(n); this.cU = new Float64Array(n);
+    this.lenTmp = new Float64Array(m); this.vSlip = new Float64Array(3 * n);
     for (let k = 0; k < m; k++) this.segLen[k] = this.L0[k];
     this.radius = mat.diameter / 2;
     this.nodeR = new Float64Array(n).fill(this.radius);
@@ -306,6 +323,7 @@ export class Chain {
         this.handF = this.handStiffness * Math.hypot(a[0] - x[o], a[1] - x[o + 1], a[2] - x[o + 2]);
       }
       this.damp(h);
+      if (this.bars.length) this.vSlip.set(v);
       for (let k = 0; k < n - 1; k++) this.segLen[k] = this.geom(k);
       this.bend();
       this.updateTension(h);
@@ -451,9 +469,30 @@ export class Chain {
     const { x, p, w, L0, nrm, nrmB, a, b, c, r, active, lam, mat, B, R, CP } = this;
     const m = this.n - 1;
     const gam = this.gam;
+    const lens = this.lenTmp;
+    const tT = this.tT;
+    if (it === 0) {   // friction states for this substep, from the directions at its start
+      for (let k = 0; k < m; k++) this.geom(k);
+      this.contacts();
+    }
+    // a stuck node does not move in its slip direction (the prediction and the bending passes may
+    // have moved it); directions from the last path directions
+    this.slipDirs();
+    for (let i = 1; i < this.n - 1; i++) {
+      if (this.cState[i] !== 2) continue;
+      const o = 3 * i;
+      const s = (x[o] - p[o]) * tT[o] + (x[o + 1] - p[o + 1]) * tT[o + 1] + (x[o + 2] - p[o + 2]) * tT[o + 2];
+      x[o] -= s * tT[o]; x[o + 1] -= s * tT[o + 1]; x[o + 2] -= s * tT[o + 2];
+    }
+    for (let k = 0; k < m; k++) lens[k] = this.geom(k);
+    this.slipDirs();
+    // a stuck node's inverse mass in the solve is w (1 - t t^T), t its slip direction (zero vector
+    // for the others): pA / pB, the projections of row k's directions at its two nodes on t
+    const pA = (k: number) => { const o = 3 * k; return nrm[o] * tT[o] + nrm[o + 1] * tT[o + 1] + nrm[o + 2] * tT[o + 2]; };
+    const pB = (k: number) => { const o = 3 * k, q = o + 3; return nrmB[o] * tT[q] + nrmB[o + 1] * tT[q + 1] + nrmB[o + 2] * tT[q + 2]; };
     for (let k = 0; k < m; k++) {
       const o = 3 * k;
-      const len = this.geom(k);
+      const len = lens[k];
       const es = this.epsSet[k] + this.creep[k];
       const d = len / L0[k] - 1 - es;   // strain beyond the permanent set and the creep
       // XPBD multiplier is negative in tension (dC/dx of the far node points along +n).
@@ -462,7 +501,13 @@ export class Chain {
       // waves); segments the solve would push apart are dropped by the active-set loop below.
       active[k] = !this.broken[k] && (d > -1e-3 || lam[k] < 0 || this.bendOn) ? 1 : 0;
       B[k] = 1; R[k] = 0; gam[k] = 0;
+      const fA = this.fA, fB = this.fB;
+      fA[k] = 1; fB[k] = 1;
       if (this.broken[k] || (!active[k] && mat.branch)) continue;   // slack: rows unused
+      // A sliding node on a bar (contacts()): the pull of the row on the side the rope slides
+      // towards is cQ times the other's, the bar takes the difference. The ratio is split over
+      // the node's two rows: row k pulls its first node with fA lam, its second with fB lam.
+      fA[k] = 1 / Math.sqrt(this.cQ[k]); fB[k] = Math.sqrt(this.cQ[k + 1]);
       // secant stiffness about the set length (N/m), at least the small-strain one.
       // A learned law is costly to evaluate (~10 us per call in JS): its secant stiffness comes
       // from the evaluation at the end of the previous substep (updateTension).
@@ -475,7 +520,6 @@ export class Chain {
       const dd = Math.max(d, 1e-4);
       if (!mat.branch) kk = Math.max(this.segTension(k, this.epsSet[k] + dd) / (dd * L0[k]), 1e-6);
       else if (this.laws && this.useLawCache) kk = Math.max(this.segTension(k, this.epsSet[k] + dd, false) / (dd * L0[k]), this.k0[k]);
-      void it;
       const alpha = 1 / (kk * h * h);
       // Kelvin-Voigt damping (XPBD damping term), viscous force = k * tau * stretch rate, with
       // tau capped at the segment's own critical value: a fixed tau over-damps the stiff
@@ -484,7 +528,8 @@ export class Chain {
       const g = (gam[k] = tauK / h);
       const rate = nrmB[o] * (x[o + 3] - p[o + 3]) + nrmB[o + 1] * (x[o + 4] - p[o + 4]) + nrmB[o + 2] * (x[o + 5] - p[o + 5])
         - nrm[o] * (x[o] - p[o]) - nrm[o + 1] * (x[o + 1] - p[o + 1]) - nrm[o + 2] * (x[o + 2] - p[o + 2]);
-      B[k] = (1 + g) * (w[k] + w[k + 1]) + alpha;
+      const ea = pA(k), eb = pB(k);
+      B[k] = (1 + g) * (w[k] * fA[k] * (1 - ea * ea) + w[k + 1] * fB[k] * (1 - eb * eb)) + alpha;
       // A segment shorter than its rest length (bendOn: it is in the active set) only pushes, and
       // only back towards its length at the substep start plus unbuckleSpeed h: restoring a
       // buckled segment in one substep kicked its light nodes at ~20 m/s (steel drop rebound:
@@ -501,7 +546,8 @@ export class Chain {
     // coupling of rows k and k+1 through node k+1 (row k is scaled by its own 1 + gamma)
     for (let k = 0; k + 1 < m; k++) {
       CP[k] = this.broken[k] || this.broken[k + 1] ? 0
-        : -w[k + 1] * (nrmB[3 * k] * nrm[3 * k + 3] + nrmB[3 * k + 1] * nrm[3 * k + 4] + nrmB[3 * k + 2] * nrm[3 * k + 5]);
+        : -w[k + 1] * (nrmB[3 * k] * nrm[3 * k + 3] + nrmB[3 * k + 1] * nrm[3 * k + 4] + nrmB[3 * k + 2] * nrm[3 * k + 5]
+          - pB(k) * pA(k + 1));
     }
     // Active-set loop: inactive rows release their multiplier (dl = -lam, i.e. lam -> 0) and
     // act on their neighbours through the shared node; a row whose solution would push
@@ -525,8 +571,9 @@ export class Chain {
       for (let k = 0; k < m; k++) {
         if (active[k]) {
           b[k] = B[k]; r[k] = R[k];
-          a[k] = k > 0 ? (1 + gam[k]) * CP[k - 1] : 0;
-          c[k] = k + 1 < m ? (1 + gam[k]) * CP[k] : 0;
+          // (row k-1's force at node k is scaled by its fB, row k+1's by its fA)
+          a[k] = k > 0 ? (1 + gam[k]) * this.fB[k - 1] * CP[k - 1] : 0;
+          c[k] = k + 1 < m ? (1 + gam[k]) * this.fA[k + 1] * CP[k] : 0;
         } else { b[k] = 1; r[k] = -lam[k]; a[k] = 0; c[k] = 0; }
       }
       // Thomas algorithm (in place: c -> c', r -> solution)
@@ -550,11 +597,113 @@ export class Chain {
       if (dl === 0) continue;
       lam[k] += dl;
       const o = 3 * k;
+      const fa = this.fA[k], fb = this.fB[k], ea = pA(k), eb = pB(k);
+      // (w n) dl, in this order: without bars the result is bit for bit that of the solve
+      // before the friction (a slack shock cord is chaotic enough to show 1e-16)
       for (let d = 0; d < 3; d++) {
-        x[o + d] -= w[k] * nrm[o + d] * dl;
-        x[o + 3 + d] += w[k + 1] * nrmB[o + d] * dl;
+        x[o + d] -= w[k] * (nrm[o + d] - ea * tT[o + d]) * fa * dl;
+        x[o + 3 + d] += w[k + 1] * (nrmB[o + d] - eb * tT[o + 3 + d]) * fb * dl;
       }
     }
+  }
+
+  // Capstan friction (Coulomb, stick and slip) at the nodes on a bar. A node's turn phi is its
+  // corner (a node resting on a bar) plus half the arc of each wrapped segment next to it; across
+  // it the two rows' pulls may differ by up to q = e^(mu phi) (the bar takes the difference).
+  //   stuck (2): the node does not move in its slip direction t (on a bar: the bar's surface
+  //     tangent; the end of an arc off the bar: the rope's direction). Its inverse mass in the rope
+  //     solve is w (1 - t t^T): it still moves across t, onto the bar or with the rope swinging (an
+  //     isotropic zero left the ends of an arc over a 1 cm bar falling freely, and a steel rope
+  //     broke at 41 kN while its weight was hung on). solve() takes back its motion along t. It
+  //     slides once the tensions on its two sides (last substep) differ by more than q.
+  //   sliding (+1 / -1, towards the higher / lower indices): the row on the side it slides towards
+  //     pulls q times harder (cQ), until its velocity along t stops or turns: stuck again.
+  //   a node arriving on the bar slides if it moves faster than capstanSlip, else it sticks.
+  // A friction ratio picked from the slip speed instead (ramped over 1 mm/s) is explicit: it
+  // reversed the slip it resisted every substep, the rope rattled at half the substep rate and
+  // the mean friction vanished (weights 1.1 : 1 on a 3 cm bar, e^(mu theta) 1.87, crept 20 mm/s).
+  private contacts() {
+    const { x, n, nrm, nrmB, nodeR, cState, cQ, cBar, tT, vSlip, tension, cMphi, cU } = this;
+    cQ.fill(1);
+    cBar.fill(-1);
+    cMphi.fill(0);
+    if (this.bars.length === 0) { cState.fill(0); return; }
+    cState[0] = 0; cState[n - 1] = 0;
+    for (let i = 1; i < n - 1; i++) {
+      const o = 3 * i;
+      let mphi = 0;   // mu phi
+      if (!this.broken[i - 1] && !this.broken[i]) {
+        const ax = nrmB[o - 3], ay = nrmB[o - 2], az = nrmB[o - 1], bx = nrm[o], by = nrm[o + 1], bz = nrm[o + 2];
+        for (let j = 0; j < this.bars.length; j++) {   // the corner of a node resting on a bar
+          const b = this.bars[j];
+          if (b.mu <= 0 || x[o + 2] < b.z0 || x[o + 2] > b.z1) continue;
+          if (Math.hypot(x[o] - b.x, x[o + 1] - b.y) > b.r + nodeR[i] + 0.2 * this.radius) continue;
+          mphi += b.mu * Math.atan2(Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx), ax * bx + ay * by + az * bz);
+          cBar[i] = j;
+          break;
+        }
+        for (const k of [i - 1, i]) {   // the arcs
+          if (this.wrapSide[k] !== 0 && this.wrapAng[k] > 0) mphi += 0.5 * this.bars[this.wrapBar[k]].mu * this.wrapAng[k];
+        }
+      }
+      if (mphi < 1e-6 || !this.slipDir(i)) mphi = 0;
+      cMphi[i] = mphi;
+      cU[i] = mphi > 0 ? vSlip[o] * tT[o] + vSlip[o + 1] * tT[o + 1] + vSlip[o + 2] * tT[o + 2] : 0;
+    }
+    // A run of consecutive nodes on a bar sticks or slides as one (each node on its own chattered:
+    // between two stuck nodes a stiff segment's tension jumped, and its neighbours slid against
+    // the load, so a steel rope 2.1 : 1 over a 10 cm bar never slid). Across the run the outer
+    // tensions may differ by e^(sum mu phi); its slip speed is the nodes' mean.
+    for (let i0 = 1; i0 < n - 1; i0++) {
+      if (cMphi[i0] === 0) { cState[i0] = 0; continue; }
+      let i1 = i0, mphi = 0, u = 0, np = 0, nm = 0, ns = 0;
+      for (; i1 < n - 1 && cMphi[i1] > 0; i1++) {
+        mphi += cMphi[i1]; u += cU[i1];
+        const s = cState[i1];
+        if (s === 1) np++; else if (s === -1) nm++; else if (s === 2) ns++;
+      }
+      u /= i1 - i0;
+      // the run's last state: the most common one among its nodes (nodes come and go)
+      let st = np + nm + ns === 0 ? 0 : ns >= np && ns >= nm ? 2 : np >= nm ? 1 : -1;
+      const q = Math.exp(mphi), Ta = tension[i0 - 1], Tb = tension[i1 - 1];
+      if (st === 0) st = Math.abs(u) > this.capstanSlip ? Math.sign(u) : 2;
+      else if (st === 2) {
+        if (Tb > q * Ta * (1 + 1e-9) + 1e-9) st = 1;
+        else if (Ta > q * Tb * (1 + 1e-9) + 1e-9) st = -1;
+      } else if (u * st <= 0) st = 2;
+      for (let i = i0; i < i1; i++) {
+        cState[i] = st;
+        if (st !== 2) cQ[i] = Math.exp(cMphi[i] * st);
+      }
+      i0 = i1 - 1;
+    }
+  }
+
+  // slip direction of node i into tT (unit, towards the higher indices; see contacts()); false
+  // (and a zero vector) where it has none
+  private slipDir(i: number) {
+    const { x, nrm, nrmB, tT } = this, o = 3 * i, j = this.cBar[i];
+    let tx: number, ty: number, tz: number, tl: number;
+    if (j >= 0) {
+      const b = this.bars[j];
+      tx = -(x[o + 1] - b.y); ty = x[o] - b.x; tz = 0;
+      tl = Math.hypot(tx, ty);
+    } else {
+      tx = nrmB[o - 3] + nrm[o]; ty = nrmB[o - 2] + nrm[o + 1]; tz = nrmB[o - 1] + nrm[o + 2];
+      tl = Math.hypot(tx, ty, tz);
+      if (tl < 1e-6) tl = 0;
+    }
+    if (tl < 1e-12) { tT[o] = tT[o + 1] = tT[o + 2] = 0; return false; }
+    const s = tx * (x[o + 3] - x[o - 3]) + ty * (x[o + 4] - x[o - 2]) + tz * (x[o + 5] - x[o - 1]) < 0 ? -1 / tl : 1 / tl;
+    tT[o] = tx * s; tT[o + 1] = ty * s; tT[o + 2] = tz * s;
+    return true;
+  }
+
+  // slip directions of the stuck nodes (zero vector for the others), from the current geometry
+  private slipDirs() {
+    const tT = this.tT;
+    tT.fill(0);
+    for (let i = 1; i < this.n - 1; i++) if (this.cState[i] === 2) this.slipDir(i);
   }
 
   // Contacts with the ground (y = 0) and with horizontal bars along z. Position-based Coulomb

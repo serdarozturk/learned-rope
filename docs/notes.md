@@ -1174,6 +1174,69 @@ network.
   The kernel now uses ~24.6 kB of workgroup memory (threshold in `gpuChain.ts` 28 kB).
 - WGSL: `target` is a reserved word too.
 
+### Capstan friction on bars: stick and slip (2026-12-18)
+
+Before this the rope ran over a bar's arc without friction (node contacts had position-based
+friction scaled by their penetration, which a taut rope round a bar barely has), so weights 1.5 : 1
+over a bar slid. `Chain.contacts()` (CPU) and the same pass in `chainGPU.ts`:
+
+- A node on a bar turns the rope by phi: its corner (a node resting on the bar) plus half the arc
+  of each wrapped segment next to it. Across it the pulls of its two rows may differ by up to
+  q = e^(mu phi); the bar takes the difference.
+- Coulomb stick and slip, per run of consecutive nodes on a bar (the run sticks or slides as
+  one; across it the outer tensions may differ by e^(sum mu phi)). **Stuck:** a node does not
+  move in its slip direction t (on a bar its surface tangent, which is defined at a 180 deg turn
+  over a thin bar too; the end of an arc off the bar: the rope's direction). Its inverse mass in
+  the rope solve is w (1 - t t^T), and its motion along t is taken back before each solve. The
+  run starts to slide once the last substep's tensions outside it differ by more than the
+  ratio. **Sliding** (towards the higher or the lower indices): across each node the row on the
+  side the rope slides towards pulls q times harder (split as sqrt(q) over the node's two rows,
+  so lambda stays the rows' mean tension), until the run's mean velocity along t stops or turns:
+  stuck again. A run arriving on a bar slides if it moves faster than 1 mm/s, else it sticks.
+  The state lives in the node (`v.w` on the GPU).
+- Tried first and dropped:
+  - the ratio picked from the slip speed (ramped over 1 mm/s, from the last substep's velocity
+    or from the iterate). That is explicit friction: it reversed the slip it resisted, the nodes
+    on the bar rattled at half the substep rate (+38 / -11 um per substep), the mean friction
+    vanished and the rope crept at a steady 20 mm/s with weights 1.1 : 1 on a 3 cm bar
+    (e^(mu pi) 1.87). Wider ramps (to 50 mm/s), mu 1, no bending, 12 iterations and strong air
+    drag did not change it;
+  - a stuck node with no inverse mass at all: it could not follow the rope across its slip
+    direction either, the ends of an arc over a 1 cm carabiner (off the bar) fell freely, and the
+    demo's steel rope broke at 41 kN while its 225 kg were hung on;
+  - stick and slip per node: between two stuck nodes a stiff segment's tension jumped, its
+    neighbours slid against the load, and steel 2.1 : 1 over a 10 cm bar never slid.
+
+Check (`tools/capstan_test.ts`: a 4 m rope, 161 nodes, half a turn over a bar, 20 kg on one leg,
+the other raised over 1 s to the ratio, then 2 s measured; mu 0.2, e^(mu pi) 1.87; no air drag):
+
+| | ratio 1.1 / 1.7 (holds) | ratio 2.1 (slides) |
+|---|---|---|
+| steel, bar radius 5 / 30 / 100 mm | 0 mm in 2 s, leg tension ratio = weight ratio | 0.37 / 0.37 / 0.40 m/s^2, leg ratio 1.90-1.94 |
+| nylon, 100 mm (ratio 1.5) | -3..0 mm (the legs bounce) | 0.36 m/s^2 |
+| polyester, 100 mm (ratio 1.5) | 0..4 mm | 0.37 m/s^2 |
+
+- Expected for ratio 2.1: frictionless the test gives 95 % of the light-rope acceleration (1.22
+  against 1.28 m/s^2 at 1.3 : 1; mass scaling). With the legs' own weight the ratio at the bar
+  is 1.90 when the weights' is 1.93-1.94, so the chain's friction is ~1.5 % above e^(mu pi), and
+  near the threshold that is 0.39 m/s^2 instead of 0.47: within the spread above.
+- The demo's bar (`tools/hand_test.ts` set-up: 225 kg, anchor side rising at 27 deg, a 117 deg
+  turn, mu 0.25, e^(mu theta) 1.66): settles at weight side 2.21 kN, anchor side 1.33-1.34 kN
+  (1.65) on 1, 2 and 6 cm bars, CPU and GPU alike, peak 2.25 kN; frictionless both were 2.2 kN.
+- GPU (`gpu-check.html`, 3 cm bar): 1.5 : 1 holds (steel -0.0 mm, nylon 4.0 mm in 2 s; CPU 0.5 /
+  4.0 mm), 2.1 : 1 slides (steel 853 mm, CPU 873; nylon 910, CPU 923; leg ratio 1.94 / 2.00 on
+  both). Bar breaks (mu 0), cantilevers, hand and drops unchanged. Workgroup memory +2 kB
+  (~26.6 kB; the demo asks for 28 kB). Frame 1 / 64 / 1024 ropes: 2.1 / 11.2 / 126 ms.
+- Regression (CPU): without bars the solve is bit for bit the one before (lift, cantilevers
+  3.8 / 55.6 / 374 mm steel, drops 10.38 / 5.97 / 9.13 kN, settle steel 1000 kg 9.80-9.82 kN,
+  nylon and polyester 300 kg 2.86-3.06 kN). Hand test 225 kg: 40 / 40 with no break on the 6, 2
+  and 1 cm bars (steel 1 cm broke at 41 kN with the isotropic stuck node; now peak 4.15 kN).
+  Bar breaks (mu 0) as before: 81 nodes nylon D/d 1 / 2 / 4 / 8 0.43 / 0.62 / 0.79 / 0.92 of
+  straight (table 0.41 / 0.62 / 0.77 / 0.91), steel D/d 8 / 16 0.78 / 0.91 (0.75 / 0.87).
+- The order of a product matters: the first version wrote the node update as (w dl) n instead
+  of (w n) dl, and the shock cord's lift test (slack, chaotic) ended with a lasting 180 deg fold
+  instead of a 64 deg bend; same code, rounding only.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -1224,10 +1287,11 @@ network.
 14. Bend loss against the wrap angle: the chain scales the 180 deg loss linearly with the wrap.
     A fibre-level sweep at 30 / 60 / 90 deg wraps would settle it; free sharp bends (at a weight
     hook, a knot, the hand) carry no loss yet.
-15. Thin bars: segments now wrap round them ("Thin bars: segments wrapped round the bar"), but
-    the arc is frictionless, so a thin bar has no capstan ratio between its sides. Friction on
-    the arc (tension drop e^(mu theta) along the wrapped segment) is the next step there. A sharp
-    edge (radius near zero) is untested.
+15. Bars: capstan friction now holds and slides as e^(mu theta) ("Capstan friction on bars"),
+    ~1.5 % strong. Open: the friction comes from the rope tension only (a slack rope lying over a
+    bar has none from its own weight); a node arriving on a bar faster than 1 mm/s starts sliding
+    (a rope whipped onto a bar does not catch on the first substep); a sharp edge (radius near
+    zero) is untested; measured mu of rope on steel and wood for the demo bars.
 16. Buckled segments: a slack rope lying on the ground keeps segments shortened by up to 50 %
     (the shock cord after a recoil: 3 % of its length hidden this way, ~0.1 s 180 deg folds
     while it recoils). A segment's chord cannot show a sub-segment curl; finer segments where the

@@ -97,7 +97,11 @@ var<workgroup> sdl: array<f32, 256>;
 var<workgroup> sbrk: array<f32, 256>;
 var<workgroup> sT: array<f32, 256>;
 var<workgroup> sAng: array<f32, 256>;   // turning angle at each node (bend factors)
-var<workgroup> sBar: array<i32, 256>;   // bar each segment lies on, -1: none
+var<workgroup> sBar: array<i32, 256>;   // bar each segment lies on, -1: none (during the
+                                        // constraints: 1 + the bar it is wrapped round, 0: none)
+var<workgroup> sQ: array<f32, 256>;     // capstan friction (Chain.contacts): tension ratio across a
+                                        // sliding node, 1: none, 0: the node is stuck
+var<workgroup> sTb: array<f32, 256>;    // the bar a node rests on, -1: none
 var<workgroup> flag: u32;
 var<workgroup> wTime: f32;
 var<workgroup> wS: u32;
@@ -112,6 +116,8 @@ fn putp(i: u32, v: vec3f) { sp[3u * i] = v.x; sp[3u * i + 1u] = v.y; sp[3u * i +
 fn putn(k: u32, v: vec3f) { sn[3u * k] = v.x; sn[3u * k + 1u] = v.y; sn[3u * k + 2u] = v.z; }
 fn gnB(k: u32) -> vec3f { return vec3f(snB[3u * k], snB[3u * k + 1u], snB[3u * k + 2u]); }
 fn putnB(k: u32, v: vec3f) { snB[3u * k] = v.x; snB[3u * k + 1u] = v.y; snB[3u * k + 2u] = v.z; }
+// friction ratio across node i (1 at a stuck one)
+fn qOf(i: u32) -> f32 { return select(sQ[i], 1.0, sQ[i] == 0.0); }
 
 // ---- segments wrapped round bars (Chain.geom, Chain.wraps) ----
 fn wrapPi(a: f32) -> f32 { return a - 6.2831853 * round(a / 6.2831853); }
@@ -119,6 +125,20 @@ fn barC(b: u32) -> vec2f { let o = ${C.bars}u + 8u * b; return vec2f(C(o), C(o +
 fn barRc(b: u32) -> f32 { return C(${C.bars}u + 8u * b + 2u) + 0.5 * C(${C.diam}u); }   // rope-centre radius
 // node i relative to the axis of bar b (differences first: float32 keeps the displacement)
 fn relBar(i: u32, b: u32) -> vec2f { return (gp(i).xy - barC(b)) + gd(i).xy; }
+// slip direction of node i (Chain.slipDir): on a bar its surface tangent, else the rope's
+// direction, towards the higher indices; zero where it has none and (all = false) at nodes not
+// stuck. Only for 1 <= i <= N - 2 when all.
+fn slipT(i: u32, all: bool) -> vec3f {
+  if (!all && sQ[i] != 0.0) { return vec3f(0.0); }
+  var tg = vec3f(0.0);
+  let j = i32(sTb[i]);
+  if (j >= 0) { let rel = relBar(i, u32(j)); tg = vec3f(-rel.y, rel.x, 0.0); }
+  else { tg = gnB(i - 1u) + gn(i); if (length(tg) < 1e-6) { return vec3f(0.0); } }
+  let tl = length(tg);
+  if (tl < 1e-12) { return vec3f(0.0); }
+  let d = (gp(i + 1u) - gp(i - 1u)) + (gd(i + 1u) - gd(i - 1u));
+  return tg / tl * select(1.0, -1.0, dot(tg, d) < 0.0);
+}
 // angle from node t to node t+1 round bar b in sense s, continued from ref
 fn rawPhi(t: u32, s: f32, b: u32, ph0: f32) -> f32 {
   let p = relBar(t, b); let q = relBar(t + 1u, b);
@@ -304,9 +324,11 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
 
   // ---- mass scaling and prediction ----
   var x = vec3f(0.0); var v = vec3f(0.0); var q = vec4f(0.0); var w = 0.0;
+  var vPrev = vec3f(0.0); var cst = 0.0;   // last substep's velocity, friction state (v.w)
   if (isNode) {
     let nd = nodes[gi];
     x = nd.x.xyz; v = nd.v.xyz; q = nd.q;
+    vPrev = v; cst = nd.v.w;
     let mass = q.x;
     if (q.w > 0.5) { w = 0.0; q.y = mass; }
     else {
@@ -369,8 +391,61 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     }
     segs[gk].wSide = wSide; segs[gk].wBar = f32(wBar); segs[gk].wPhi = wPhi;
   }
-  // which segments are wrapped, for the bending pass (sBar is rewritten after the constraints)
-  if (isSeg) { sBar[t] = select(0, 1, wSide != 0.0); }
+  // which segments are wrapped, for the bending pass and the friction (sBar is rewritten after
+  // the constraints)
+  if (isSeg) { sBar[t] = select(0, i32(wBar) + 1, wSide != 0.0); }
+  workgroupBarrier();
+
+  // ---- capstan friction states (Chain.contacts) ----
+  // per node first: mu phi (sCP), slip speed (sdl), last state (sA), the bar it rests on (sTb);
+  // then each run of nodes on a bar sticks or slides as one
+  sQ[t] = 1.0; sTb[t] = -1.0;
+  if (nBars > 0u) {
+    if (isSeg) { sArc[t] = geom(t, wSide, wBar, wPhi).y; }   // path directions at the start
+    workgroupBarrier();
+    var mphi = 0.0; var u = 0.0;
+    if (isNode && t >= 1u && t < m && sbrk[t - 1u] < 0.5 && sbrk[t] < 0.5) {
+      let a = gnB(t - 1u); let b = gn(t);
+      let xi = gp(t) + gd(t);
+      for (var bi = 0u; bi < nBars; bi++) {   // the corner of a node resting on a bar
+        let o = ${C.bars}u + 8u * bi;
+        if (C(o + 5u) <= 0.0 || xi.z < C(o + 3u) || xi.z > C(o + 4u)) { continue; }
+        if (length(xi.xy - vec2f(C(o), C(o + 1u))) > C(o + 2u) + q.z + 0.1 * C(${C.diam}u)) { continue; }
+        mphi += C(o + 5u) * atan2(length(cross(a, b)), dot(a, b));
+        sTb[t] = f32(bi);
+        break;
+      }
+      // half the arc of each wrapped segment next to it
+      if (sBar[t - 1u] > 0) { mphi += 0.5 * C(${C.bars}u + 8u * u32(sBar[t - 1u] - 1) + 5u) * sArc[t - 1u]; }
+      if (sBar[t] > 0) { mphi += 0.5 * C(${C.bars}u + 8u * u32(sBar[t] - 1) + 5u) * sArc[t]; }
+      let tg = slipT(t, true);
+      if (mphi < 1e-6 || dot(tg, tg) == 0.0) { mphi = 0.0; } else { u = dot(vPrev, tg); }
+    }
+    sCP[t] = mphi; sdl[t] = u; sA[t] = cst;
+    workgroupBarrier();
+    if (mphi > 0.0) {
+      var i0 = t; var i1 = t + 1u;
+      while (i0 > 1u && sCP[i0 - 1u] > 0.0 && t - i0 < 128u) { i0 -= 1u; }
+      while (i1 < m && sCP[i1] > 0.0 && i1 - t < 128u) { i1 += 1u; }
+      var mp = 0.0; var uu = 0.0; var np = 0u; var nm = 0u; var ns = 0u;
+      for (var i = i0; i < i1; i++) {
+        mp += sCP[i]; uu += sdl[i];
+        if (sA[i] == 1.0) { np += 1u; } else if (sA[i] == -1.0) { nm += 1u; } else if (sA[i] == 2.0) { ns += 1u; }
+      }
+      uu /= f32(i1 - i0);
+      var st = 0.0;
+      if (np + nm + ns > 0u) { st = select(select(-1.0, 1.0, np >= nm), 2.0, ns >= np && ns >= nm); }
+      let qq = exp(mp);
+      let Ta = segs[r * m + i0 - 1u].tension; let Tb = segs[r * m + i1 - 1u].tension;
+      if (st == 0.0) { st = select(2.0, sign(uu), abs(uu) > 1e-3); }   // Chain.capstanSlip
+      else if (st == 2.0) {
+        if (Tb > qq * Ta * (1.0 + 1e-6) + 1e-6) { st = 1.0; }
+        else if (Ta > qq * Tb * (1.0 + 1e-6) + 1e-6) { st = -1.0; }
+      } else if (uu * st <= 0.0) { st = 2.0; }
+      cst = st;
+      sQ[t] = select(exp(mphi * st), 0.0, st == 2.0);
+    } else { cst = 0.0; }
+  } else { cst = 0.0; }
   workgroupBarrier();
 
   // ---- constraints ----
@@ -438,6 +513,13 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       }
     }
 
+    // a stuck node does not move in its slip direction (Chain.solve), from the last geometry
+    var tgo = vec3f(0.0);
+    if (isNode && t >= 1u && t < m) { tgo = slipT(t, false); }
+    workgroupBarrier();
+    if (isNode && dot(tgo, tgo) > 0.0) { let dd = gd(t); putd(t, dd - dot(dd, tgo) * tgo); }
+    workgroupBarrier();
+
     // rows: B, R, gamma; normals
     var act = false; var Bk = 1.0; var Rk = 0.0; var pushO = false;
     var capL = 0.0;   // largest pushing multiplier: Euler load of the segment; past it the row is
@@ -466,14 +548,21 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
         let tauK = min(C(${C.tau}u), 1.0 / sqrt(kk * (sw[t] + sw[t + 1u] + 1e-12)));
         gam = tauK / h;
         let rate = dot(gnB(t), gd(t + 1u)) - dot(gn(t), gd(t));
-        Bk = (1.0 + gam) * (sw[t] + sw[t + 1u]) + alpha;
+        // a sliding node's ratio split over its two rows (Chain.solve: fA, fB); a stuck node's
+        // part is taken off below, once all path directions are known
+        Bk = (1.0 + gam) * (sw[t] / sqrt(qOf(t)) + sw[t + 1u] * sqrt(qOf(t + 1u))) + alpha;
         Rk = -(len - lTgt) - alpha * lam - gam * rate;
       }
     }
     workgroupBarrier();
+    // a stuck node's inverse mass is w (1 - t t^T), t its slip direction (Chain.solve: pA, pB)
+    var tA = vec3f(0.0); var tB = vec3f(0.0);
     if (isSeg) {
+      tA = slipT(t, false); tB = slipT(t + 1u, false);
+      let pa = dot(gn(t), tA); let pb = dot(gnB(t), tB);
+      if (act && sbrk[t] < 0.5) { Bk -= (1.0 + gam) * (sw[t] / sqrt(qOf(t)) * pa * pa + sw[t + 1u] * sqrt(qOf(t + 1u)) * pb * pb); }
       sCP[t] = 0.0;
-      if (t + 1u < m && sbrk[t] < 0.5 && sbrk[t + 1u] < 0.5) { sCP[t] = -sw[t + 1u] * dot(gnB(t), gn(t + 1u)); }
+      if (t + 1u < m && sbrk[t] < 0.5 && sbrk[t + 1u] < 0.5) { sCP[t] = -sw[t + 1u] * (dot(gnB(t), gn(t + 1u)) - pb * dot(gn(t + 1u), tB)); }
     }
     workgroupBarrier();
 
@@ -483,8 +572,9 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       if (isSeg) {
         if (act) {
           sB[t] = Bk; sR[t] = Rk;
-          sA[t] = select(0.0, (1.0 + gam) * sCP[max(t, 1u) - 1u], t > 0u);
-          sC[t] = select(0.0, (1.0 + gam) * sCP[t], t + 1u < m);
+          // (row t-1's pull on node t is scaled by sqrt(q_t), row t+1's on node t+1 by 1 / sqrt(q_t+1))
+          sA[t] = select(0.0, (1.0 + gam) * sqrt(qOf(t)) * sCP[max(t, 1u) - 1u], t > 0u);
+          sC[t] = select(0.0, (1.0 + gam) / sqrt(qOf(t + 1u)) * sCP[t], t + 1u < m);
         } else { sB[t] = 1.0; sR[t] = -lam; sA[t] = 0.0; sC[t] = 0.0; }
       }
       if (t == 0u) { flag = 0u; }
@@ -520,11 +610,13 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       lam += dl;
       sdl[t] = dl;
     }
+    var tg = vec3f(0.0);
+    if (isNode && t >= 1u && t < m) { tg = slipT(t, false); }
     workgroupBarrier();
     if (isNode && w > 0.0) {
-      var dd = gd(t);
-      if (t < m) { dd -= w * gn(t) * sdl[t]; }
-      if (t > 0u) { dd += w * gnB(t - 1u) * sdl[t - 1u]; }
+      var dd = gd(t); let qs = sqrt(qOf(t)); let ws = sw[t];
+      if (t < m) { let e = gn(t); dd -= ws / qs * (e - dot(e, tg) * tg) * sdl[t]; }
+      if (t > 0u) { let e = gnB(t - 1u); dd += ws * qs * (e - dot(e, tg) * tg) * sdl[t - 1u]; }
       putd(t, dd);
     }
     workgroupBarrier();
@@ -535,7 +627,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     let dd = gd(t);
     v = dd / h * exp(-C(${C.drag}u) * h);
     nodes[gi].x = vec4f(gp(t) + dd, 0.0);
-    nodes[gi].v = vec4f(v, 0.0);
+    nodes[gi].v = vec4f(v, cst);
     nodes[gi].q = q;
   }
 

@@ -285,6 +285,51 @@ for (const [key, Dd, BN] of [['nylon_learned', 4, 161], ['nylon_learned', 8, 161
 }
 result.bar = barRes;
 
+// capstan friction (tools/capstan_test.ts): a rope over a 3 cm bar (mu 0.2, e^(mu pi) 1.87), half a
+// turn, 20 kg on one leg and 1.5x (holds) or 2.1x (slides) on the other: equal weights for 2 s,
+// the heavy one raised over 1 s, then the heavy weight's drop over 2 s and the leg tension ratio
+const capRes: Record<string, number[]> = {};
+for (const [key, ratio] of [['steel_learned', 1.5], ['steel_learned', 2.1], ['nylon_learned', 1.5], ['nylon_learned', 2.1]] as const) {
+  const mat = mats.find((m) => m.key === key)!;
+  const N = 161, M2 = 20, LEG = 2, bar = { x: 0, y: 6, r: 0.03, z0: -0.6, z1: 0.6, mu: 0.2 };
+  const R = bar.r + mat.diameter / 2 + 0.001, P: number[][] = [[-R, bar.y - LEG], [-R, bar.y]];
+  for (let a = 1; a <= 24; a++) { const th = Math.PI - Math.PI * a / 24; P.push([R * Math.cos(th), bar.y + R * Math.sin(th)]); }
+  P.push([R, bar.y - LEG]);
+  const seg: number[] = [0];
+  for (let j = 1; j < P.length; j++) seg.push(seg[j - 1] + Math.hypot(P[j][0] - P[j - 1][0], P[j][1] - P[j - 1][1]));
+  const len = seg[seg.length - 1];
+  const at = (t: number) => {
+    let j = 1;
+    while (j < P.length - 1 && seg[j] < t) j++;
+    const u = (t - seg[j - 1]) / (seg[j] - seg[j - 1]);
+    return [P[j - 1][0] + (P[j][0] - P[j - 1][0]) * u, P[j - 1][1] + (P[j][1] - P[j - 1][1]) * u, 0];
+  };
+  const mk = () => {
+    const c = new Chain(mat, Array.from({ length: N }, (_, i) => at(i * len / (N - 1))), 1);
+    c.addBar(bar); c.drag = 0; c.hang(0, M2); c.hang(N - 1, M2);
+    return c;
+  };
+  const cpu = mk();
+  const g = new ChainGPU(device, gpu, mk(), model.nets[ROPE[key]], { ropes: 1, netKey: ROPE[key], family: model.index.families.indexOf(ROPE[key]) });
+  let y0 = [0, 0];
+  for (let s = 0; s < 300; s++) {
+    if (s < 180) {
+      cpu.hang(N - 1, M2 * (1 + (ratio - 1) * Math.max(0, Math.min(1, (s - 120) / 60))));
+      g.setNode(N - 1, cpu.mass[N - 1], cpu.nodeR[N - 1], false);
+    }
+    if (s === 180) y0 = [cpu.x[3 * (N - 1) + 1], (await g.read()).x[3 * (N - 1) + 1]];
+    cpu.step(1 / 60); g.step(1 / 60);
+  }
+  const r = await g.read();
+  capRes[`${key}_${ratio}`] = [y0[0] - cpu.x[3 * (N - 1) + 1], y0[1] - r.x[3 * (N - 1) + 1],
+    cpu.tension[N - 2] / cpu.tension[0], r.tension[N - 2] / r.tension[0]];
+  const v = capRes[`${key}_${ratio}`];
+  log(`${key} capstan, weights ${ratio} : 1 on a 3 cm bar (mu 0.2, holds below 1.87): heavy weight drop in 2 s CPU ${(v[0] * 1e3).toFixed(1)} mm, ` +
+    `GPU ${(v[1] * 1e3).toFixed(1)} mm; leg tension ratio CPU ${v[2].toFixed(2)}, GPU ${v[3].toFixed(2)}`);
+  g.destroy();
+}
+result.capstan = capRes;
+
 // speed: many ropes, one step of 1/60 s with the chain's substeps (24)
 const perf: Record<number, number> = {};
 const nylon = mats.find((m) => m.key === 'nylon_learned')!;
