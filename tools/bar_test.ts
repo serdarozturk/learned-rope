@@ -46,6 +46,16 @@ function pull(c: Chain, wn: number, mat: RopeMaterial) {
   for (let s = 0; s < RAMP * 60 + 120; s++) {
     c.hang(wn, top * (0.015 + 0.985 * Math.min(1, s * dt / RAMP)));
     c.step(dt);
+    if (process.env.BAR_TRACE && s < Number(process.env.BAR_TRACE) && c.wrapSide) {
+      let T = 0, kT = 0, nw = 0, wa = 0;
+      for (let k = 0; k < c.n - 1; k++) {
+        if (c.tension[k] > T) { T = c.tension[k]; kT = k; }
+        if (c.wrapSide[k] !== 0) { nw++; wa = Math.max(wa, c.wrapAng[k]); }
+      }
+      const o = 3 * wn;
+      console.log(`   ${(s * dt).toFixed(3)} s  T ${(T / 1e3).toFixed(2)} kN @${kT}  wrapped ${nw} (max arc ${(wa * 180 / Math.PI).toFixed(0)} deg)  ` +
+        `weight y ${c.x[o + 1].toFixed(3)}  nodes ${kT}: ${c.x[3 * kT].toFixed(3)},${c.x[3 * kT + 1].toFixed(3)}  ${c.x[3 * kT + 3].toFixed(3)},${c.x[3 * kT + 4].toFixed(3)}`);
+    }
     if (c.brokeAt >= 0) {
       if (process.env.BAR_DEBUG) {
         const k = c.brokeAt;
@@ -77,7 +87,7 @@ for (const mat of learned.filter((m) => m.key.includes(only))) {
       P.push([R, bar.y - 1]);
       const len = 2 + Math.PI * R, f = polyline(P);
       const bc = new Chain(mat, Array.from({ length: N }, (_, i) => f(i * len / (N - 1))), seed);
-      bc.bars.push(bar); bc.pin(0);
+      bc.addBar(bar); bc.pin(0);
       const [Tb, kb, bf, bfk] = pull(bc, N - 1, mat);
       const hc = new Chain(mat, Array.from({ length: N }, (_, i) => [0, 3.2 - i * len / (N - 1), 0]), seed);
       hc.pin(0);

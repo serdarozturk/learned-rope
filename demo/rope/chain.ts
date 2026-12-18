@@ -13,6 +13,7 @@ import { creepStep, stiffnessFactor } from '../../src/material/timeEffects';
 
 export const G = 9.81;
 export const weightSide = (kg: number) => Math.cbrt(kg / 7850);   // steel block side (m)
+const wrapPi = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));   // to [-pi, pi]
 
 /** Stiffness floor of a learned law (N per unit strain): the smallest secant of its first-loading
  * curve from the strain where the force reaches 0.1 % of the mbl up to 30 % of the mbl. The
@@ -92,6 +93,21 @@ export class Chain {
   nodeR: Float64Array;        // contact radius per node (rope radius, or the size of a weight)
   bars: { x: number; y: number; r: number; z0: number; z1: number; mu: number }[] = [];
 
+  // Segment geometry. A straight segment is its chord. A segment whose chord would cut through a
+  // bar is wrapped round it: its length is the shortest path from node k round the bar to node
+  // k+1 (tangent line, arc at rope-centre radius, tangent line; helical along the bar), so a bar
+  // thinner than a segment holds the rope without node contacts and without pushing the segment
+  // out, whose sudden lengthening snapped steel ropes at first touch (open item 15). At the onset
+  // the arc is 0 and the length equals the chord, so the constraint changes smoothly.
+  // nrm / nrmB: unit directions of the path at node k (from k) and at node k+1 (into k+1), the
+  // constraint gradients; equal to the chord direction for a straight segment.
+  // wrapSide: 0 straight, +-1 the sense the path runs round wrapBar (fixed while it is wrapped,
+  // so a segment pulled round the bar past 180 deg does not flip to the other side).
+  private nrmB: Float64Array;
+  wrapSide: Int8Array; wrapBar: Int16Array;
+  wrapAng: Float64Array;      // arc angle of each wrapped segment round its bar (rad)
+  wrapPhi: Float64Array;      // angle between its nodes round the bar (continued per substep)
+  private segLen: Float64Array;
   private nrm: Float64Array; private lam: Float64Array;
   private a: Float64Array; private b: Float64Array; private c: Float64Array; private r: Float64Array;
   private active: Uint8Array;
@@ -119,6 +135,9 @@ export class Chain {
     this.rateFactor = new Float64Array(m).fill(1); this.tExt = new Float64Array(m);
     this.legE0 = new Float64Array(m); this.legT0 = new Float64Array(m);
     this.nrm = new Float64Array(3 * m); this.lam = new Float64Array(m);
+    this.nrmB = new Float64Array(3 * m); this.segLen = new Float64Array(m);
+    this.wrapSide = new Int8Array(m); this.wrapBar = new Int16Array(m); this.wrapAng = new Float64Array(m);
+    this.wrapPhi = new Float64Array(m);
     this.a = new Float64Array(m); this.b = new Float64Array(m); this.c = new Float64Array(m); this.r = new Float64Array(m);
     this.active = new Uint8Array(m);
     this.gam = new Float64Array(m); this.kSec = new Float64Array(m);
@@ -191,6 +210,21 @@ export class Chain {
   }
 
   pin(i: number, on = true) { this.pinned[i] = on ? 1 : 0; this.updateMasses(); }
+  /** Add a bar along z. Segments whose chord already passes through it (a start shape laid round
+   * the bar with segments too long for its curvature) are wrapped at once, with their rest length
+   * taken along the wrapped path: else the path's extra length reads as strain at the first step
+   * (5 % for 3.25 cm segments round the 6 cm demo bar, past a steel rope's break strain). */
+  addBar(b: { x: number; y: number; r: number; z0: number; z1: number; mu: number }) {
+    this.bars.push(b);
+    this.p.set(this.x);
+    this.wraps();
+    for (let k = 0; k < this.n - 1; k++) {
+      if (this.wrapSide[k] === 0) continue;
+      const f = this.geom(k) / this.L0[k];
+      this.L0[k] *= f; this.k0[k] /= f; this.kSec[k] /= f;
+    }
+    this.updateMasses();
+  }
   // hang a steel block of `kg` on node i (contact radius = half its side)
   hang(i: number, kg: number) {
     if (kg > 0) this.extraMass.set(i, kg); else this.extraMass.delete(i);
@@ -232,6 +266,7 @@ export class Chain {
         w[this.held] = 1 / (me + kh);
       }
       this.lam.fill(0);
+      this.wraps();
       // contacts between the constraint passes, the rope constraints last: projecting contacts
       // after the solve leaves sub-mm length errors that a stiff (steel) rope reads as kN
       for (let it = 0; it < this.iterations; it++) {
@@ -244,21 +279,111 @@ export class Chain {
         this.handF = this.handStiffness * Math.hypot(a[0] - x[o], a[1] - x[o + 1], a[2] - x[o + 2]);
       }
       this.damp(h);
+      for (let k = 0; k < n - 1; k++) this.segLen[k] = this.geom(k);
       this.bend();
       this.updateTension(h);
     }
     if (hp) this.handFrom = [...this.heldTarget];
   }
 
+  // angle from node k to node k+1 round its bar in the wrap's sense, continued from wrapPhi
+  private rawPhi(k: number) {
+    const x = this.x, o = 3 * k, b = this.bars[this.wrapBar[k]];
+    const aP = Math.atan2(x[o + 1] - b.y, x[o] - b.x), aQ = Math.atan2(x[o + 4] - b.y, x[o + 3] - b.x);
+    const ref = this.wrapPhi[k];
+    return ref + wrapPi(this.wrapSide[k] * (aQ - aP) - ref);
+  }
+
+  // Length of segment k and its path directions (nrm, nrmB, wrapAng): see wrapSide.
+  private geom(k: number) {
+    const { x, nrm, nrmB } = this;
+    const o = 3 * k;
+    const s = this.wrapSide[k];
+    if (s !== 0) {
+      const b = this.bars[this.wrapBar[k]], R = b.r + this.radius;
+      const px = x[o] - b.x, py = x[o + 1] - b.y, qx = x[o + 3] - b.x, qy = x[o + 4] - b.y;
+      // the nodes are kept outside the bar by the node contacts; clamp the remainder
+      const dP = Math.max(Math.hypot(px, py), R * (1 + 1e-9)), dQ = Math.max(Math.hypot(qx, qy), R * (1 + 1e-9));
+      const aP = Math.atan2(py, px), aQ = Math.atan2(qy, qx);
+      // angle from node k to node k+1 round the bar in the wrap's sense, continued from the
+      // substep start (wrapPhi): with both nodes on the bar it closes to 0 when the segment
+      // leaves it, and taken modulo 2 pi it would jump to 2 pi there (a full turn of length)
+      const ref = this.wrapPhi[k];
+      const phi = ref + wrapPi(s * (aQ - aP) - ref);
+      const alP = Math.acos(R / dP), alQ = Math.acos(R / dQ);
+      const th = phi - alP - alQ;
+      if (th > 0) {
+        const tP = Math.sqrt(dP * dP - R * R), tQ = Math.sqrt(dQ * dQ - R * R);
+        // tangent points; the path directions there are the circle's tangents in the wrap's
+        // sense (not (T - P) / tP: a node resting on the bar has tP ~ 0 and that is 0 / 0)
+        const gP = aP + s * alP, gQ = aQ - s * alQ;
+        const ax = -s * Math.sin(gP), ay = s * Math.cos(gP);
+        const bx = -s * Math.sin(gQ), by = s * Math.cos(gQ);
+        const Lxy = tP + tQ + R * th, dz = x[o + 5] - x[o + 2], L = Math.hypot(Lxy, dz);
+        const f = Lxy / L;
+        nrm[o] = ax * f; nrm[o + 1] = ay * f; nrm[o + 2] = dz / L;
+        nrmB[o] = bx * f; nrmB[o + 1] = by * f; nrmB[o + 2] = dz / L;
+        this.wrapAng[k] = th;
+        return L;
+      }
+    }
+    const dx = x[o + 3] - x[o], dy = x[o + 4] - x[o + 1], dz = x[o + 5] - x[o + 2];
+    const len = Math.hypot(dx, dy, dz) || 1e-12;
+    nrm[o] = nrmB[o] = dx / len; nrm[o + 1] = nrmB[o + 1] = dy / len; nrm[o + 2] = nrmB[o + 2] = dz / len;
+    this.wrapAng[k] = 0;
+    return len;
+  }
+
+  // Start and end wraps, once per substep after the prediction. A straight segment wraps when its
+  // chord now passes closer to a bar's axis than bar + rope radius, or has crossed the axis since
+  // the substep start; the sense is the side the bar was on at the start. A wrapped segment
+  // straightens when its arc closes (geom gives no arc).
+  private wraps() {
+    const { x, p, wrapSide, wrapBar, broken } = this;
+    const m = this.n - 1;
+    for (let k = 0; k < m; k++) {
+      if (broken[k]) { wrapSide[k] = 0; continue; }
+      if (wrapSide[k] !== 0) {
+        this.wrapPhi[k] = this.rawPhi(k);
+        this.geom(k);
+        if (this.wrapAng[k] <= 0) wrapSide[k] = 0;
+        continue;
+      }
+      const o = 3 * k;
+      for (let j = 0; j < this.bars.length; j++) {
+        const b = this.bars[j], R = b.r + this.radius;
+        const zm = 0.5 * (x[o + 2] + x[o + 5]);
+        if (zm < b.z0 || zm > b.z1) continue;
+        // chord now: closest point to the axis (xy)
+        const ax = x[o] - b.x, ay = x[o + 1] - b.y, ex = x[o + 3] - x[o], ey = x[o + 4] - x[o + 1];
+        const ee = ex * ex + ey * ey;
+        if (ee < 1e-18) continue;
+        const t = -(ax * ex + ay * ey) / ee;
+        if (t <= 0 || t >= 1) continue;
+        const crossNow = ex * -ay - ey * -ax;   // (Q - P) x (O - P), z
+        const ox = p[o] - b.x, oy = p[o + 1] - b.y, fx = p[o + 3] - p[o], fy = p[o + 4] - p[o + 1];
+        const crossOld = fx * -oy - fy * -ox;
+        const dist = Math.abs(crossNow) / Math.sqrt(ee);
+        if (dist >= R && crossNow * crossOld >= 0) continue;
+        const side = crossOld !== 0 ? crossOld : crossNow;
+        wrapSide[k] = side < 0 ? -1 : 1; wrapBar[k] = j;
+        // at the onset the arc is short: the angle between the nodes lies in [0, 2 pi)
+        this.wrapPhi[k] = 0;
+        const phi0 = this.rawPhi(k);
+        this.wrapPhi[k] = phi0 - 2 * Math.PI * Math.floor(phi0 / (2 * Math.PI));
+        this.geom(k);
+        if (this.wrapAng[k] <= 0) wrapSide[k] = 0; else break;
+      }
+    }
+  }
+
   private solve(h: number, it = 0) {
-    const { x, p, w, L0, nrm, a, b, c, r, active, lam, mat, B, R, CP } = this;
+    const { x, p, w, L0, nrm, nrmB, a, b, c, r, active, lam, mat, B, R, CP } = this;
     const m = this.n - 1;
     const gam = this.gam;
     for (let k = 0; k < m; k++) {
       const o = 3 * k;
-      const dx = x[o + 3] - x[o], dy = x[o + 4] - x[o + 1], dz = x[o + 5] - x[o + 2];
-      const len = Math.hypot(dx, dy, dz) || 1e-12;
-      nrm[o] = dx / len; nrm[o + 1] = dy / len; nrm[o + 2] = dz / len;
+      const len = this.geom(k);
       const es = this.epsSet[k] + this.creep[k];
       const d = len / L0[k] - 1 - es;   // strain beyond the permanent set and the creep
       // XPBD multiplier is negative in tension (dC/dx of the far node points along +n).
@@ -287,15 +412,15 @@ export class Chain {
       // segment-scale modes of light segments, which then creep (delayed, spurious stretch)
       const tauK = Math.min(this.tau, 1 / Math.sqrt(kk * (w[k] + w[k + 1] + 1e-12)));
       const g = (gam[k] = tauK / h);
-      const rate = nrm[o] * (x[o + 3] - p[o + 3] - x[o] + p[o]) + nrm[o + 1] * (x[o + 4] - p[o + 4] - x[o + 1] + p[o + 1])
-        + nrm[o + 2] * (x[o + 5] - p[o + 5] - x[o + 2] + p[o + 2]);
+      const rate = nrmB[o] * (x[o + 3] - p[o + 3]) + nrmB[o + 1] * (x[o + 4] - p[o + 4]) + nrmB[o + 2] * (x[o + 5] - p[o + 5])
+        - nrm[o] * (x[o] - p[o]) - nrm[o + 1] * (x[o + 1] - p[o + 1]) - nrm[o + 2] * (x[o + 2] - p[o + 2]);
       B[k] = (1 + g) * (w[k] + w[k + 1]) + alpha;
       R[k] = -(len - L0[k] * (1 + es)) - alpha * lam[k] - g * rate;
     }
     // coupling of rows k and k+1 through node k+1 (row k is scaled by its own 1 + gamma)
     for (let k = 0; k + 1 < m; k++) {
       CP[k] = this.broken[k] || this.broken[k + 1] ? 0
-        : -w[k + 1] * (nrm[3 * k] * nrm[3 * k + 3] + nrm[3 * k + 1] * nrm[3 * k + 4] + nrm[3 * k + 2] * nrm[3 * k + 5]);
+        : -w[k + 1] * (nrmB[3 * k] * nrm[3 * k + 3] + nrmB[3 * k + 1] * nrm[3 * k + 4] + nrmB[3 * k + 2] * nrm[3 * k + 5]);
     }
     // Active-set loop: inactive rows release their multiplier (dl = -lam, i.e. lam -> 0) and
     // act on their neighbours through the shared node; a row whose solution would push
@@ -330,7 +455,7 @@ export class Chain {
       const o = 3 * k;
       for (let d = 0; d < 3; d++) {
         x[o + d] -= w[k] * nrm[o + d] * dl;
-        x[o + 3 + d] += w[k + 1] * nrm[o + d] * dl;
+        x[o + 3 + d] += w[k + 1] * nrmB[o + d] * dl;
       }
     }
   }
@@ -373,30 +498,30 @@ export class Chain {
 
   // Strength lost where the rope bends over a bar: segment k's strength is multiplied by the
   // material's bend efficiency at the bar's D/d (mat.bendEff), with the loss scaled by the wrap
-  // angle of the contact run it belongs to: the turning angles at the nodes of the run's
-  // segments, its two end nodes included (where the rope comes onto and leaves the bar).
-  // A segment is on a bar when its nearest point is within half a rope radius of the surface.
-  // The rope conforms to the bar, so the bar's diameter, not the discrete curvature of the
-  // chain, sets the bend: a bar thinner than a segment sits between two kinks of the chain.
+  // angle of the contact run it belongs to: the turning of the path at the nodes of the run's
+  // segments, its two end nodes included (where the rope comes onto and leaves the bar), plus
+  // the arcs of segments wrapped round the bar (geom). A segment is on a bar when it is wrapped
+  // round it or its nearest point is within half a rope radius of the surface. The rope conforms
+  // to the bar, so the bar's diameter, not the discrete curvature of the chain, sets the bend.
   // Only bars count; a sharp free bend at a weight or the hand is not a pin (open item 14).
   private bend() {
     const tab = this.mat.bendEff, bf = this.bendFactor;
     bf.fill(1);
     if (!tab || this.bars.length === 0) return;
-    const { x, n, barAt, ang, broken } = this;
+    const { x, n, barAt, ang, broken, nrm, nrmB } = this;
     const m = n - 1;
     for (let i = 0; i < n; i++) {
       ang[i] = 0;
       if (i === 0 || i === n - 1 || broken[i - 1] || broken[i]) continue;
-      const o = 3 * i;
-      const ax = x[o] - x[o - 3], ay = x[o + 1] - x[o - 2], az = x[o + 2] - x[o - 1];
-      const bx = x[o + 3] - x[o], by = x[o + 4] - x[o + 1], bz = x[o + 5] - x[o + 2];
-      const c = (ax * bx + ay * by + az * bz) / (Math.hypot(ax, ay, az) * Math.hypot(bx, by, bz) || 1);
+      // turning of the path at node i: into it along segment i-1, out of it along segment i
+      const a = 3 * (i - 1), b = 3 * i;
+      const c = nrmB[a] * nrm[b] + nrmB[a + 1] * nrm[b + 1] + nrmB[a + 2] * nrm[b + 2];
       ang[i] = Math.acos(Math.min(1, Math.max(-1, c)));
     }
     for (let k = 0; k < m; k++) {
       barAt[k] = -1;
       if (broken[k]) continue;
+      if (this.wrapSide[k] !== 0 && this.wrapAng[k] > 0) { barAt[k] = this.wrapBar[k]; continue; }
       const oi = 3 * k, oj = oi + 3;
       for (let j = 0; j < this.bars.length; j++) {
         const b = this.bars[j];
@@ -415,6 +540,7 @@ export class Chain {
       while (k1 + 1 < m && barAt[k1 + 1] === j) k1++;
       let wrap = 0;
       for (let i = k0; i <= k1 + 1; i++) wrap += ang[i];
+      for (let k = k0; k <= k1; k++) wrap += this.wrapAng[k];   // arcs of wrapped segments
       // The efficiency is relative to the straight rope's break load, the expected weakest of
       // all m segments; the few segments on the bar are on average stronger by (m / run)^(1/M)
       // (weakest link), which would let a rope over a bar hold ~25 % more than the reference
@@ -463,7 +589,7 @@ export class Chain {
     for (let k = 0; k < m; k++) {
       if (this.broken[k]) { this.tension[k] = 0; continue; }
       const T = Math.max(0, -this.lam[k] / (h * h));
-      let eps = this.dist(k, k + 1) / this.L0[k] - 1 - this.creep[k];   // the strain the law sees
+      let eps = this.segLen[k] / this.L0[k] - 1 - this.creep[k];   // the strain the law sees
       if (this.mat.branch) {
         // Learned law (~10 us per call): one evaluation per segment and substep. It gives the
         // secant stiffness for the next substep's solve and, past the largest strain so far,
@@ -534,7 +660,7 @@ export class Chain {
 
   ropeLength() {
     let L = 0;
-    for (let k = 0; k < this.n - 1; k++) L += this.dist(k, k + 1);
+    for (let k = 0; k < this.n - 1; k++) L += this.geom(k);
     return L;
   }
 }

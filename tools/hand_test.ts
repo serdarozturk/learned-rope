@@ -49,7 +49,7 @@ function build(mat: RopeMaterial, scn: string): [Chain, number] {
   const c = new Chain(mat, pts, 3);
   if (scn === 'hang') c.pin(0);
   if (scn === 'span') { c.pin(0); c.pin(N - 1); }
-  if (scn === 'bar') { c.bars.push(BAR); c.pin(0); }
+  if (scn === 'bar') { c.addBar(BAR); c.pin(0); }
   return [c, scn === 'hang' ? N - 1 : scn === 'span' ? 40 : scn === 'bar' ? N - 1 : -1];
 }
 

@@ -217,8 +217,10 @@ result.hand = handRes;
 // D/d 4 and 8, 5 mm steel at D/d 8 and 16), the block rising from 1.5 % to 1.3 MBL over 12 s;
 // break load, segment and strength factor ----
 const barRes: Record<string, unknown> = {};
-const BN = 161;
-for (const [key, Dd] of [['nylon_learned', 4], ['nylon_learned', 8], ['steel_learned', 8], ['steel_learned', 16]] as const) {
+// 161 nodes (12.5 mm segments) as tools/bar_test.ts; 81 nodes (25 mm) for thin bars, which the
+// chain holds with segments wrapped round them
+for (const [key, Dd, BN] of [['nylon_learned', 4, 161], ['nylon_learned', 8, 161], ['steel_learned', 8, 161], ['steel_learned', 16, 161],
+  ['nylon_learned', 2, 81], ['steel_learned', 2, 81], ['steel_learned', 4, 81]] as const) {
   const mat = mats.find((m) => m.key === key)!;
   const rr = mat.diameter / 2, bar = { x: 0, y: 2.6, r: Dd * rr, z0: -0.6, z1: 0.6, mu: 0 };
   const R = bar.r + rr + 0.001, P: number[][] = [[-R, 1.6], [-R, bar.y]];
@@ -235,7 +237,7 @@ for (const [key, Dd] of [['nylon_learned', 4], ['nylon_learned', 8], ['steel_lea
   };
   const mk = () => {
     const c = new Chain(mat, Array.from({ length: BN }, (_, i) => at(i * len / (BN - 1))), 1);
-    c.bars.push(bar); c.pin(0);
+    c.addBar(bar); c.pin(0);
     return c;
   };
   const cpu = mk();
@@ -256,8 +258,8 @@ for (const [key, Dd] of [['nylon_learned', 4], ['nylon_learned', 8], ['steel_lea
     if (cpu.brokeAt < 0) minBf[0] = Math.min(minBf[0], ...cpu.bendFactor);
     if (cpu.brokeAt >= 0 && gSeg >= 0) break;
   }
-  barRes[`${key}_${Dd}`] = { cpu: [cpu.peakBeforeBreak, cpu.brokeAt, minBf[0]], gpu: [gBreak, gSeg, minBf[1]] };
-  log(`${key} over a bar D/d ${Dd}: break CPU ${(cpu.peakBeforeBreak / 1e3).toFixed(2)} kN at seg ${cpu.brokeAt}, GPU ${(gBreak / 1e3).toFixed(2)} kN at seg ${gSeg} (bend factor ${gBf.toFixed(2)}); ` +
+  barRes[`${key}_${Dd}_${BN}`] = { cpu: [cpu.peakBeforeBreak, cpu.brokeAt, minBf[0]], gpu: [gBreak, gSeg, minBf[1]] };
+  log(`${key} over a bar D/d ${Dd} (${BN} nodes): break CPU ${(cpu.peakBeforeBreak / 1e3).toFixed(2)} kN at seg ${cpu.brokeAt}, GPU ${(gBreak / 1e3).toFixed(2)} kN at seg ${gSeg} (bend factor ${gBf.toFixed(2)}); ` +
     `smallest strength factor on the bar CPU ${minBf[0].toFixed(3)} / GPU ${minBf[1].toFixed(3)}; MBL ${(mat.mbl / 1e3).toFixed(2)} kN`);
   g.destroy();
 }

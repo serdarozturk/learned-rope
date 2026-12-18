@@ -51,6 +51,9 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   // longer anchor side pulled the rope over the bar while the weight was still ramping in,
   // and the weight then fell back and was caught by the rope (a real, but unwanted, shock load
   // that snaps a steel rope: a stiff rope arresting a falling mass sees many times its weight).
+  // bar diameters to pick: thin ones (a carabiner) are thinner than a segment; the chain wraps
+  // those segments round the bar (Chain.wrapSide)
+  const BAR_DIAMETERS: [number, string][] = [[0.06, 'çubuk 6 cm'], [0.02, 'çubuk 2 cm'], [0.01, 'karabina 1 cm']];
   const BAR = { x: 0, y: 2.4, r: 0.03, z0: -0.6, z1: 0.6, mu: 0.25 };
   const ANCHOR = [-0.8, 2.0];
   const BAR_LENGTH = 2.6;
@@ -80,7 +83,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   scene.add(grabMark);
 
   ui.innerHTML = `
-    <div class="row"><select id="mat"></select><select id="scn"></select><button id="reset">Sıfırla</button>
+    <div class="row"><select id="mat"></select><select id="scn"></select><select id="barD"></select><button id="reset">Sıfırla</button>
       <label id="gpuRow" title="öğrenilmiş malzemeler ekran kartında"><input id="gpu" type="checkbox" checked> GPU</label></div>
     <div class="row"><span style="width:62px">Ağırlık</span>
       <input id="kg" type="range" min="0" max="100" value="30" style="flex:1"><span id="kgv" style="width:70px;text-align:right"></span></div>
@@ -102,6 +105,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   if (!gpuCtx) ui.querySelector<HTMLElement>('#gpuRow')!.style.display = 'none';
   for (const m of ALL) matSel.add(new Option(m.label, m.key));
   for (const [k, l] of SCENARIOS) scnSel.add(new Option(l, k));
+  const barSel = ui.querySelector<HTMLSelectElement>('#barD')!;
+  for (const [d, l] of BAR_DIAMETERS) barSel.add(new Option(l, String(d)));
 
   // weight slider: quadratic 0 .. 2500 kg
   const sliderKg = () => Math.round(2500 * (Number(kgIn.value) / 100) ** 2);
@@ -113,6 +118,9 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     scenario = scnSel.value as Scenario;
     const pts: number[][] = [];
     ropeLen = scenario === 'bar' ? BAR_LENGTH : LENGTH;
+    BAR.r = Number(barSel.value) / 2;
+    bar.scale.set(BAR.r / 0.03, 1, BAR.r / 0.03);
+    barSel.style.display = scenario === 'bar' ? '' : 'none';
     const dl = ropeLen / (N - 1);
     const rr = mat.diameter / 2;
     const overBar = polyline([[ANCHOR[0] + 0.045, ANCHOR[1]], [BAR.x - 0.01, BAR.y + BAR.r + rr],
@@ -133,7 +141,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     const cpu = new Chain(mat, pts, seed++);
     if (scenario === 'hang') cpu.pin(0);
     if (scenario === 'span') { cpu.pin(0); cpu.pin(N - 1); }
-    if (scenario === 'bar') { cpu.bars.push(BAR); cpu.pin(0); }
+    if (scenario === 'bar') { cpu.addBar(BAR); cpu.pin(0); }
     if (chain instanceof GpuChain) chain.destroy();
     chain = gpuCtx && gpuIn.checked && mat.branch ? new GpuChain(gpuCtx, cpu) : cpu;
     weightNode = scenario === 'hang' ? N - 1 : scenario === 'span' ? (N - 1) / 2 : scenario === 'bar' ? N - 1 : -1;
@@ -163,7 +171,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     };
   }
 
-  matSel.onchange = scnSel.onchange = gpuIn.onchange = () => build();
+  matSel.onchange = scnSel.onchange = gpuIn.onchange = barSel.onchange = () => build();
   ui.querySelector<HTMLButtonElement>('#reset')!.onclick = () => build();
   matSel.value = 'nylon';
   build();

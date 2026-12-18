@@ -22,7 +22,7 @@ import type { RopeNet } from '../material/ropeNet';
 import { NET_OUT, RopeNetGPU } from './ropeNetGPU';
 
 export const CHAIN_MAX_NODES = 256;
-const SEG_FLOATS = 32 + 66;
+const SEG_FLOATS = 36 + 66;
 const NODE_FLOATS = 12;
 const ROPE_WORDS = 20;
 const NF = 48, NU = 16, NIN = 23;
@@ -48,6 +48,8 @@ struct Seg {
   uSpan: f32, rate: f32, aE: f32, aF: f32,       // anchoring of the unloading table (see
   aDa: f32, aD1: f32, aPend: f32, bend: f32,    // demo/rope/learned.ts): strain, force, offsets;
                                                 // bend: strength factor over a bar (Chain.bend)
+  wSide: f32, wBar: f32, wPhi: f32, wAng: f32,  // wrap round a bar (Chain.wrapSide): sense, bar,
+                                                // angle between the nodes, arc
   tab: array<f32, 66>,   // [0, 49) first loading, [49, 66) unloading
 }
 @group(0) @binding(5) var<uniform> cst: array<vec4f, 64>;
@@ -80,7 +82,9 @@ struct Items { count: atomic<u32>, valid: atomic<u32>, p1: u32, p2: u32, info: a
 // of a few metres, so x += v h lost it and the velocity (x - p) / h came out without gravity
 var<workgroup> sd: array<f32, ${3 * 256}>;
 var<workgroup> sp: array<f32, ${3 * 256}>;
-var<workgroup> sn: array<f32, ${3 * 256}>;
+var<workgroup> sn: array<f32, ${3 * 256}>;    // path direction of each segment at its first node
+var<workgroup> snB: array<f32, ${3 * 256}>;   // and at its second (differ when wrapped round a bar)
+var<workgroup> sArc: array<f32, 256>;         // arc of each wrapped segment
 var<workgroup> sw: array<f32, 256>;
 var<workgroup> sA: array<f32, 256>;
 var<workgroup> sB: array<f32, 256>;
@@ -104,6 +108,45 @@ fn putd(i: u32, v: vec3f) { sd[3u * i] = v.x; sd[3u * i + 1u] = v.y; sd[3u * i +
 fn segVec(k: u32) -> vec3f { return (gp(k + 1u) - gp(k)) + (gd(k + 1u) - gd(k)); }
 fn putp(i: u32, v: vec3f) { sp[3u * i] = v.x; sp[3u * i + 1u] = v.y; sp[3u * i + 2u] = v.z; }
 fn putn(k: u32, v: vec3f) { sn[3u * k] = v.x; sn[3u * k + 1u] = v.y; sn[3u * k + 2u] = v.z; }
+fn gnB(k: u32) -> vec3f { return vec3f(snB[3u * k], snB[3u * k + 1u], snB[3u * k + 2u]); }
+fn putnB(k: u32, v: vec3f) { snB[3u * k] = v.x; snB[3u * k + 1u] = v.y; snB[3u * k + 2u] = v.z; }
+
+// ---- segments wrapped round bars (Chain.geom, Chain.wraps) ----
+fn wrapPi(a: f32) -> f32 { return a - 6.2831853 * round(a / 6.2831853); }
+fn barC(b: u32) -> vec2f { let o = ${C.bars}u + 8u * b; return vec2f(C(o), C(o + 1u)); }
+fn barRc(b: u32) -> f32 { return C(${C.bars}u + 8u * b + 2u) + 0.5 * C(${C.diam}u); }   // rope-centre radius
+// node i relative to the axis of bar b (differences first: float32 keeps the displacement)
+fn relBar(i: u32, b: u32) -> vec2f { return (gp(i).xy - barC(b)) + gd(i).xy; }
+// angle from node t to node t+1 round bar b in sense s, continued from ref
+fn rawPhi(t: u32, s: f32, b: u32, ph0: f32) -> f32 {
+  let p = relBar(t, b); let q = relBar(t + 1u, b);
+  return ph0 + wrapPi(s * (atan2(q.y, q.x) - atan2(p.y, p.x)) - ph0);
+}
+// length and arc of segment t (sense s round bar b, 0: straight); writes its path directions
+fn geom(t: u32, s: f32, b: u32, ph0: f32) -> vec2f {
+  if (s != 0.0) {
+    let R = barRc(b);
+    let p = relBar(t, b); let q = relBar(t + 1u, b);
+    let dP = max(length(p), R * (1.0 + 1e-6)); let dQ = max(length(q), R * (1.0 + 1e-6));
+    let aP = atan2(p.y, p.x); let aQ = atan2(q.y, q.x);
+    let phi = ph0 + wrapPi(s * (aQ - aP) - ph0);
+    let alP = acos(min(R / dP, 1.0)); let alQ = acos(min(R / dQ, 1.0));
+    let th = phi - alP - alQ;
+    if (th > 0.0) {
+      let tP = sqrt(max(dP * dP - R * R, 0.0)); let tQ = sqrt(max(dQ * dQ - R * R, 0.0));
+      let gP = aP + s * alP; let gQ = aQ - s * alQ;
+      let lxy = tP + tQ + R * th;
+      let dz = (gp(t + 1u).z - gp(t).z) + (gd(t + 1u).z - gd(t).z);
+      let L = sqrt(lxy * lxy + dz * dz); let f = lxy / L;
+      putn(t, vec3f(-s * sin(gP) * f, s * cos(gP) * f, dz / L));
+      putnB(t, vec3f(-s * sin(gQ) * f, s * cos(gQ) * f, dz / L));
+      return vec2f(L, th);
+    }
+  }
+  let dx = segVec(t); let len = max(length(dx), 1e-12);
+  putn(t, dx / len); putnB(t, dx / len);
+  return vec2f(len, 0.0);
+}
 
 // chain's set strain at the largest strain em (zero-force point of the unloading branch)
 fn setStrain(em: f32) -> f32 {
@@ -282,11 +325,42 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
   }
   workgroupBarrier();
 
+  // ---- wraps round bars: start and end (Chain.wraps) ----
+  let nBars = u32(C(${C.nBars}u));
+  var wSide = 0.0; var wBar = 0u; var wPhi = 0.0;
+  if (isSeg && sbrk[t] < 0.5 && nBars > 0u) {
+    wSide = segs[gk].wSide; wBar = u32(segs[gk].wBar); wPhi = segs[gk].wPhi;
+    if (wSide != 0.0) {
+      wPhi = rawPhi(t, wSide, wBar, wPhi);
+      if (geom(t, wSide, wBar, wPhi).y <= 0.0) { wSide = 0.0; }
+    } else {
+      let e = segVec(t).xy; let ee = dot(e, e);
+      let e0 = (gp(t + 1u) - gp(t)).xy;
+      let zm = gp(t).z + gd(t).z + 0.5 * segVec(t).z;
+      for (var b = 0u; b < nBars && ee > 1e-18; b++) {
+        let o = ${C.bars}u + 8u * b;
+        if (zm < C(o + 3u) || zm > C(o + 4u)) { continue; }
+        let a = relBar(t, b);
+        let u = -dot(a, e) / ee;
+        if (u <= 0.0 || u >= 1.0) { continue; }
+        let crossNow = e.x * -a.y - e.y * -a.x;
+        let a0 = gp(t).xy - barC(b);
+        let crossOld = e0.x * -a0.y - e0.y * -a0.x;
+        if (abs(crossNow) / sqrt(ee) >= barRc(b) && crossNow * crossOld >= 0.0) { continue; }
+        let side = select(crossNow, crossOld, crossOld != 0.0);
+        wSide = select(1.0, -1.0, side < 0.0); wBar = b;
+        let ph = rawPhi(t, wSide, b, 0.0);
+        wPhi = ph - 6.2831853 * floor(ph / 6.2831853);
+        if (geom(t, wSide, b, wPhi).y <= 0.0) { wSide = 0.0; } else { break; }
+      }
+    }
+    segs[gk].wSide = wSide; segs[gk].wBar = f32(wBar); segs[gk].wPhi = wPhi;
+  }
+
   // ---- constraints ----
   var lam = 0.0;
   var kk = 1.0; var gam = 0.0;
   let iters = u32(C(${C.iterations}u));
-  let nBars = u32(C(${C.nBars}u));
   for (var it = 0u; it < iters; it++) {
     if (it > 0u && isNode && w > 0.0) {   // ground and bars
       var dd = gd(t); let pi = gp(t); let nr = q.z;
@@ -311,10 +385,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     // rows: B, R, gamma; normals
     var act = false; var Bk = 1.0; var Rk = 0.0;
     if (isSeg) {
-      let dx = segVec(t);
-      let len = max(length(dx), 1e-12);
-      let nrm = dx / len;
-      putn(t, nrm);
+      let len = geom(t, wSide, wBar, wPhi).x;
       let es = segs[gk].epsSet + segs[gk].creep;
       let L0 = segs[gk].L0;
       let d = len / L0 - 1.0 - es;
@@ -329,7 +400,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
         let alpha = 1.0 / (kk * h * h);
         let tauK = min(C(${C.tau}u), 1.0 / sqrt(kk * (sw[t] + sw[t + 1u] + 1e-12)));
         gam = tauK / h;
-        let rate = dot(nrm, gd(t + 1u) - gd(t));
+        let rate = dot(gnB(t), gd(t + 1u)) - dot(gn(t), gd(t));
         Bk = (1.0 + gam) * (sw[t] + sw[t + 1u]) + alpha;
         Rk = -(len - L0 * (1.0 + es)) - alpha * lam - gam * rate;
       }
@@ -337,7 +408,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     workgroupBarrier();
     if (isSeg) {
       sCP[t] = 0.0;
-      if (t + 1u < m && sbrk[t] < 0.5 && sbrk[t + 1u] < 0.5) { sCP[t] = -sw[t + 1u] * dot(gn(t), gn(t + 1u)); }
+      if (t + 1u < m && sbrk[t] < 0.5 && sbrk[t + 1u] < 0.5) { sCP[t] = -sw[t + 1u] * dot(gnB(t), gn(t + 1u)); }
     }
     workgroupBarrier();
 
@@ -388,7 +459,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     if (isNode && w > 0.0) {
       var dd = gd(t);
       if (t < m) { dd -= w * gn(t) * sdl[t]; }
-      if (t > 0u) { dd += w * gn(t - 1u) * sdl[t - 1u]; }
+      if (t > 0u) { dd += w * gnB(t - 1u) * sdl[t - 1u]; }
       putd(t, dd);
     }
     workgroupBarrier();
@@ -403,20 +474,29 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     nodes[gi].q = q;
   }
 
+  // ---- final geometry: lengths, path directions, arcs ----
+  var segLen = 1.0;
+  if (isSeg) {
+    let fg = geom(t, wSide, wBar, wPhi);
+    segLen = fg.x; sArc[t] = fg.y;
+  }
+  workgroupBarrier();
+
   // ---- strength factors over bars (Chain.bend) ----
   var bf = 1.0;
   if (C(${C.bendOn}u) > 0.5 && nBars > 0u) {
     if (isNode) {
       var an = 0.0;
       if (t > 0u && t < m && sbrk[t - 1u] < 0.5 && sbrk[t] < 0.5) {
-        let a = segVec(t - 1u); let b = segVec(t);
-        an = acos(clamp(dot(a, b) / max(length(a) * length(b), 1e-20), -1.0, 1.0));
+        // turning of the path at node t: in along segment t-1, out along segment t
+        an = acos(clamp(dot(gnB(t - 1u), gn(t)), -1.0, 1.0));
       }
       sAng[t] = an;
     }
     if (isSeg) {
       var ba = -1;
-      if (sbrk[t] < 0.5) {
+      if (sbrk[t] < 0.5 && wSide != 0.0 && sArc[t] > 0.0) { ba = i32(wBar); }
+      else if (sbrk[t] < 0.5) {
         let pi = gp(t) + gd(t); let e = segVec(t);
         let ee = dot(e.xy, e.xy);
         for (var b = 0u; b < nBars; b++) {
@@ -438,6 +518,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       while (k1 + 1u < m && k1 - t < 64u && sBar[k1 + 1u] == j) { k1 += 1u; }
       var wrap = 0.0;
       for (var i = k0; i <= k1 + 1u; i++) { wrap += sAng[i]; }
+      for (var i = k0; i <= k1; i++) { wrap += sArc[i]; }
       let e = bendEff(2.0 * C(${C.bars}u + 8u * u32(j) + 2u) / C(${C.diam}u), wrap);
       let size = pow(f32(k1 - k0 + 1u) / f32(m), min(1.0, wrap / 3.14159265) / C(${C.weibullM}u));
       bf = e * size;
@@ -450,7 +531,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     var T = 0.0;
     if (sg.broken < 0.5) {
       T = max(0.0, -lam / (h * h));
-      var eps = length(segVec(t)) / sg.L0 - 1.0 - sg.creep;
+      var eps = segLen / sg.L0 - 1.0 - sg.creep;
       let es = sg.epsSet;
       var Fl = 0.0;
       if (eps > es) { Fl = lawTension(gk, eps); }
@@ -496,6 +577,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       }
       // breaks after ~3 substeps of overload
       sg.bend = bf;
+      sg.wAng = sArc[t];
       sg.over = select(0.0, sg.over + 1.0, T > sg.strength * bf);
       if (sg.over >= 3.0) { sg.broken = 1.0; }
 
@@ -655,9 +737,11 @@ export class ChainGPU {
         const k0 = k1 / cpu.L0[k];
         // L0 epsMax epsSet fMax kSec k0 epsF epsExt tExt dir epsRev legE0 legT0 rateF creep tension
         // strength broken over firstKey uEm uEr uDir uLo uSpan rate aE aF aDa aD1 aPend bend
+        // wSide wBar wPhi wAng
         segData.set([cpu.L0[k], 0, 0, 0, k0, k0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0,
-          cpu.strength[k], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], o);
-        segData.set(first, o + 32);
+          cpu.strength[k], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+          cpu.wrapSide[k], cpu.wrapBar[k], cpu.wrapPhi[k], cpu.wrapAng[k]], o);
+        segData.set(first, o + 36);
       }
     }
     const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
@@ -679,7 +763,19 @@ export class ChainGPU {
     for (let r = 0; r < R; r++) ri[r * ROPE_WORDS + 1] = -1;   // nobody holds the rope
     device.queue.writeBuffer(this.bufs.ropes, 0, this.ropeCtrl);
 
-    const mod = (code: string) => device.createShaderModule({ code });
+    const mod = (code: string) => {
+      const m = device.createShaderModule({ code });
+      // a shader error otherwise only shows as zeros from an invalid pipeline
+      void m.getCompilationInfo().then((ci) => {
+        for (const msg of ci.messages) {
+          if (msg.type !== 'error') continue;
+          const line = `chainGPU WGSL ${msg.lineNum}:${msg.linePos}: ${msg.message} | ${code.split('\n')[msg.lineNum - 1]?.trim()}`;
+          console.error(line);
+          ((globalThis as unknown as { chainGpuErrors?: string[] }).chainGpuErrors ??= []).push(line);
+        }
+      });
+      return m;
+    };
     this.pipes = {
       step: device.createComputePipeline({ layout: 'auto', compute: { module: mod(WGSL_STEP.replace(/CAPu/g, `${this.cap}u`)), entryPoint: 'stepMain' } }),
       args: device.createComputePipeline({ layout: 'auto', compute: { module: mod(WGSL_ARGS.replace(/BATCHu/g, `${net.batch}u`).replace(/CAPu/g, `${this.cap}u`)), entryPoint: 'main' } }),

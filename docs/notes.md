@@ -938,6 +938,7 @@ So the chain does not run the network for breaks. It uses the reference sweep it
   stretch as kN. So the demo bar (6 cm) is about two of its 3.25 cm segments, and the bar tests
   use 161-node chains (12.5 mm segments) with bars of about two segments or more. A thinner bar
   needs shorter segments (or segment contacts that do not shock a stiff rope: open item 15).
+  Superseded by wrapped segments ("Thin bars: segments wrapped round the bar").
 
 **Check** (`tools/bar_test.ts`, 161 nodes, U over a frictionless bar, one leg pinned, the block
 on the other rising from 1.5 % to 1.3 x MBL over 12 s; break load / MBL, mean of 12 seeds;
@@ -1057,6 +1058,56 @@ Two chain bugs showed up on the way, both independent of the model version:
   as 0 (300 kg settled at 25 % strain with large swings, bar breaks at 1.2-1.3 x the MBL). It is
   now found walking down from em to the first zero force.
 
+### Thin bars: segments wrapped round the bar (2026-12-18)
+
+Node contacts could not hold a bar thinner than about two segments (open item 15). Instead of
+contacts along the segment, a segment whose chord would cut a bar now takes the shortest path
+round it: tangent line, arc at the rope-centre radius R = bar radius + rope radius, tangent line,
+helical along the bar (L = hypot(in-plane length, dz)). Its length is that path; the constraint
+gradient is the path's direction at each end (two directions per segment instead of one), so the
+direct chain solve, the rate term and the coupling to the neighbours carry over with nrm at the
+first node and nrmB at the second.
+
+- A straight segment wraps when its chord passes within R of the axis, or the bar's side of the
+  chord flipped in the substep (a fast segment crossing it). The sense is the side it came from
+  and stays while wrapped; the angle between the nodes round the bar is continued from substep to
+  substep (taken mod 2 pi it jumped by 2 pi when a node rested on the bar). It unwraps when the arc
+  closes.
+- Path directions are the analytic circle tangents at the tangent points: (T - P) / |T - P|
+  is 0 / 0 for a node on the surface and blew up a leg to 2x its length.
+- `addBar` sets the rest length of a segment that starts wrapped to its path length (a chord
+  through the bar read as a 5 % strain at the first step).
+- The bend run of a wrapped segment is its bar; the run's wrap adds the segment arcs to the node
+  turning angles (now from the path directions).
+- The arc is frictionless; the node contacts keep their friction. Capstan friction on a thin bar
+  is not modelled yet (both sides of the demo carabiner carry the same tension).
+
+**Check**, `tools/bar_test.ts`, 81 nodes (25 mm segments), 6 seeds, break / straight break against
+the fibre table:
+
+| Rope | D/d | Bar | Chain | Table |
+|---|---|---|---|---|
+| Nylon 6 mm | 1 / 2 / 4 / 8 | 6 / 12 / 24 / 48 mm | 0.43 / 0.62 / 0.79 / 0.92 | 0.41 / 0.62 / 0.77 / 0.91 |
+| Polyester 8 mm | 1 / 2 / 4 / 8 | 8 / 16 / 32 / 64 mm | 0.65 / 0.67 / 0.76 / 0.91 | 0.62 / 0.62 / 0.74 / 0.90 |
+| Steel 5 mm | 2 / 4 / 8 / 16 | 10 / 20 / 40 / 80 mm | 0.67 / 0.65 / 0.78 / 0.91 | 0.63 / 0.63 / 0.75 / 0.87 |
+
+- Every bar is held now, down to a quarter of a segment. The chain runs 0-5 % above the table
+  (polyester D/d 2: 8 %), inside the 6-seed scatter.
+- 161-node set (earlier table): nylon 0.73 / 0.88, polyester 0.79 / 0.95, steel 0.78 / 0.90 (were
+  0.76 / 0.87, 0.79 / 0.93, 0.77 / 0.89).
+- Unchanged: drops (5.97 / 9.13 / 10.38 kN), settle (steel 1000 kg 9.80-9.82 kN, nylon and
+  polyester 300 kg 2.86-3.06 kN).
+- Hand test, 225 kg, 6 cm / 2 cm / 1 cm bar, all four ropes: no break, peak at most 2.96 kN.
+- GPU (`gpu-check.html`): same break segment as the CPU in every bar case, loads within 1.3 %
+  (nylon D/d 2 6.05 / 6.02 kN, steel D/d 2 14.74 / 14.73, D/d 4 14.47 / 14.44); drops, settle and
+  hand traces identical. Speed 1 / 64 / 1024 ropes 4.4 / 13.3 / 108 ms per frame (no bars in that
+  test; earlier runs 2.2-7.4 / 7.8-11 / 76-104 ms).
+- Demo: bar diameter 6 cm / 2 cm / 1 cm (carabiner). Steel over the carabiner, weight raised step
+  by step: break at 18.7 kN against the expected 17.5 kN (D/d 2, 118 deg wrap). Nylon stretches
+  12 % and the block reaches the ground before it breaks.
+- WGSL: `ref` is a reserved word; the shader failed to compile and the chain read zeros. The
+  chain kernel now reports compilation errors to the console.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -1103,10 +1154,10 @@ Two chain bugs showed up on the way, both independent of the model version:
 14. Bend loss against the wrap angle: the chain scales the 180 deg loss linearly with the wrap.
     A fibre-level sweep at 30 / 60 / 90 deg wraps would settle it; free sharp bends (at a weight
     hook, a knot, the hand) carry no loss yet.
-15. Thin bars in the chain: node contacts resolve a bar of about two segments or more (demo:
-    6 cm). Thinner bars (a carabiner, an edge) need contacts along the segments that do not
-    snap a stiff rope at first touch (the attempts are in "Breaks over a bar"). The WebGPU rod
-    solver with capsule contacts is the likely place.
+15. Thin bars: segments now wrap round them ("Thin bars: segments wrapped round the bar"), but
+    the arc is frictionless, so a thin bar has no capstan ratio between its sides. Friction on
+    the arc (tension drop e^(mu theta) along the wrapped segment) is the next step there. A sharp
+    edge (radius near zero) is untested.
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 
