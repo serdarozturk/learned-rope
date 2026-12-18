@@ -3,6 +3,10 @@
 // speed. Results go to the page and to window.gpuCheck.
 import { loadRopeModel } from '../src/material/ropeNet';
 import { NET_OUT, RopeNetGPU } from '../src/gpu/ropeNetGPU';
+import { ChainGPU } from '../src/gpu/chainGPU';
+import { Chain, G } from './rope/chain';
+import type { RopeMaterial } from './rope/materials';
+import { loadLearnedMaterials } from './rope/learned';
 
 const out = document.getElementById('out')!;
 const lines: string[] = [];
@@ -95,5 +99,81 @@ for (const n of [1360, 16384, 65536]) {
 }
 result.timing = timing;
 result.batch = gpu.batch;
+
+// ---- the chain: drop test on the CPU (demo/rope/chain.ts) and on the GPU ----
+const mats = await loadLearnedMaterials();
+const ROPE: Record<string, string> = { nylon_learned: 'rope3', polyester_learned: 'braid', steel_learned: 'steel', shockcord_learned: 'elastic' };
+
+function dropChain(mat: RopeMaterial, kg: number, fall: number, L: number) {
+  const N = 81, top = 4;   // the weight stays off the ground
+  const pts = Array.from({ length: N }, (_, i) => [0, top - (L * i) / (N - 1), 0]);
+  const chain = new Chain(mat, pts, 7);
+  chain.pin(0);
+  chain.hang(N - 1, kg);
+  chain.groundFriction = 0;
+  for (let k = 0; k < N - 1; k++) chain.strength[k] = Infinity;
+  const v0 = Math.sqrt(2 * G * fall);
+  for (let i = 0; i < N; i++) chain.v[3 * i + 1] = -v0 * (i / (N - 1));
+  return chain;
+}
+
+interface Trace { peak: number; tPeak: number; yMax: number; rebound: number; T: number[] }
+function summarize(T: number[], y: number[], dt: number): Trace {
+  let peak = 0, tPeak = 0, yMax = 0, rebound = 0, past = false;
+  for (let s = 0; s < T.length; s++) {
+    if (T[s] > peak) { peak = T[s]; tPeak = (s + 1) * dt; }
+    if (y[s] > yMax) yMax = y[s];
+    if (y[s] < yMax - 1e-4) past = true;
+    if (past) rebound = Math.max(rebound, yMax - y[s]);
+  }
+  return { peak, tPeak, yMax, rebound, T };
+}
+
+const dt = 1 / 600, steps = 900;
+const chainRes: Record<string, unknown> = {};
+for (const [key, kg, fall] of [['nylon_learned', 80, 1.3], ['steel_learned', 80, 0.05], ['polyester_learned', 80, 1.3]] as const) {
+  const mat = mats.find((m) => m.key === key)!;
+  const cpu = dropChain(mat, kg, fall, 2.6);
+  const N = cpu.n;
+  const gpuChain = new ChainGPU(device, gpu, dropChain(mat, kg, fall, 2.6), model.nets[ROPE[key]], {
+    ropes: 1, netKey: ROPE[key], family: model.index.families.indexOf(ROPE[key]),
+  });
+  const y0 = cpu.x[3 * (N - 1) + 1];
+  const Tc: number[] = [], yc: number[] = [], Tg: number[] = [], yg: number[] = [];
+  const t0 = performance.now();
+  for (let s = 0; s < steps; s++) { cpu.step(dt); Tc.push(cpu.tension[0]); yc.push(y0 - cpu.x[3 * (N - 1) + 1]); }
+  const tCpu = performance.now() - t0;
+  let items = 0;
+  for (let s = 0; s < steps; s++) {
+    gpuChain.step(dt);
+    const r = await gpuChain.read();
+    Tg.push(r.tension[0]); yg.push(y0 - r.x[3 * (N - 1) + 1]);
+    items = r.itemsTotal;
+  }
+  const a = summarize(Tc, yc, dt), b = summarize(Tg, yg, dt);
+  let dT = 0;
+  for (let s = 0; s < steps; s++) dT = Math.max(dT, Math.abs(Tc[s] - Tg[s]));
+  const series = Array.from({ length: steps / 6 }, (_, i) => [((i * 6 + 1) * dt * 1e3).toFixed(0), (Tc[i * 6] / 1e3).toFixed(2), (Tg[i * 6] / 1e3).toFixed(2), yc[i * 6].toFixed(4), yg[i * 6].toFixed(4)].join(' '));
+  chainRes[key] = { cpu: { ...a, T: undefined }, gpu: { ...b, T: undefined }, maxDiffT: dT, cpuMsPerStep: tCpu / steps, items, series };
+  log(`${key} ${kg} kg ${fall} m: peak CPU ${(a.peak / 1e3).toFixed(3)} kN @${(a.tPeak * 1e3).toFixed(0)} ms, GPU ${(b.peak / 1e3).toFixed(3)} kN @${(b.tPeak * 1e3).toFixed(0)} ms; drop ${a.yMax.toFixed(4)} / ${b.yMax.toFixed(4)} m; rebound ${a.rebound.toFixed(3)} / ${b.rebound.toFixed(3)} m; max |dT| ${(dT / 1e3).toFixed(3)} kN; CPU ${(tCpu / steps).toFixed(2)} ms/step; GPU net evaluations ${items} (${(items / steps / 24).toFixed(0)} per substep)`);
+  gpuChain.destroy();
+}
+result.chain = chainRes;
+
+// speed: many ropes, one step of 1/60 s with the chain's substeps (24)
+const perf: Record<number, number> = {};
+const nylon = mats.find((m) => m.key === 'nylon_learned')!;
+for (const R of [1, 64, 1024]) {
+  const g = new ChainGPU(device, gpu, dropChain(nylon, 80, 1.3, 2.6), model.nets.rope3, { ropes: R, netKey: 'rope3', family: 0 });
+  for (let s = 0; s < 3; s++) g.step(1 / 60);
+  await device.queue.onSubmittedWorkDone();
+  const t0 = performance.now();
+  for (let s = 0; s < 30; s++) g.step(1 / 60);
+  await device.queue.onSubmittedWorkDone();
+  perf[R] = (performance.now() - t0) / 30;
+  log(`${R} ropes x 81 nodes, 1/60 s (24 substeps): ${perf[R].toFixed(2)} ms`);
+  g.destroy();
+}
+result.perf = perf;
 (window as unknown as { gpuCheck: unknown }).gpuCheck = result;
 log('tamam');

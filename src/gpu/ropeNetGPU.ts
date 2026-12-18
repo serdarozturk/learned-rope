@@ -68,13 +68,14 @@ const NOUT = ${NET_OUT}u;
 struct Meta {
   e: array<vec4u, 3>,     // 11 used
   u: array<vec4u, 2>,     // 8 used
-  count: u32, first: u32, pad0: u32, pad1: u32,
+  countAt: u32, first: u32, pad0: u32, pad1: u32,   // item count: cnt[countAt]
 }
 
 @group(0) @binding(0) var<storage, read> w: array<f32>;
 @group(0) @binding(1) var<storage, read> inp: array<f32>;
 @group(0) @binding(2) var<storage, read_write> outp: array<f32>;
 @group(0) @binding(3) var<uniform> m: Meta;
+@group(0) @binding(4) var<storage, read> cnt: array<u32>;
 
 var<workgroup> sh: array<f32, ${256 * NET_B}>;   // [b * H + unit]
 var<workgroup> xin: array<f32, ${23 * NET_B}>;   // [b * NIN + i]
@@ -89,9 +90,10 @@ fn dsilu(a: f32) -> f32 { let s = sig(a); return s * (1.0 + a * (1.0 - s)); }
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) j: u32) {
   let base = m.first + wg.x * B;
+  let count = cnt[m.countAt];
   for (var t = j; t < NIN * B; t += H) {
     let item = base + t / NIN;
-    xin[t] = select(0.0, inp[item * NIN + t % NIN], item < m.count);
+    xin[t] = select(0.0, inp[item * NIN + t % NIN], item < count);
   }
   workgroupBarrier();
 
@@ -219,7 +221,7 @@ fn main(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) j: u3
 
   if (j < B) {
     let item = base + j;
-    if (item < m.count) {
+    if (item < count) {
       let o = item * NOUT;
       outp[o] = red[j];
       outp[o + 1u] = red[B + j * NX];
@@ -240,6 +242,7 @@ export class RopeNetGPU {
   private weights: GPUBuffer;
   private offsets: Record<string, RopeOffsets>;
   private metas = new Map<string, GPUBuffer>();
+  private counts = new Map<number, GPUBuffer>();
 
   constructor(device: GPUDevice, index: ModelIndex, weights: Float32Array) {
     this.device = device;
@@ -252,9 +255,9 @@ export class RopeNetGPU {
     this.pipeline = device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
   }
 
-  /** Uniform block for one rope and item count (cached per rope / count / first). */
-  private meta(key: string, count: number, first: number) {
-    const id = `${key}|${count}|${first}`;
+  /** Uniform block for one rope (cached per rope / count word / first item). */
+  private meta(key: string, countAt: number, first: number) {
+    const id = `${key}|${countAt}|${first}`;
     let buf = this.metas.get(id);
     if (!buf) {
       const o = this.offsets[key];
@@ -262,7 +265,7 @@ export class RopeNetGPU {
       const u = new Uint32Array(24);
       o.energy.forEach((v, i) => { u[i] = v; });
       o.util.forEach((v, i) => { u[12 + i] = v; });
-      u[20] = count; u[21] = first;
+      u[20] = countAt; u[21] = first;
       buf = this.device.createBuffer({ size: u.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       this.device.queue.writeBuffer(buf, 0, u);
       this.metas.set(id, buf);
@@ -270,21 +273,45 @@ export class RopeNetGPU {
     return buf;
   }
 
-  /** Records the evaluation of items first..count-1 of `input` (23 floats each) into `output`
-   *  (NET_OUT floats each) for rope `key`. */
-  encode(pass: GPUComputePassEncoder, key: string, input: GPUBuffer, output: GPUBuffer, count: number, first = 0) {
-    if (count <= first) return;
-    const bind = this.device.createBindGroup({
+  private countBuffer(count: number) {
+    let buf = this.counts.get(count);
+    if (!buf) {
+      buf = this.device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      this.device.queue.writeBuffer(buf, 0, new Uint32Array([count, 0, 0, 0]));
+      this.counts.set(count, buf);
+    }
+    return buf;
+  }
+
+  /** A bind group for encode(): evaluates the items of `input` (23 floats each) into `output`
+   *  (NET_OUT floats each) for rope `key`. The item count is a number, or the u32 at word
+   *  `countAt` of a storage buffer written on the GPU (then dispatch with encodeIndirect). */
+  bind(key: string, input: GPUBuffer, output: GPUBuffer, count: number | { buffer: GPUBuffer; countAt: number }, first = 0) {
+    const cnt = typeof count === 'number' ? { buffer: this.countBuffer(count), countAt: 0 } : count;
+    return this.device.createBindGroup({
       layout: this.pipeline.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: this.weights } },
         { binding: 1, resource: { buffer: input } },
         { binding: 2, resource: { buffer: output } },
-        { binding: 3, resource: { buffer: this.meta(key, count, first) } },
+        { binding: 3, resource: { buffer: this.meta(key, cnt.countAt, first) } },
+        { binding: 4, resource: { buffer: cnt.buffer } },
       ],
     });
+  }
+
+  /** Records the evaluation of items first..count-1 (a fixed count). */
+  encode(pass: GPUComputePassEncoder, key: string, input: GPUBuffer, output: GPUBuffer, count: number, first = 0) {
+    if (count <= first) return;
+    pass.setPipeline(this.pipeline);
+    pass.setBindGroup(0, this.bind(key, input, output, count, first));
+    pass.dispatchWorkgroups(Math.ceil((count - first) / this.batch));
+  }
+
+  /** Records an evaluation whose workgroup count (ceil(count / batch)) is in `indirect`. */
+  encodeIndirect(pass: GPUComputePassEncoder, bind: GPUBindGroup, indirect: GPUBuffer, offset: number) {
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(0, bind);
-    pass.dispatchWorkgroups(Math.ceil((count - first) / this.batch));
+    pass.dispatchWorkgroupsIndirect(indirect, offset);
   }
 }
