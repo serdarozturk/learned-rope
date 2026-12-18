@@ -5,7 +5,7 @@ import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Chain, G, weightSide } from './rope/chain';
 import { MATERIALS, RopeMaterial } from './rope/materials';
-import { LEARNED_MATERIALS } from './rope/learned';
+import { loadLearnedMaterials } from './rope/learned';
 
 const N = 81;            // nodes
 const LENGTH = 2.0;      // m
@@ -85,14 +85,14 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     <div class="row" id="stats" style="display:block;line-height:1.5"></div>
     <div class="legend"><span>gerilim / yerel dayanım:</span><span class="bar"></span><span>0 → 1</span></div>
     <div style="font-size:11px;color:#999;margin-top:6px">İpi fareyle tutup sürükle, bırakınca fırlar. Boş yerde sürüklemek kamerayı döndürür.
-      Klasik fizik önizlemesi: malzeme eğrileri kalibre edilmiş ürünlerden. "Öğrenilmiş (deneme)" seçenekleri
-      lif simülasyonundan eğitilmiş ilk prototip ağı kullanır (sadece eksenel davranış).</div>`;
+      Klasik fizik önizlemesi: malzeme eğrileri kalibre edilmiş ürünlerden. "Öğrenilmiş" seçenekleri
+      lif simülasyonundan eğitilmiş halat ağlarını kullanır (bu zincirde sadece eksenel: uzama, yükleme geçmişi, kalıcı uzama).</div>`;
   const matSel = ui.querySelector<HTMLSelectElement>('#mat')!;
   const scnSel = ui.querySelector<HTMLSelectElement>('#scn')!;
   const kgIn = ui.querySelector<HTMLInputElement>('#kg')!;
   const kgv = ui.querySelector<HTMLSpanElement>('#kgv')!;
   const stats = ui.querySelector<HTMLDivElement>('#stats')!;
-  const ALL = [...MATERIALS, ...LEARNED_MATERIALS];
+  const ALL = [...MATERIALS, ...(await loadLearnedMaterials())];
   for (const m of ALL) matSel.add(new Option(m.label, m.key));
   for (const [k, l] of SCENARIOS) scnSel.add(new Option(l, k));
 
@@ -251,7 +251,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     }
     if (mat.branch) {
       // learned law: say when a segment has gone past the strains seen in training, and the
-      // known gaps of the pilot data
+      // known gaps of the model
       let emax = 0;
       for (let k = 0; k < chain.n - 1; k++) if (!chain.broken[k] && chain.epsMax[k] > emax) emax = chain.epsMax[k];
       if (mat.trainedStrain && emax > mat.trainedStrain) {

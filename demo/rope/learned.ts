@@ -1,98 +1,83 @@
-// Pilot learned rope material (phase 2-pilot, ml/scripts/pilot_train.py): one small network
-// for all four ropes, trained on slab forces of the fiber-level simulation. Axial behaviour
-// only: force from the current strain and the loading history (largest strain so far, strain
-// at the last load reversal, load direction). Trained to be monotone in the current strain.
-// A throw-away prototype to test the data -> training -> browser chain, not the final model.
-import model from './pilot_model.json';
+// Learned rope material in the axial chain preview: the per-rope energy networks of phase 3
+// (ml/scripts/train.py, exported to public/model/ by ml/scripts/export_model.py, evaluated by
+// src/material/ropeNet.ts). The chain has no bending, twist or contact yet, so those inputs are
+// zero; the loading history (largest strain, strain at the last reversal, direction) comes from
+// the chain, and the set (mean fiber rest strain) from the largest strain (export table).
+import { loadRopeModel, RopeNet } from '../../src/material/ropeNet';
 import { MATERIALS, RopeMaterial } from './materials';
 
-interface PilotModel {
-  families: string[];
-  strain_scale: Record<string, number>;
-  ref_mbl: Record<string, number>;
-  layers: { W: number[][]; b: number[] }[];   // SiLU MLP, input [eps, context...]
-  train_max_strain?: Record<string, number>;  // largest slab strain in the training data
-}
 let calls = 0, firstBuilds = 0, unloadBuilds = 0, directCalls = 0;
 
-const M = model as unknown as PilotModel;
-const LAYERS = M.layers.map((l) => ({ W: l.W.map((r) => Float64Array.from(r)), b: Float64Array.from(l.b) }));
-const WIDTH = Math.max(...LAYERS.map((l) => l.b.length), LAYERS[0].W[0].length);
-let bufA = new Float64Array(WIDTH), bufB = new Float64Array(WIDTH);
-const silu = (v: number) => v / (1 + Math.exp(-v));
-
-function mlp(input: Float64Array): number {
-  calls++;
-  let h = bufA, out = bufB;
-  h.set(input);
-  let n = input.length;
-  for (let li = 0; li < LAYERS.length; li++) {
-    const { W, b } = LAYERS[li];
-    for (let j = 0; j < b.length; j++) {
-      const wr = W[j];
-      let a = b[j];
-      for (let i = 0; i < n; i++) a += wr[i] * h[i];
-      out[j] = li < LAYERS.length - 1 ? silu(a) : a;
-    }
-    n = b.length;
-    const t = h; h = out; out = t;
-  }
-  bufA = h; bufB = out;
-  return h[0];
-}
-
-// known gaps of the pilot data (docs/notes.md, phase 2-pilot)
+// known gaps of the model (docs/notes.md, "All four ropes" and the open items)
 const CAVEATS: Record<string, string> = {
-  rope3: 'deneme modeli: sadece eksenel davranış (bükülme, hız etkisi, hasar yok)',
-  braid: 'deneme modeli: sadece eksenel davranış (bükülme, hız etkisi, hasar yok)',
-  steel: 'deneme modeli: akma noktası yuvarlatılmış (bu bölgede hata ~%8 MBL)',
-  elastic: 'deneme modeli: düşük yükte yükleme-boşaltma verisi yok, salınımda fazla sert',
+  rope3: 'zincir önizlemesi: sadece eksenel (bükülme, temas, hız etkisi henüz yok)',
+  braid: 'zincir önizlemesi: sadece eksenel; pimde ve kesikte model hatası %4-6',
+  steel: 'zincir önizlemesi: sadece eksenel (bükülme, temas henüz yok)',
+  elastic: 'zincir önizlemesi: sadece eksenel; %140 uzamanın üstü bilinen boşluk (kılıf kilitlenmesi)',
 };
 
-// demo material key -> training family
-const FAMILY: Record<string, string> = { nylon: 'rope3', polyester: 'braid', steel: 'steel', shockcord: 'elastic' };
+// demo material key -> rope in the model
+const ROPE: Record<string, string> = { nylon: 'rope3', polyester: 'braid', steel: 'steel', shockcord: 'elastic' };
 
-function makeForce(fam: string) {
-  const s = M.strain_scale[fam];
-  const mbl = M.ref_mbl[fam];
-  const fi = M.families.indexOf(fam);
-  // input: eps/s, eps_max/s, eps_rev/s, direction, one-hot family, rate (0)
-  const x = new Float64Array(LAYERS[0].W[0].length);
+/** Tension (N) from strain, largest strain so far, strain at the last reversal, direction. */
+function makeForce(net: RopeNet) {
+  const { ref, mbl } = net.info;
+  const x = new Float64Array(3), ctx = new Float64Array(net.nCtx), dg = new Float64Array(3);
+  const iEpsLay = 0, iEm = 3, iEr = 4, iDir = 5, iSet = 14;
   const raw = (e: number, em: number, er: number, dir: number) => {
-    const clip = (v: number) => Math.min(v / s, 1.2);
-    x.fill(0);
-    x[0] = clip(e); x[1] = clip(em); x[2] = clip(er); x[3] = dir; x[4 + fi] = 1;
-    return mlp(x) * mbl;
+    calls++;
+    x[0] = e / ref;
+    ctx.fill(0);
+    ctx[iEpsLay] = e / ref;   // a uniform segment: the lay average is the strain itself
+    ctx[iEm] = em / ref; ctx[iEr] = er / ref; ctx[iDir] = dir;
+    ctx[iSet] = net.setFromMax(em) / ref;
+    net.setInput(x, ctx);
+    net.energyGrad(dg);
+    return dg[0] * mbl;
   };
-  // Beyond the trained range (about the strain at break) continue linearly, at least half the
-  // break load per strain scale, so overloaded segments still stiffen until they break.
-  const eHi = s;
-  const kMin = 0.5 * mbl / s;
+  // Past the trained range continue linearly with the slope at its end, at least half the break
+  // load per reference strain, so overloaded segments still stiffen until they break.
+  const eHi = net.info.eps_train_max, kMin = 0.5 * mbl / ref;
   return (e: number, em: number, er: number, dir: number) => {
-    if (e <= eHi) return Math.max(0, raw(e, em, er, dir));
-    const f = raw(eHi, Math.min(em, eHi), er, dir);
-    const k = Math.max(kMin, (f - raw(0.98 * eHi, Math.min(em, eHi), er, dir)) / (0.02 * eHi));
+    if (e <= eHi) return Math.max(0, raw(e, Math.min(em, eHi), er, dir));
+    const emc = Math.min(em, eHi);
+    const f = raw(eHi, emc, er, dir);
+    const k = Math.max(kMin, (f - raw(0.98 * eHi, emc, er, dir)) / (0.02 * eHi));
     return Math.max(0, f + k * (e - eHi));
   };
 }
 
-// Event-driven evaluation. The network is ~100x dearer than a closed-form law, but at a fixed
-// loading history the force is a 1D curve of the strain. So the network only runs when the
-// history changes and fills a small table; every substep then interpolates it, as cheap as the
-// classic law:
-//  * first loading (strain at or above the largest so far): the curve depends only on the
-//    strain at the last reversal; one 49-point table per rope and (quantized) reversal strain,
-//    shared by all segments;
-//  * unloading / reloading below the maximum: one 17-point table per segment, rebuilt when the
-//    segment's history (maximum, reversal strain, direction) changes, i.e. at load reversals.
-// Strains within a small band below the maximum use the first-loading table, so a segment
-// creeping up its loading curve never rebuilds anything.
+// Event-driven evaluation (roadmap decision 7). At a fixed loading history the force is a 1D
+// curve of the strain, so the network runs only when the history changes and fills a table:
+//  * first loading (strain at or above the largest so far): depends only on the strain at the
+//    last reversal; one table per rope and (quantized) reversal strain, shared by all segments;
+//  * unloading / reloading below the maximum: one table per quantized history (maximum,
+//    reversal strain, direction), also shared by all segments. A network call costs ~0.2 ms
+//    (3 x 256), and with one table per segment every swing of a hanging weight rebuilt all of
+//    them (3800 rebuilds in 20 s); the segments of one rope mostly share their history.
 export interface SegmentLaw { force(eps: number, em: number, er: number, dir: number): number }
 
 function makeLawFactory(force: (e: number, em: number, er: number, dir: number) => number, s: number,
-  setStrain: (em: number) => number) {
-  const NF = 48, eTop = 1.2 * s, NU = 16, band = 2e-3 * s, q = 64 / s;
+  eTop: number, setStrain: (em: number) => number) {
+  const NF = 48, NU = 16, band = 2e-3 * s, q = 64 / s;
   const first = new Map<number, Float64Array>();
+  const unload = new Map<string, { t: Float64Array; lo: number; span: number }>();
+  const unloadCurve = (em: number, er: number, dir: number) => {
+    const kEm = Math.round(em / band), kEr = Math.round(er * q);
+    const key = `${kEm}|${kEr}|${dir}`;
+    let u = unload.get(key);
+    if (!u) {
+      if (unload.size > 4096) unload.clear();
+      unloadBuilds++;
+      const emq = kEm * band, erq = kEr / q;
+      const lo = Math.min(setStrain(emq), emq) * 0.98, span = Math.max(emq - lo, 1e-9);
+      const t = new Float64Array(NU + 1);
+      for (let i = 0; i <= NU; i++) t[i] = force(lo + (span * i) / NU, emq, erq, dir);
+      u = { t, lo, span };
+      unload.set(key, u);
+    }
+    return u;
+  };
   const firstCurve = (er: number) => {
     const key = Math.round(er * q);
     let t = first.get(key);
@@ -110,35 +95,33 @@ function makeLawFactory(force: (e: number, em: number, er: number, dir: number) 
     return t[i] + (t[i + 1] - t[i]) * f;
   };
   return (): SegmentLaw => {
-    const un = new Float64Array(NU + 1);
-    let kEm = -1, kEr = -1, kDir = 0, lo = 0, span = 1;
+    // the segment keeps a reference to its current table: the map lookup only on a history change
+    let kEm = NaN, kEr = NaN, kDir = 0;
+    let cur = { t: new Float64Array(NU + 1), lo: 0, span: 1 };
     return {
       force(eps, em, er, dir) {
         if (eps <= 0) return 0;
         if (eps >= em - band) {
-          if (eps > eTop) { directCalls++; return force(eps, eps, er, 1); }   // past the table (near break)
+          if (eps > eTop) { directCalls++; return force(eps, eps, er, 1); }   // past the table
           return interp(firstCurve(er), (eps / eTop) * NF);
         }
-        // history changed by more than the quantization: rebuild
-        if (dir !== kDir || Math.abs(em - kEm) > band || Math.abs(er - kEr) * q > 1) {
-          kEm = em; kEr = er; kDir = dir; unloadBuilds++;
-          lo = Math.min(setStrain(em), em) * 0.98; span = Math.max(em - lo, 1e-9);
-          for (let i = 0; i <= NU; i++) un[i] = force(lo + (span * i) / NU, em, er, dir);
+        if (dir !== kDir || !(Math.abs(em - kEm) <= band / 2) || !(Math.abs(er - kEr) * q <= 0.5)) {
+          kEm = em; kEr = er; kDir = dir;
+          cur = unloadCurve(em, er, dir);
         }
-        if (eps <= lo) return 0;
-        return Math.max(0, interp(un, ((eps - lo) / span) * NU));
+        if (eps <= cur.lo) return 0;
+        return Math.max(0, interp(cur.t, ((eps - cur.lo) / cur.span) * NU));
       },
     };
   };
 }
 
-function learned(base: RopeMaterial): RopeMaterial {
-  const fam = FAMILY[base.key];
-  const force = makeForce(fam);
-  // permanent set: where the unloading branch from em reaches zero force. Needed every time a
-  // segment reaches a new maximum strain, so tabulated once (65 points up to 1.2 x the strain
-  // scale) and interpolated: 25 network calls per update made a frame take ~0.5 s.
-  const sMax = 1.2 * M.strain_scale[fam], NT = 64;
+function learned(base: RopeMaterial, net: RopeNet): RopeMaterial {
+  const force = makeForce(net);
+  const { ref, mbl, d, eps_train_max: eMax } = net.info;
+  // strain where the unloading branch from em reaches zero force (the chain's rest length
+  // offset), tabulated once and interpolated
+  const sMax = eMax, NT = 64;
   const setTab = new Float64Array(NT + 1);
   for (let i = 1; i <= NT; i++) {
     const em = (sMax * i) / NT;
@@ -159,18 +142,30 @@ function learned(base: RopeMaterial): RopeMaterial {
   return {
     ...base,
     key: base.key + '_learned',
-    label: base.label + ' · öğrenilmiş (deneme)',
+    label: base.label + ' · öğrenilmiş',
+    diameter: d,
+    mbl,   // the model's forces are relative to the simulated break load
     tension: (e) => force(e, Math.max(e, 0), 0, 1),
     setStrain,
     branch: force,
-    segmentLaw: makeLawFactory(force, M.strain_scale[fam], setStrain),
-    // load reversals smaller than 0.5 % of the strain scale are vibration, not a new history
-    reversalTol: 5e-3 * M.strain_scale[fam],
-    trainedStrain: M.train_max_strain?.[fam],
-    caveat: CAVEATS[fam],
+    segmentLaw: makeLawFactory(force, ref, eMax, setStrain),
+    // load reversals smaller than 0.5 % of the reference strain are vibration, not a new history
+    reversalTol: 5e-3 * ref,
+    trainedStrain: eMax,
+    caveat: CAVEATS[ROPE[base.key]],
   };
 }
 
-export const LEARNED_MATERIALS: RopeMaterial[] = MATERIALS.map(learned);
+/** The demo materials with the learned law, or [] (with a console warning) if the model is missing. */
+export async function loadLearnedMaterials(): Promise<RopeMaterial[]> {
+  try {
+    const model = await loadRopeModel(import.meta.env.BASE_URL + 'model/');
+    return MATERIALS.filter((m) => model.nets[ROPE[m.key]]).map((m) => learned(m, model.nets[ROPE[m.key]]));
+  } catch (e) {
+    console.warn('learned model not loaded (run ml/scripts/export_model.py):', e);
+    return [];
+  }
+}
+
 /** Network calls so far (for profiling). */
-export const pilotStats = () => ({ calls, firstBuilds, unloadBuilds, directCalls });
+export const learnedStats = () => ({ calls, firstBuilds, unloadBuilds, directCalls });

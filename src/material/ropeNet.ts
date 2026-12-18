@@ -14,6 +14,8 @@ export interface RopeInfo {
   mbl: number; d: number; ref: number; k_ref: number; t_ref: number; m_scale: number; q_scale: number;
   hidden: number; n_x: number; n_in: number;
   energy: LayerInfo[]; util: LayerInfo[];
+  set_table: { step: number; values: number[] };   // set / ref against eps_max / ref
+  eps_train_max: number;                             // largest training strain (99.9th percentile)
   test: { x: number[]; c: number[]; g: number; dg: number[]; util: number[] }[];
 }
 
@@ -112,6 +114,17 @@ export class RopeNet {
     }
     for (let i = 0; i < this.info.n_x; i++) dg[i] = gIn[i];
     return g;
+  }
+
+  /** Set (mean fiber rest strain) after a largest strain of epsMax, pure tension (export table). */
+  setFromMax(epsMax: number) {
+    const { ref, set_table: t } = this.info;
+    const u = Math.max(epsMax, 0) / ref / t.step, v = t.values, n = v.length;
+    if (u >= n - 1) {   // past the table: continue the last slope
+      return ref * (v[n - 1] + (v[n - 1] - v[n - 2]) * (u - (n - 1)));
+    }
+    const i = Math.floor(u), f = u - i;
+    return ref * (v[i] + (v[i + 1] - v[i]) * f);
   }
 
   /** Fiber utilisation (largest, mean) for the input of the last setInput. */

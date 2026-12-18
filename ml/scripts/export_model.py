@@ -114,6 +114,7 @@ def main(run):
             mbl=mbl, d=diam, ref=rep["ref"], k_ref=rep["k_ref"], t_ref=rep["ref"] / rep["q_scale"],
             m_scale=rep["m_scale"], q_scale=rep["q_scale"], hidden=ck["hidden"], n_x=int(d["x"].shape[1]),
             n_in=int(n_in), energy=layers["energy"], util=layers["util"], set_table=set_table(key),
+            eps_train_max=float(np.percentile(d["x"][:, 0], 99.9) * d["ref"]),
             test=[dict(x=x[i].tolist(), c=c[i].tolist(), g=float(g[i]), dg=dg[i].tolist(), util=u[i].tolist())
                   for i in range(len(rows))])
         print(f"{key}: mbl {mbl:.0f} N, d {diam * 1e3:.1f} mm, {n_in} inputs, hidden {ck['hidden']}, {len(rows)} test rows")
