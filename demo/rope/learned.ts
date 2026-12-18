@@ -4,13 +4,14 @@
 // zero; the loading history (largest strain, strain at the last reversal, direction) comes from
 // the chain, and the set (mean fiber rest strain) from the largest strain (export table).
 import { loadRopeModel, RopeNet } from '../../src/material/ropeNet';
+import { TIME_EFFECTS } from '../../src/material/timeEffects';
 import { MATERIALS, RopeMaterial } from './materials';
 
 let calls = 0, firstBuilds = 0, unloadBuilds = 0, directCalls = 0;
 
 // known gaps of the model (docs/notes.md, "All four ropes" and the open items)
 const CAVEATS: Record<string, string> = {
-  rope3: 'zincir önizlemesi: sadece eksenel (bükülme, temas, hız etkisi henüz yok)',
+  rope3: 'zincir önizlemesi: sadece eksenel (bükülme, temas henüz yok); hız etkisi literatürden, ölçüm aralığının dışında tahmini',
   braid: 'zincir önizlemesi: sadece eksenel; pimde ve kesikte model hatası %4-6',
   steel: 'zincir önizlemesi: sadece eksenel (bükülme, temas henüz yok)',
   elastic: 'zincir önizlemesi: sadece eksenel; %140 uzamanın üstü bilinen boşluk (kılıf kilitlenmesi)',
@@ -61,8 +62,9 @@ function makeLawFactory(force: (e: number, em: number, er: number, dir: number) 
   eTop: number, setStrain: (em: number) => number) {
   const NF = 48, NU = 16, band = 2e-3 * s, q = 64 / s;
   const first = new Map<number, Float64Array>();
-  const unload = new Map<string, { t: Float64Array; lo: number; span: number }>();
-  const unloadCurve = (em: number, er: number, dir: number) => {
+  type Curve = { t: Float64Array; lo: number; span: number };
+  const unload = new Map<string, Curve>();
+  const unloadCurve = (em: number, er: number, dir: number): Curve => {
     const kEm = Math.round(em / band), kEr = Math.round(er * q);
     const key = `${kEm}|${kEr}|${dir}`;
     let u = unload.get(key);
@@ -97,7 +99,7 @@ function makeLawFactory(force: (e: number, em: number, er: number, dir: number) 
   return (): SegmentLaw => {
     // the segment keeps a reference to its current table: the map lookup only on a history change
     let kEm = NaN, kEr = NaN, kDir = 0;
-    let cur = { t: new Float64Array(NU + 1), lo: 0, span: 1 };
+    let cur: Curve = { t: new Float64Array(NU + 1), lo: 0, span: 1 };
     return {
       force(eps, em, er, dir) {
         if (eps <= 0) return 0;
@@ -153,13 +155,14 @@ function learned(base: RopeMaterial, net: RopeNet): RopeMaterial {
     reversalTol: 5e-3 * ref,
     trainedStrain: eMax,
     caveat: CAVEATS[ROPE[base.key]],
+    time: TIME_EFFECTS[base.key],
   };
 }
 
 /** The demo materials with the learned law, or [] (with a console warning) if the model is missing. */
-export async function loadLearnedMaterials(): Promise<RopeMaterial[]> {
+export async function loadLearnedMaterials(read?: (name: string) => Promise<ArrayBuffer>): Promise<RopeMaterial[]> {
   try {
-    const model = await loadRopeModel(import.meta.env.BASE_URL + 'model/');
+    const model = await loadRopeModel(read ? '' : import.meta.env.BASE_URL + 'model/', read);
     return MATERIALS.filter((m) => model.nets[ROPE[m.key]]).map((m) => learned(m, model.nets[ROPE[m.key]]));
   } catch (e) {
     console.warn('learned model not loaded (run ml/scripts/export_model.py):', e);

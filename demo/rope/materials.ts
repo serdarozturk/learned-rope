@@ -2,6 +2,7 @@
 // Each law gives tension (N) from axial strain on first loading, shaped after the calibrated
 // products (docs/calibration.md, docs/shockcord_check.md). No hysteresis, plastic set, bending
 // or rate effects yet: those come with the learned material model.
+import type { TimeEffects } from '../../src/material/timeEffects';
 
 export interface RopeMaterial {
   key: string;
@@ -26,6 +27,8 @@ export interface RopeMaterial {
   trainedStrain?: number;
   // known limitation shown in the HUD
   caveat?: string;
+  // rope-level rate and creep terms (src/material/timeEffects.ts), used with the learned law
+  time?: TimeEffects;
 }
 
 const softplus = (x: number) => (x > 30 ? x : Math.log1p(Math.exp(x)));

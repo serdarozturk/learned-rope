@@ -9,6 +9,7 @@
 //
 // Later the material law is replaced by the learned model and the solver moves to WebGPU.
 import { RopeMaterial, gamma, mulberry32 } from './materials';
+import { creepStep, stiffnessFactor } from '../../src/material/timeEffects';
 
 export const G = 9.81;
 export const weightSide = (kg: number) => Math.cbrt(kg / 7850);   // steel block side (m)
@@ -27,6 +28,19 @@ export class Chain {
   // loading history for history-dependent (learned) laws: direction, strain at the last
   // reversal and the extreme strain since then
   dir: Int8Array; epsRev: Float64Array; private epsExt: Float64Array; private epsF: Float64Array;
+  // Rope-level time effects (mat.time). The rate factor comes from the mean strain rate of the
+  // current cycle (strain gained in the last loading leg over the time since that leg began), not
+  // the instantaneous rate: the measured effect is a stiffer cycle at a shorter period, and an
+  // instantaneous rate falls to zero at every turning point, which took the effect away at the
+  // peak and turned it into a loading-only dashpot (drop test: peak +1 % instead of ~+9 %,
+  // first-catch loss 57 -> 66 %). The mean rate is continuous at the turn and decays while the
+  // rope rests, so a rope that settles on an unloading leg does not stay stiffer for ever.
+  // The leg starts at the time of the extreme itself, not at its detection a reversalTol later
+  // (from the detection time the first step of every leg read tol / h and jumped to the cap).
+  // creep: strain that shifts the strain the material law sees.
+  rate: Float64Array; creep: Float64Array; rateFactor: Float64Array;
+  private tExt: Float64Array; private legE0: Float64Array; private legT0: Float64Array;
+  time = 0;
   peakBeforeBreak = 0;        // highest tension up to the first break (N)
   private over: Uint8Array;   // consecutive substeps above strength
   peak = 0;                   // highest segment tension seen (N)
@@ -71,6 +85,9 @@ export class Chain {
     this.broken = new Uint8Array(m); this.tension = new Float64Array(m);
     this.epsMax = new Float64Array(m); this.epsSet = new Float64Array(m); this.over = new Uint8Array(m);
     this.dir = new Int8Array(m).fill(1); this.epsRev = new Float64Array(m); this.epsExt = new Float64Array(m); this.epsF = new Float64Array(m);
+    this.rate = new Float64Array(m); this.creep = new Float64Array(m);
+    this.rateFactor = new Float64Array(m).fill(1); this.tExt = new Float64Array(m);
+    this.legE0 = new Float64Array(m); this.legT0 = new Float64Array(m);
     this.nrm = new Float64Array(3 * m); this.lam = new Float64Array(m);
     this.a = new Float64Array(m); this.b = new Float64Array(m); this.c = new Float64Array(m); this.r = new Float64Array(m);
     this.active = new Uint8Array(m);
@@ -159,6 +176,7 @@ export class Chain {
     const { n, x, p, v, w } = this;
     const hp = this.held >= 0 ? [x[3 * this.held], x[3 * this.held + 1], x[3 * this.held + 2]] : null;
     for (let s = 0; s < S; s++) {
+      this.time += h;
       this.scaleMasses(h);
       for (let i = 0; i < n; i++) {
         const o = 3 * i;
@@ -193,8 +211,8 @@ export class Chain {
       const dx = x[o + 3] - x[o], dy = x[o + 4] - x[o + 1], dz = x[o + 5] - x[o + 2];
       const len = Math.hypot(dx, dy, dz) || 1e-12;
       nrm[o] = dx / len; nrm[o + 1] = dy / len; nrm[o + 2] = dz / len;
-      const es = this.epsSet[k];
-      const d = len / L0[k] - 1 - es;   // strain beyond the permanent set
+      const es = this.epsSet[k] + this.creep[k];
+      const d = len / L0[k] - 1 - es;   // strain beyond the permanent set and the creep
       // XPBD multiplier is negative in tension (dC/dx of the far node points along +n).
       // Nearly taut segments start in the active set: taking only the stretched ones lets the
       // correction travel one segment per iteration down a falling rope (spurious stretch
@@ -208,7 +226,7 @@ export class Chain {
       let kk = this.kSec[k];
       if (!mat.branch) {
         const dd = Math.max(d, 1e-4);
-        kk = Math.max(this.segTension(k, es + dd) / (dd * L0[k]), 1e-6);
+        kk = Math.max(this.segTension(k, this.epsSet[k] + dd) / (dd * L0[k]), 1e-6);
       }
       void it;
       const alpha = 1 / (kk * h * h);
@@ -308,9 +326,13 @@ export class Chain {
     for (let i = 0; i < 3 * n; i++) v[i] *= air;
   }
 
-  // tension of segment k at strain eps: first loading above the largest strain reached so far,
-  // else the straight unloading / reloading line down to the permanent set
+  // tension of segment k at strain eps (net of creep): first loading above the largest strain
+  // reached so far, else the unloading / reloading branch; times the rate factor (mat.time)
   segTension(k: number, eps: number) {
+    return this.mat.time ? this.rateFactor[k] * this.lawTension(k, eps) : this.lawTension(k, eps);
+  }
+
+  private lawTension(k: number, eps: number) {
     const em = this.epsMax[k];
     if (this.laws && this.useLawCache) return this.laws[k].force(eps, em, this.epsRev[k], this.dir[k]);
     const br = this.mat.branch;
@@ -331,7 +353,7 @@ export class Chain {
     for (let k = 0; k < m; k++) {
       if (this.broken[k]) { this.tension[k] = 0; continue; }
       const T = Math.max(0, -this.lam[k] / (h * h));
-      let eps = this.dist(k, k + 1) / this.L0[k] - 1;
+      let eps = this.dist(k, k + 1) / this.L0[k] - 1 - this.creep[k];   // the strain the law sees
       if (this.mat.branch) {
         // Learned law (~10 us per call): one evaluation per segment and substep. It gives the
         // secant stiffness for the next substep's solve and, past the largest strain so far,
@@ -362,11 +384,24 @@ export class Chain {
       const ef = (this.epsF[k] += (eps - this.epsF[k]) * Math.min(1, h / 0.01));
       const tol = this.mat.reversalTol ?? 2e-4;
       if (this.dir[k] > 0) {
-        if (ef > this.epsExt[k]) this.epsExt[k] = ef;
-        else if (ef < this.epsExt[k] - tol) { this.dir[k] = -1; this.epsRev[k] = this.epsExt[k]; this.epsExt[k] = ef; }
+        if (ef > this.epsExt[k]) { this.epsExt[k] = ef; this.tExt[k] = this.time; }
+        else if (ef < this.epsExt[k] - tol) { this.dir[k] = -1; this.epsRev[k] = this.epsExt[k]; this.epsExt[k] = ef; this.tExt[k] = this.time; }
       } else {
-        if (ef < this.epsExt[k]) this.epsExt[k] = ef;
-        else if (ef > this.epsExt[k] + tol) { this.dir[k] = 1; this.epsRev[k] = this.epsExt[k]; this.epsExt[k] = ef; }
+        if (ef < this.epsExt[k]) { this.epsExt[k] = ef; this.tExt[k] = this.time; }
+        else if (ef > this.epsExt[k] + tol) {
+          this.dir[k] = 1; this.epsRev[k] = this.epsExt[k];
+          this.legE0[k] = this.epsExt[k]; this.legT0[k] = this.tExt[k];   // a loading leg starts
+          this.epsExt[k] = ef; this.tExt[k] = this.time;
+        }
+      }
+      const te = this.mat.time;
+      if (te) {
+        // mean strain rate of the current cycle: strain gained in the last loading leg over the
+        // time since that leg began (while unloading, the leg's amplitude over a growing time)
+        const amp = (this.dir[k] > 0 ? ef : this.epsRev[k]) - this.legE0[k];
+        this.rate[k] = Math.max(amp, 0) / Math.max(this.time - this.legT0[k], h);
+        this.rateFactor[k] = stiffnessFactor(te, this.rate[k]);
+        this.creep[k] = creepStep(te, this.creep[k], T / this.mat.mbl, Math.max(eps, 0), h);
       }
       this.tension[k] = T;
       if (T > this.peak) this.peak = T;

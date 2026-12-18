@@ -775,6 +775,52 @@ Held-out tension error, % of the break load (fold 9, one network per rope, 3 x 2
   given tension is 1.3-1.6 x that of a straight pull at 0.1-0.2 of the break load (after the
   bend the braid has settled), 1.03-1.1 x at 0.3-0.6.
 
+### Learned model in the demo chain; rate, creep and a drop test (2026-12-18)
+
+`ml/scripts/export_model.py` writes the four networks to `public/model/` (float32, 4.4 MB) with
+the scales, a set table (median set against eps_max, made monotone) and the 99.9th percentile
+of the trained strain. `src/material/ropeNet.ts` evaluates them in JS (energy, gradient by
+backprop, utilisation); `tools/check_model.ts` matches PyTorch to 1e-5 (energy), 1e-6
+(gradient). The demo chain (`demo/rope/learned.ts`) feeds strain, maximum, reversal strain,
+direction and the set; bending, twist, contact and damage inputs are zero there. One network
+call is ~0.2 ms in JS, so the law is tabulated: first loading per quantized reversal strain,
+unloading per quantized history, both shared by all segments (per-segment unloading tables
+rebuilt 3800 times in 20 s of a swinging weight). All four ropes at 60 fps with 225 kg hanging.
+
+Rate and creep (`src/material/timeEffects.ts`, same constants and formulas as
+`rope_sim/time_effects.py`) act in `demo/rope/chain.ts`:
+
+- Creep shifts the strain the law sees, stepped in the strain-hardening form. Nylon at 26 % of
+  the break load for 300 s: 0.370 %, the closed form gives 0.37 %.
+- The rate factor multiplies the law. Its strain rate is the mean over the current cycle
+  (strain gained in the last loading leg over the time since that leg began). The
+  instantaneous rate falls to zero at every turning point, so the effect vanished at the peak
+  and became a loading-only damper (peak +1 %, first-catch loss 57 -> 66 %). Holding the last
+  loading factor through unloading left a rope that settles on an unloading leg 24 % stiffer
+  for ever. The cycle mean is continuous at the turn and decays at rest (1.24 -> 1.13 within
+  60 s of a dying oscillation). The leg starts at the time of the extreme, not at its detection
+  a reversal tolerance later (from the detection time every leg began at the cap).
+
+Drop test, `tools/drop_test.ts`: a mass falls and a 2.6 m rope catches it (81 nodes, 7
+substeps at 600 Hz). The climbing-rope standard drop (80 kg, 4.6 m on 2.6 m, 9.2 kN for a
+10.3 mm dynamic rope) breaks our 6 mm laid nylon (8.9 kN), so it checks the dynamics, not a
+measured peak. The quasi-static balance is the model's own first-loading curve:
+
+| | peak kN | at ms | stretch % | balance kN | first-catch loss % |
+| --- | --- | --- | --- | --- | --- |
+| Nylon, 1.3 m fall, no rate/creep | 5.70 | 167 | 23.4 | 5.93 | 57 |
+| Nylon, 1.3 m fall | 5.97 | 153 | 21.3 | 5.93 | 58 |
+| Nylon, 4.6 m fall | 12.29 | 127 | 32.6 | 11.38 | 55 |
+| Polyester, 1.3 m fall | 9.13 | 88 | 11.8 | 9.27 | 10 |
+| Nylon, classic law, 1.3 m fall | 5.94 | 163 | 23.1 | 6.12 | 50 |
+
+- Without rate effects the peak is 4 % under the balance (the energy taken by hysteresis on
+  the way up); the rate factor (strain rates 25-35 /s, factor at the 1.24 cap) puts it 1-8 %
+  above. Doubling the node masses (mass scaling on/off) changes nothing.
+- Peak at 130-170 ms and more than half of the energy lost in the first catch, as for
+  dynamic ropes (9.2 kN at ~160 ms; near-critical damping after the peak).
+- Polyester loses only 10 %: open item 12.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -789,7 +835,8 @@ Held-out tension error, % of the break load (fold 9, one network per rope, 3 x 2
    regression set (tolerances, three-seed means) runs before a physics change is accepted.
 5. Longer specimen for nylon at D/d 8; longer steel specimen for the broken-wire
    recovery length.
-6. The pilot learned model and the demo materials predate phase 2a (no bend term).
+6. The demo chain uses the learned axial law only: bending, contact and damage inputs are zero
+   until the WebGPU rod solver carries them (the pilot model is gone).
 7. Two pins: steel capstan ratio 5-9 % low per 90 deg; no measured two-pin strength to check
    against; effect of the specimen length on U against S not tested.
 8. Steel strand flattening on pins at D/d < 8: the core wire reaches the pin through the outer
@@ -804,6 +851,10 @@ Held-out tension error, % of the break load (fold 9, one network per rope, 3 x 2
     tension; the context has no measure of this settling, so pin cases stay at 4-6 %.
 11. Shock cord bending moment: few held bends (one held-out case, 65 % of a tiny scale); more
     held-bend data if the cord's bending shape matters in the showcase.
+12. Polyester energy loss: a first catch loses 10 % (nylon 55-58 %). The polyester fibers have
+    no hysteresis term yet (phase 1d) and its set stays near zero below 0.8 of the trained
+    strain, so the loss is mostly friction. Needs measured first-cycle loss of a braided
+    polyester rope before the showcase leans on polyester drops.
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 

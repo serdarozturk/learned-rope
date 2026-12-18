@@ -45,4 +45,7 @@ uv run python scripts/check_gpu.py
 uv run python scripts/train.py                 # TR_OUT=runs/train_v8
 uv run python scripts/export_model.py runs/train_v8
 cd .. && node tools/check_model.ts
+# drop test on the demo chain (material, kg, fall m, rope m, mass scale, time|notime, seconds)
+npx esbuild tools/drop_test.ts --bundle --platform=node --format=esm --outfile=/tmp/drop.mjs \
+  --define:import.meta.env.BASE_URL='"/"' && node /tmp/drop.mjs nylon_learned 80 1.3 2.6
 ```
