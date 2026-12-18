@@ -6,7 +6,7 @@ matches its mass per metre, plus the datasheet targets with sources.
 from dataclasses import dataclass, field, replace
 
 from . import geometry as g
-from .materials import NYLON, POLYESTER, POLYESTER_SPUN, RUBBER, STEEL, steel_grade
+from .materials import NYLON, POLYESTER, POLYESTER_ELASTIC, POLYESTER_SPUN, RUBBER, STEEL, steel_grade
 
 GAP = g.GAP
 KGF = 9.80665
@@ -127,7 +127,9 @@ SHOCK_CORE_MASS_FRACTION = 0.75   # assumption
 # instead of high-tenacity rope polyester. Assumed, picked to bring the 8 mm break down to
 # Robline's 1.11 kN; it did not get there (1.84 -> 1.44 kN on the sections, 1.99 on the
 # clamp). The break load of the shock cord is NOT validated (notes, "known gap").
-SHOCK_SHEATH = replace(POLYESTER, name="polyester_sheath", E=4.1e9, bend_factor=0.0)
+# From the elastic polyester fit: the shock cord data were made with it (the rope polyester got
+# a set and a loop later, open item 12).
+SHOCK_SHEATH = replace(POLYESTER_ELASTIC, name="polyester_sheath", E=4.1e9, bend_factor=0.0)
 
 
 # Marlow standard shock cord (MA-DA-014): diameter mm -> (g/m, load at 100 % min N, max N)

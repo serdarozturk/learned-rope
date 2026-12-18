@@ -136,8 +136,22 @@ POLYESTER_YARN = Material("polyester_yarn", E=14.6e9, G=1.5e9, density=1380, bre
 # and weaker than the raw filament (0.95 GPa at 13.5 %).
 # bend_factor refitted at the quasi-static speed (2026-12-13): 0.45 -> 0.25 (the old fit
 # was made at a pull speed that overstated the strength; notes "Bend factors at QS speed").
-POLYESTER = Material("polyester", E=7.0e9, G=1.0e9, density=1380, break_strain=0.135, weibull_m=15,
-                     friction=0.2, poisson=0.4, bend_factor=0.25)
+# Cyclic refit (2026-12-18, open item 12, scripts/tune_polyester.py): a new braided polyester
+# rope keeps about half its strain as set after a first loading (Feng et al. 2024, JMSE 12(8)
+# 1435: 4.86 % at 35 % MBS, 2.53 % left at 1 % MBS after a 3 h hold). Set on first loading
+# (yield 0.3 %, post-yield tangent 0.5 E; E 7 -> 15.5 GPa, near the raw filament, so the first
+# loading curve stays) and a friction-like loop (Jenkins branch, 10 % of the stiffness, slips
+# beyond 0.4 %; half of nylon's, polyester cord being less lossy than nylon). 8 mm 8-plait:
+# 4.5 % at 35 %, 2.1 % left, first cycle loses 56 %, bedded cycles ~7-11 %; break 8.7 kN.
+# bend_factor 0.25 -> 0.15: the bend term's stress scales with E. Over a pin, seed 0, D/d
+# 1 / 2 / 4 / 8: 0.66 / 0.62 / 0.80 / 0.94 of straight (elastic fit 0.70 / 0.76 / 0.83 / 0.90;
+# its 5-seed means 0.64 / 0.60 / 0.74 / 0.90).
+POLYESTER = Material("polyester", E=15.5e9, G=1.0e9, density=1380, break_strain=0.135, weibull_m=15,
+                     friction=0.2, yield_strain=0.003, tangent_ratio=0.5, poisson=0.4,
+                     slip_fraction=0.1, slip_strain=0.004, bend_factor=0.15)
+# The previous, elastic fit (no set, no loop), kept for comparison and for the shock cord sheath.
+POLYESTER_ELASTIC = Material("polyester_elastic", E=7.0e9, G=1.0e9, density=1380, break_strain=0.135,
+                             weibull_m=15, friction=0.2, poisson=0.4, bend_factor=0.25)
 # Spun staple polyester (rope covers): roughly 0.45 GPa at break, weaker than filament.
 POLYESTER_SPUN = Material("polyester_spun", E=6e9, G=1.0e9, density=1380, break_strain=0.10,
                           weibull_m=10, friction=0.3, yield_strain=0.02, tangent_ratio=0.45,
