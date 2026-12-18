@@ -147,7 +147,7 @@ export class RopeNet {
   }
 }
 
-export interface RopeModel { index: ModelIndex; nets: Record<string, RopeNet> }
+export interface RopeModel { index: ModelIndex; nets: Record<string, RopeNet>; weights: Float32Array }
 
 /** Load public/model/index.json and weights.bin. `read` defaults to fetch() (browser). */
 export async function loadRopeModel(base = '/model/',
@@ -158,5 +158,5 @@ export async function loadRopeModel(base = '/model/',
   if (weights.length !== index.n_floats) throw new Error(`weights.bin: ${weights.length} floats, index says ${index.n_floats}`);
   const nets: Record<string, RopeNet> = {};
   for (const key of Object.keys(index.ropes)) nets[key] = new RopeNet(key, index, weights);
-  return { index, nets };
+  return { index, nets, weights };
 }
