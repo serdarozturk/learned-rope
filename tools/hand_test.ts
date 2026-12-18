@@ -78,7 +78,8 @@ for (const mat of learned.filter((m) => m.key.includes(only))) {
       chain.step(dt);
       if (process.argv[4] === 'setup' && name === MOVES[0][1] && s % 3 === 0) {
         console.log(`${(s * dt).toFixed(3)} y ${chain.x[3 * wn + 1].toFixed(5)} vy ${chain.v[3 * wn + 1].toFixed(3)} ` +
-          `T0 ${(chain.tension[0] / 1e3).toFixed(2)} Tend ${(chain.tension[N - 2] / 1e3).toFixed(2)} kN`);
+          `T0 ${(chain.tension[0] / 1e3).toFixed(2)} Tend ${(chain.tension[N - 2] / 1e3).toFixed(2)} kN  seg 0: ` +
+          `max ${chain.epsMax[0].toFixed(4)} rev ${chain.epsRev[0].toFixed(4)} dir ${chain.dir[0]} set ${chain.epsSet[0].toFixed(4)}`);
       }
     }
     const base = Math.max(...chain.tension);

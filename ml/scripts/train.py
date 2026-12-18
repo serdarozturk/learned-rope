@@ -14,8 +14,19 @@ context is held fixed in the derivatives: at a given loading history the rope is
 history changes are events (roadmap, decision 7). A penalty keeps the Hessian of g in x
 positive (stable solver). A second network gives the fiber utilisation (largest, mean).
 
+Branch conditions (weight TR_BRANCH, at histories sampled from real rows: maximum em, a
+reversal er between the set and em, a strain e between er and em):
+  - unloading starts at the force of the loading it leaves: N(em | em, em, -1) = N(em | first
+    loading to em);
+  - reloading starts at the force where unloading stopped: N(er | em, er, +1) = N(er | em, em, -1);
+  - a loop dissipates: reloading lies on or above unloading, N(e | em, er, +1) >= N(e | em, em, -1).
+The data obey them (force is continuous at a reversal, ropes have hysteresis); the network
+missed them by up to ~8 % of the force at the reversal (steel unloaded from above its loading
+curve), which inverted small loops and created energy in the solver (notes, open item 13).
+
   uv run python scripts/train.py [rope ...]   one model per rope in TR_OUT/<rope>/
-  env: TR_STEPS, TR_HIDDEN, TR_BATCH, TR_DEVICE, TR_OUT, TR_FEAT, TR_FOLD
+  TR_EVAL=1 uv run python scripts/train.py [rope ...]   branch conditions of TR_OUT/<rope>/model.pt only
+  env: TR_STEPS, TR_HIDDEN, TR_BATCH, TR_DEVICE, TR_OUT, TR_FEAT, TR_FOLD, TR_BRANCH
 Cases with index % 10 == TR_FOLD (default 9) are held out.
 """
 import json
@@ -40,6 +51,8 @@ HIDDEN = int(os.environ.get("TR_HIDDEN", 256))
 BATCH_PER_ROPE = int(os.environ.get("TR_BATCH", 2048))
 DEV = os.environ.get("TR_DEVICE", "cpu")
 OUT = Path(os.environ.get("TR_OUT", ROOT / "runs" / "train_v1"))
+W_BRANCH = float(os.environ.get("TR_BRANCH", 1.0))
+I_LAY, I_EM, I_ER, I_DIR, I_SET = (CONTEXT.index(k) for k in ("eps_lay", "eps_max", "eps_rev", "dir", "set"))
 torch.set_num_threads(4)
 torch.manual_seed(0)
 
@@ -98,7 +111,68 @@ def energy_grads(net, x, c, hessian=False):
     return d, 0.5 * (H + H.transpose(1, 2))
 
 
+def branch_terms(net, x, c, gen=None):
+    """Branch conditions (module docstring) at histories sampled from the rows x, c: returns
+    the gaps (unloading start - loading, reloading start - unloading end) and the loop excess
+    relu(unloading - reloading), all in N / mbl, and the force at the maximum."""
+    em = c[:, I_EM]
+    keep = em > 0.05
+    x, c, em = x[keep], c[keep], em[keep]
+    st = torch.minimum(torch.clamp(c[:, I_SET], min=0.0), 0.95 * em)
+    u1 = torch.rand(len(em), generator=gen, device=x.device)
+    u2 = torch.rand(len(em), generator=gen, device=x.device)
+    er = st + (em - st) * u1
+    e = er + (em - er) * u2
+    def force(x0, em_, er_, dr, rows=slice(None)):
+        xx = x[rows].clone(); xx[:, 0] = x0
+        cc = c[rows].clone()
+        cc[:, I_LAY] = c[rows, I_LAY] + (x0 - x[rows, 0]); cc[:, I_EM] = em_; cc[:, I_ER] = er_; cc[:, I_DIR] = dr
+        return energy_grads(net, xx, cc)[:, 0]
+    one = torch.ones_like(em)
+    # the unloading start only on loading rows: their last reversal is the history of the loading
+    # that reached em (an unloading row does not say which loading led to its maximum; a virgin
+    # loading there contradicted the data and cost fit)
+    ld = c[:, I_DIR] > 0
+    eml = em[ld]
+    first = force(eml, eml, torch.minimum(c[ld, I_ER], eml), one[ld], ld)
+    gap_top = force(eml, eml, eml, -one[ld], ld) - first
+    unl_er = force(er, em, em, -one)
+    gap_bot = force(er, em, er, one) - unl_er
+    loop = torch.relu(force(e, em, em, -one) - force(e, em, er, one))
+    return gap_top, gap_bot, loop, first
+
+
+def branch_report(net, d, T):
+    """Branch conditions on (up to) 20000 rows of the held-out and training cases."""
+    out = {}
+    gen = torch.Generator(device=DEV).manual_seed(3)
+    for split, m in (("train", ~d["test"]), ("test", d["test"])):
+        sel = np.where(m)[0]
+        sel = sel[np.random.default_rng(2).choice(len(sel), min(len(sel), 20000), replace=False)]
+        top, bot, loop, first = (t.detach().cpu().numpy() for t in branch_terms(net, T(d["x"][sel]), T(d["c"][sel]), gen))
+        rel = np.abs(top) / np.maximum(first, 1e-3)
+        out[split] = dict(top_rms=100 * float(np.sqrt(np.mean(top ** 2))), top_rel_p95=100 * float(np.percentile(rel, 95)),
+                          top_above=100 * float(np.mean(top > 0.002)), bot_rms=100 * float(np.sqrt(np.mean(bot ** 2))),
+                          loop_inverted=100 * float(np.mean(loop > 0.001)), loop_rms=100 * float(np.sqrt(np.mean(loop ** 2))), n=int(len(top)))
+    return out
+
+
+def print_branch(key, br):
+    for split, r in br.items():
+        print(f"  {key} {split:5s} branch: unloading start - loading rms {r['top_rms']:.2f} % mbl (95th pct {r['top_rel_p95']:.1f} % of the force, "
+              f"{r['top_above']:.0f} % start above); reloading start - unloading rms {r['bot_rms']:.2f} % mbl; "
+              f"inverted loops {r['loop_inverted']:.1f} % of samples (rms {r['loop_rms']:.2f} % mbl)  n {r['n']}", flush=True)
+
+
 def main(keys):
+    if os.environ.get("TR_EVAL"):
+        for key in keys:
+            d = load(key)
+            ck = torch.load(OUT / key / "model.pt", map_location=DEV)
+            net = MLP(d["x"].shape[1] + d["c"].shape[1], 1, ck["hidden"]).to(DEV)
+            net.load_state_dict(ck["energy"])
+            print_branch(key, branch_report(net, d, lambda a: torch.as_tensor(a, device=DEV)))
+        return
     for key in keys:
         torch.manual_seed(0)
         np.random.seed(0)
@@ -137,13 +211,19 @@ def fit(keys, out):
         # Hessian positive semi-definite: penalise negative eigenvalues
         loss_h = torch.relu(-torch.linalg.eigvalsh(H)).sum(1).mean()
         loss = loss_n + loss_m + loss_u + 1e-3 * loss_h
+        loss_b = torch.zeros((), device=DEV)
+        if W_BRANCH > 0:
+            top, bot, loop, _ = branch_terms(energy, x[:512], c[:512])
+            if len(top):
+                loss_b = (top ** 2).mean() + (bot ** 2).mean() + (loop ** 2).mean()
+                loss = loss + W_BRANCH * loss_b
         opt.zero_grad()
         loss.backward()
         opt.step()
         sched.step()
         if step % 1000 == 0:
             print(f"step {step:6d}  N {loss_n.item() ** 0.5:.4f}  M {loss_m.item() ** 0.5:.4f}  util {loss_u.item() ** 0.5:.4f}"
-                  f"  hessian {loss_h.item():.2e}  {time.time() - t0:5.0f} s", flush=True)
+                  f"  hessian {loss_h.item():.2e}  branch {loss_b.item() ** 0.5:.4f}  {time.time() - t0:5.0f} s", flush=True)
 
     out.mkdir(parents=True, exist_ok=True)
     report = {}
@@ -172,7 +252,9 @@ def fit(keys, out):
                     M=100 * err(p[w, 1], d["M"][sel][w], d["m_ok"][sel][w]),
                     Q=100 * err(p[w, 2], d["Q"][sel][w], d["m_ok"][sel][w]),
                     util_max=100 * err(p[w, 3], d["U"][sel][w, 0]), n=int(w.sum()))
-        report[d["key"]] = dict(m_scale=d["m_scale"], q_scale=d["q_scale"], k_ref=d["k_ref"], ref=d["ref"], rows=rows)
+        br = branch_report(energy, d, T)
+        report[d["key"]] = dict(m_scale=d["m_scale"], q_scale=d["q_scale"], k_ref=d["k_ref"], ref=d["ref"], rows=rows, branch=br)
+        print_branch(d["key"], br)
         print(f"== {d['key']} (rms error: N in % of mbl, M, Q in % of their scales {d['m_scale']:.4f}, {d['q_scale']:.4f}, util in % points)")
         for k, r in rows.items():
             print(f"  {k:11s} N {r['N']:5.2f}  unloading {r['N_unload']:5.2f}  on pin {r['N_pin']:5.2f}  M {r['M']:6.2f}  Q {r['Q']:6.2f}  "

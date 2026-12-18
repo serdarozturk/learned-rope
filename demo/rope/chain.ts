@@ -14,6 +14,23 @@ import { creepStep, stiffnessFactor } from '../../src/material/timeEffects';
 export const G = 9.81;
 export const weightSide = (kg: number) => Math.cbrt(kg / 7850);   // steel block side (m)
 
+/** Stiffness floor of a learned law (N per unit strain): the smallest secant of its first-loading
+ * curve from the strain where the force reaches 0.1 % of the mbl up to 30 % of the mbl. The
+ * secant at that first strain alone (as before) is the floor of a stiffening rope (steel), but on
+ * a softening one it overrides the law: the shock cord's first loading flattens (rubber core,
+ * sheath still slack), its secant at 20 % strain is ~1/10 of the small-strain one, and the
+ * floored chain held a 225 kg block at 0.35 kN where the law gives 0.03 kN. */
+export function stiffnessFloor(mat: RopeMaterial) {
+  let e = 1e-3;
+  while (mat.tension(e) < 1e-3 * mat.mbl && e < 1) e *= 2;
+  let k = mat.tension(e) / e;
+  for (let i = 0; i < 40 && mat.tension(e) < 0.3 * mat.mbl && e < 3; i++) {
+    e *= 1.25;
+    k = Math.min(k, mat.tension(e) / e);
+  }
+  return k;
+}
+
 export class Chain {
   n: number;                  // nodes
   x: Float64Array; p: Float64Array; v: Float64Array;   // positions, substep start, velocities
@@ -108,10 +125,7 @@ export class Chain {
     this.k0 = new Float64Array(m); this.fMax = new Float64Array(m);
     if (mat.segmentLaw) this.laws = Array.from({ length: m }, () => mat.segmentLaw!());
     if (mat.branch) {
-      // small-strain secant of the first loading (per unit strain), as the stiffness floor
-      let e0 = 1e-3;
-      while (mat.tension(e0) < 1e-3 * mat.mbl && e0 < 1) e0 *= 2;
-      const k1 = mat.tension(e0) / e0;
+      const k1 = stiffnessFloor(mat);
       for (let k = 0; k < m; k++) { this.k0[k] = k1 / this.L0[k]; this.kSec[k] = this.k0[k]; }
     }
     this.B = new Float64Array(m); this.R = new Float64Array(m); this.CP = new Float64Array(m);

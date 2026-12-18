@@ -994,6 +994,69 @@ The solver's per-iteration secant now probes the learned law without moving its 
 (`SegmentLaw.force(..., commit = false)`). Only the end-of-substep evaluation commits, as on the
 GPU, where the anchor is set once per substep.
 
+### Branch conditions in training; two chain fixes it exposed (2026-12-18)
+
+Open item 13. `train.py` adds three conditions to the loss (weight `TR_BRANCH`, default 1; the
+model uses 5), at histories sampled from real rows: a maximum em, a reversal er between the set
+and em, a strain e between them.
+
+- Unloading starts at the force of the loading it leaves, N(em | em, em, -1) = N(em | loading to
+  em). Only on loading rows, whose last reversal is the history of that loading. The first
+  version also used unloading rows with a virgin loading to em, which contradicts the data when
+  the loading had reversals; it cost fit (steel unloading error 2.1 -> 3.7 %) and was dropped.
+- Reloading starts where unloading stopped, N(er | em, er, +1) = N(er | em, em, -1).
+- A loop dissipates: N(e | em, er, +1) >= N(e | em, em, -1).
+
+`TR_EVAL=1 train.py` prints the conditions of a trained model. The data obey the first two
+(force continuous at a reversal: 312 steel reversals, median jump -0.2 %). They do not obey the
+third: in partial loops of the axial cases the reloading force at mid strain is below the
+unloading force in 69-89 % of loops (median -5 to -14 % of the force). The set grows during a
+loop (creep, ratcheting), which the history inputs do not carry, so at a fixed history the data
+look like an energy-creating loop. The condition is a physical constraint the model needs because
+it has no creep state, not a fit to the data.
+
+Run `runs/train_v11` (12 000 steps instead of 6 000, weight 5, ~15 min for the four ropes in
+parallel on the GPU). Held-out errors against v8 (% of mbl):
+
+| | N v8 / v11 | unloading v8 / v11 | unloading starts above loading v8 / v11 | inverted loops v8 / v11 |
+|---|---|---|---|---|
+| Nylon ax / two | 1.33 / 1.00, 2.26 / 2.09 | 2.18 / 1.36, 3.09 / 2.84 | 13 / 4 % | 18 / 5 % |
+| Polyester ax / two | 1.46 / 1.33, 5.50 / 5.65 | 1.81 / 1.43, 4.45 / 4.84 | 23 / 17 % | 49 / 19 % |
+| Steel ax / two | 1.48 / 1.07, 3.90 / 3.56 | 2.10 / 2.18, 5.50 / 4.49 | 72 / 43 % | 78 / 60 % |
+| Shock cord pin / two | 0.08 / 0.15, 0.31 / 0.30 | 0.00 / 0.00, 0.25 / 0.31 | 29 / 6 % | 56 / 11 % |
+
+The gaps at a reversal fell 2-5x (steel rms 2.8 -> 0.9 % of mbl). Steel loops are still inverted
+in about half of the samples, but by 0.75 % of mbl rms instead of 2.7 %. Without the demo's
+anchoring, a small steel loop gave back 9 % more work than it took (v8) and now 0.1 %; nylon,
+polyester and shock cord loops are within ±0.2 %. The anchoring stays as a safety net. Loops are
+narrower than before: nylon at 8 % +- 1 % dissipates 0.9 % of the reload work (v8 6.3 %), as the
+data's partial loops suggest.
+
+Chain checks (v11, CPU = GPU on every case of gpu-check):
+
+- Drops: nylon 5.97 kN, 60 % lost on the first catch (v8 57 %); polyester 9.13 kN, 10 %; steel
+  10.38 kN (v8 10.52).
+- Settle 6 s after: steel 1000 kg 9.80-9.82 kN, 2000 kg 19.42-19.84; nylon 300 kg 2.86-3.06 kN
+  (v8 2.63-3.60); polyester 300 kg 2.86-3.02 kN.
+- Hand test 225 kg: 40 of 40 moves without a break. Bars (6 seeds, bar / MBL against the fibre
+  table): nylon D/d 4 / 8 0.76 / 0.87 (0.77 / 0.91), polyester 0.79 / 0.93 (0.74 / 0.90), steel
+  D/d 8 / 16 0.77 / 0.89 (0.75 / 0.87).
+
+Two chain bugs showed up on the way, both independent of the model version:
+
+- **Stiffness floor.** The chain floors a segment's secant stiffness at the first-loading secant
+  where the force reaches 0.1 % of the mbl. The shock cord's curve flattens after that (secant at
+  20 % strain about 1/10 of it), so the floor overrode the law: a 225 kg block resting on the
+  ground held the cord at 0.35 kN (v8) or 0.82 kN (v10) where the law gives 0.03 kN, and v10 broke
+  the cord in the span scenario. The floor is now the smallest first-loading secant up to 30 % of
+  the mbl (`stiffnessFloor`, CPU and GPU). Unchanged for steel and polyester; nylon's floor fell
+  from 12 to 5 kN per unit strain with no change in its tests.
+- **Set table.** The set strain was found by bisection over [0, em], assuming the unloading force
+  is positive above the set and zero below. Below the set the network has no data; v11's nylon
+  branch after 18 % reaches zero at 9 % and rises again towards zero strain, so the set came out
+  as 0 (300 kg settled at 25 % strain with large swings, bar breaks at 1.2-1.3 x the MBL). It is
+  now found walking down from em to the first zero force.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -1030,12 +1093,13 @@ GPU, where the anchor is set once per substep.
     no hysteresis term yet (phase 1d) and its set stays near zero below 0.8 of the trained
     strain, so the loss is mostly friction. Needs measured first-cycle loss of a braided
     polyester rope before the showcase leans on polyester drops.
-13. Learned branch levels: unloading / reloading tables are off by up to ~8 % of the force at
-    the reversal (steel), enough to invert a small loop; the demo anchors them (see "Why a touch
-    broke the rope"). The model should learn it: continuity at reversals and a dissipation
-    penalty (reload work >= unload work over a cycle) in the training loss, or the branch as an
-    offset from the force at the reversal. Small-amplitude loops are ~3 % wide for nylon and
-    polyester, so a heavy block on them still swings for many seconds.
+13. Learned branch levels: the training loss now carries continuity at reversals and loop
+    dissipation ("Branch conditions in training"); the gaps fell 2-5x, but steel loops are still
+    inverted in about half of the samples (by 0.75 % of mbl), so the demo keeps its anchoring.
+    The data's partial loops look energy-creating because the set grows during a loop: a creep /
+    ratcheting state in the history inputs would let the model fit them instead of being held to
+    a constraint. Small loops are now narrow (nylon 0.9 %, polyester and steel < 0.2 % of the
+    reload work); a heavy block's sway is damped by the solver's damping, not by the material.
 14. Bend loss against the wrap angle: the chain scales the 180 deg loss linearly with the wrap.
     A fibre-level sweep at 30 / 60 / 90 deg wraps would settle it; free sharp bends (at a weight
     hook, a knot, the hand) carry no loss yet.

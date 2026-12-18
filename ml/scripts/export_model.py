@@ -13,7 +13,7 @@ set_table gives the set (input `set`) from the largest strain so far, for the so
 Test rows hold the network outputs computed here (g, dg/dx, util) for a few held-out rows, so
 the browser inference can be checked against PyTorch.
 
-  uv run python scripts/export_model.py [run_dir]     (default runs/train_v8)
+  uv run python scripts/export_model.py [run_dir]     (default runs/train_v11)
 """
 import json
 import sys
@@ -125,4 +125,4 @@ def main(run):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else ROOT / "runs" / "train_v8")
+    main(sys.argv[1] if len(sys.argv) > 1 else ROOT / "runs" / "train_v11")

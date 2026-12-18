@@ -159,15 +159,22 @@ function makeLawFactory(force: (e: number, em: number, er: number, dir: number) 
 function learned(base: RopeMaterial, net: RopeNet): RopeMaterial {
   const force = makeForce(net);
   const { ref, mbl, d, eps_train_max: eMax } = net.info;
-  // strain where the unloading branch from em reaches zero force (the chain's rest length
-  // offset), tabulated once and interpolated
-  const sMax = eMax, NT = 64;
+  // strain where the unloading branch from em first reaches zero force (the chain's rest length
+  // offset), tabulated once and interpolated. Found walking down from em: below the set the
+  // network has no data and its branch may rise again towards zero strain (nylon, v11: zero
+  // force from 9 % down after 18 %, positive again at 0), so a bisection over [0, em] that
+  // requires zero force at 0 took the set as 0.
+  const sMax = eMax, NT = 64, NS = 64;
   const setTab = new Float64Array(NT + 1);
   for (let i = 1; i <= NT; i++) {
     const em = (sMax * i) / NT;
     let lo = 0, hi = em;
-    if (force(0, em, em, -1) <= 0) {
-      for (let it = 0; it < 20; it++) {
+    for (let j = NS - 1; j >= 0; j--) {
+      const e = (em * j) / NS;
+      if (force(e, em, em, -1) <= 0) { lo = e; hi = (em * (j + 1)) / NS; break; }
+    }
+    if (hi < em || lo > 0) {
+      for (let it = 0; it < 16; it++) {
         const mid = (lo + hi) / 2;
         if (force(mid, em, em, -1) > 0) hi = mid; else lo = mid;
       }

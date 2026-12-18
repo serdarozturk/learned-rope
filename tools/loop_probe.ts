@@ -1,9 +1,9 @@
 // Hysteresis loop probe of a learned rope law (headless). Runs one segment law (the chain's
 // tables) through first loading to em, unloading to em - amp and reloading past em, and prints
 // the work of the loop: the work put in on reloading must exceed the work given back on
-// unloading (a loop that dissipates). 'raw' prints the network's branches without anchoring.
+// unloading (a loop that dissipates). 'raw' runs the network's branches without anchoring.
 //
-//   node /tmp/loop.mjs [material] [em %] [amplitude %] [cycles]
+//   node /tmp/loop.mjs [material] [em %] [amplitude %] [cycles] [raw]
 import { readFile } from 'node:fs/promises';
 import { loadLearnedMaterials } from '../demo/rope/learned';
 
@@ -16,7 +16,8 @@ const mat = learned.find((m) => m.key === key)!;
 const law = mat.segmentLaw!();
 const em = Number(emS) / 100, e1 = em - Number(ampS) / 100, n = 200;
 let eMax = 0, er = 0, dir = 1;
-const at = (e: number) => { eMax = Math.max(eMax, e); return law.force(e, eMax, er, dir); };
+const raw = process.argv[6] === 'raw';   // the network directly, without the chain's anchoring
+const at = (e: number) => { eMax = Math.max(eMax, e); return raw ? mat.branch!(e, eMax, er, dir) : law.force(e, eMax, er, dir); };
 for (let i = 1; i <= n; i++) at((em * i) / n);
 console.log(`${mat.label}: first loading to ${(100 * em).toFixed(3)} % -> ${(at(em) / 1e3).toFixed(3)} kN`);
 for (let c = 0; c < Number(cycS); c++) {

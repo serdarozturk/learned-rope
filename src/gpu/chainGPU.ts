@@ -17,7 +17,7 @@
 // when the segment unloads or comes within half a band of it (the CPU builds it on first use),
 // so the first substep of an unloading leg can use the previous table; unloading points past the
 // trained strain continue with the smallest slope (0.5 break load per reference strain).
-import type { Chain } from '../../demo/rope/chain';
+import { type Chain, stiffnessFloor } from '../../demo/rope/chain';
 import type { RopeNet } from '../material/ropeNet';
 import { NET_OUT, RopeNetGPU } from './ropeNetGPU';
 
@@ -639,10 +639,8 @@ export class ChainGPU {
     const first = new Float32Array(NF + 1);
     const branch = mat.branch!;
     for (let i = 0; i <= NF; i++) { const e = eTop * i / NF; first[i] = branch(e, e, 0, 1); }
-    // small-strain secant (stiffness floor), as in Chain
-    let e0 = 1e-3;
-    while (mat.tension(e0) < 1e-3 * mat.mbl && e0 < 1) e0 *= 2;
-    const k1 = mat.tension(e0) / e0;
+    // stiffness floor, as in Chain
+    const k1 = stiffnessFloor(mat);
 
     const nodeData = new Float32Array(R * N * NODE_FLOATS);
     const segData = new Float32Array(R * m * SEG_FLOATS);
