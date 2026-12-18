@@ -851,6 +851,44 @@ rebound. One 1/60 s frame (24 substeps, 81 nodes): 1 rope 2.2 ms, 64 ropes 11 ms
 The held point now follows the mouse at most at 8 m/s (both chains): a pointer jump of half a
 metre in one frame was a 30 m/s yank and broke a rope carrying 225 kg (92 kN on the CPU too).
 
+### Why a touch broke the rope; hand, secant and branch fixes (2026-12-18)
+
+"The rope breaks as soon as the mouse touches it" had three causes (`tools/hand_test.ts`,
+`tools/osc_test.ts`, `tools/loop_probe.ts`):
+
+1. **The hand was infinitely strong.** The held node was kinematic: it went where the pointer
+   went, whatever the force. With 225 kg hanging, a 5 cm move pulled 6-12 kN, a 0.5 m drag
+   6-18 kN, and every rope but the shock cord broke in some move (steel from a 5 cm jump). The
+   hand is now a stiff spring (4 kN/m) with a force cap (0.6 kN, about what a person pulls),
+   folded into the held node's implicit step (mass m + k h^2, prediction moved towards the
+   hand), so the direct chain solve sees it; past the cap the rope slides through the hand.
+   The grab keeps the offset between the pointer and the node (the hand used to jump up to
+   24 px, ~10 cm, onto the pointer). Now no move breaks any rope at 225 kg; steel stays below
+   16 % of its strength (CPU and GPU, `gpu-check.html`).
+2. **A lagged secant stiffness created energy.** The learned law's secant came from the end of
+   the previous substep. On a stiffening curve (steel) that pulls too little while a segment
+   stretches and too much while it shortens. The secant is now taken at the current strain in
+   every iteration (a table lookup), as for the classic laws.
+3. **The learned hysteresis loops ran the wrong way round.** The network's branch levels are off
+   by a few % of the force: steel unloads from 8 % above its loading curve (11.3 against
+   10.4 kN at 0.35 %), above its reloading curve too, so every oscillation gained energy. A
+   1000 kg block on steel, left alone, grew from rest to 2.4..18 kN in 5 s (the classic steel
+   settled in 1 s). Polyester (at 3 %) and the shock cord did the same at small amplitudes.
+   The chain now anchors each unloading / reloading table where it starts: an unloading branch
+   may not start above the force at the reversal, a reloading branch not below it (only the
+   energy-creating direction is corrected: a drop on unloading, which the network learned for
+   nylon, dissipates and stays), and reloading meets the first-loading curve at em - band. The
+   learned shapes stay. Loop work over a cycle, before / after: steel 0.35 % +-0.1: -9 % / +0.8 %;
+   polyester 3 %: -4.6 % / +0.6 %; nylon 25 %: +3.2 % / +3.4 %; polyester 9 %: +2.7 % / +2.6 %.
+   1000 and 2000 kg on steel now settle (9.81 kN); drop tests unchanged (nylon 5.97 kN, 58 %
+   loss; polyester 9.13 kN). Open item 13 for the model itself.
+
+Left as physical: with a light weight on steel (25 kg) the hand can throw the weight up ~0.45 m;
+caught by the stiff rope it gives a one-substep peak of 22-27 kN (energy balance 15-19 kN), no
+break (a break needs ~3 substeps over the strength). Steel really is that harsh with slack.
+The steel drop check's peak is a second catch after a bounce and moves with small changes
+(CPU / GPU now 13.3 / 11.6 kN; quasi-static energy balance 10.7 kN).
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -885,6 +923,12 @@ metre in one frame was a 30 m/s yank and broke a rope carrying 225 kg (92 kN on 
     no hysteresis term yet (phase 1d) and its set stays near zero below 0.8 of the trained
     strain, so the loss is mostly friction. Needs measured first-cycle loss of a braided
     polyester rope before the showcase leans on polyester drops.
+13. Learned branch levels: unloading / reloading tables are off by up to ~8 % of the force at
+    the reversal (steel), enough to invert a small loop; the demo anchors them (see "Why a touch
+    broke the rope"). The model should learn it: continuity at reversals and a dissipation
+    penalty (reload work >= unload work over a cycle) in the training loss, or the branch as an
+    offset from the force at the reversal. Small-amplitude loops are ~3 % wide for nylon and
+    polyester, so a heavy block on them still swings for many seconds.
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 

@@ -61,7 +61,15 @@ export class GpuChain {
     this.cpu.hang(i, kg);
     this.gpu.setNode(i, this.cpu.mass[i], this.cpu.nodeR[i], !!this.cpu.pinned[i]);
   }
-  grab(i: number) { this.cpu.grab(i); this.gpu.hold(i, this.cpu.heldTarget); }
+  grab(i: number) { this.cpu.grab(i); this.gpu.hold(i, this.cpu.heldTarget, true); }
+  get handMaxForce() { return this.cpu.handMaxForce; }
+  /** Hand force (N), from the read-back position of the held node (a frame or two old). */
+  handForce() {
+    const i = this.cpu.held, t = this.cpu.heldTarget, x = this.cpu.x;
+    if (i < 0) return 0;
+    const d = Math.hypot(t[0] - x[3 * i], t[1] - x[3 * i + 1], t[2] - x[3 * i + 2]);
+    return Math.min(this.cpu.handStiffness * d, this.cpu.handMaxForce);
+  }
   release() { this.cpu.release(); this.gpu.hold(-1); }
   ropeLength() { return this.cpu.ropeLength(); }
 

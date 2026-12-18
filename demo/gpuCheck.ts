@@ -160,6 +160,54 @@ for (const [key, kg, fall] of [['nylon_learned', 80, 1.3], ['steel_learned', 80,
 }
 result.chain = chainRes;
 
+// ---- settling and the hand: a block ramped onto a hanging 2 m rope (1 s), left 2 s, then the
+// hand pulls node 40 sideways 0.5 m at 2 m/s; CPU and GPU, top tension band per 0.5 s ----
+const handRes: Record<string, unknown> = {};
+for (const [key, kg] of [['steel_learned', 1000], ['steel_learned', 225], ['nylon_learned', 225], ['polyester_learned', 225]] as const) {
+  const mat = mats.find((m) => m.key === key)!;
+  const mk = () => {
+    const c = new Chain(mat, Array.from({ length: 81 }, (_, i) => [0, 3.2 - (2 * i) / 80, 0]), 3);
+    c.pin(0);
+    return c;
+  };
+  const cpu = mk();
+  const g = new ChainGPU(device, gpu, mk(), model.nets[ROPE[key]], { ropes: 1, netKey: ROPE[key], family: model.index.families.indexOf(ROPE[key]) });
+  const h = 1 / 60;
+  const bands: string[] = [];
+  let lo = [Infinity, Infinity], hi = [0, 0], peak = [0, 0];
+  let g0: number[] = [];
+  for (let s = 0; s < 300; s++) {
+    const m = kg * Math.min(1, s / 60);
+    cpu.hang(80, m);
+    g.setNode(80, cpu.mass[80], cpu.nodeR[80], false);
+    if (s === 180) {
+      cpu.grab(40);
+      g0 = [...cpu.heldTarget];
+      g.hold(40, g0, true);
+    }
+    if (s >= 180) {
+      const tgt = [g0[0] + Math.min((s - 180) * h * 2, 0.5), g0[1], g0[2]];
+      cpu.heldTarget = tgt;
+      g.hold(40, tgt);
+    }
+    cpu.step(h); g.step(h);
+    const r = await g.read();
+    const tc = cpu.tension[0], tg = r.tension[0];
+    lo = [Math.min(lo[0], tc), Math.min(lo[1], tg)]; hi = [Math.max(hi[0], tc), Math.max(hi[1], tg)];
+    peak = [Math.max(peak[0], ...cpu.tension), Math.max(peak[1], ...r.tension)];
+    if ((s + 1) % 30 === 0) {
+      bands.push(`${((s + 1) * h).toFixed(1)}s ${(lo[0] / 1e3).toFixed(2)}..${(hi[0] / 1e3).toFixed(2)} / ${(lo[1] / 1e3).toFixed(2)}..${(hi[1] / 1e3).toFixed(2)}`);
+      lo = [Infinity, Infinity]; hi = [0, 0];
+    }
+  }
+  const r = await g.read();
+  const dx = Math.hypot(cpu.x[120] - r.x[120], cpu.x[121] - r.x[121], cpu.x[122] - r.x[122]);
+  handRes[`${key}_${kg}`] = { bands, peak, dx };
+  log(`${key} ${kg} kg, settle then hand: top tension CPU / GPU (kN): ${bands.join(' | ')}; peak ${(peak[0] / 1e3).toFixed(2)} / ${(peak[1] / 1e3).toFixed(2)} kN; held node apart ${(1000 * dx).toFixed(1)} mm`);
+  g.destroy();
+}
+result.hand = handRes;
+
 // speed: many ropes, one step of 1/60 s with the chain's substeps (24)
 const perf: Record<number, number> = {};
 const nylon = mats.find((m) => m.key === 'nylon_learned')!;

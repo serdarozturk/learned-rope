@@ -22,9 +22,9 @@ import type { RopeNet } from '../material/ropeNet';
 import { NET_OUT, RopeNetGPU } from './ropeNetGPU';
 
 export const CHAIN_MAX_NODES = 256;
-const SEG_FLOATS = 28 + 66;
+const SEG_FLOATS = 32 + 66;
 const NODE_FLOATS = 12;
-const ROPE_WORDS = 16;
+const ROPE_WORDS = 20;
 const NF = 48, NU = 16, NIN = 23;
 
 // constant slots (uniform array of 256 floats)
@@ -32,7 +32,7 @@ const C = {
   mbl: 0, ref: 1, eTop: 2, band: 3, q: 4, kMin: 5, tol: 6, tau: 7, drag: 8, massScale: 9,
   massRelax: 10, groundMu: 11, iterations: 12, rateSlope: 13, rateMax: 14, creepLoad: 15,
   creepStrain: 16, timeOn: 17, g: 18, nBars: 19, family: 20, nNodes: 21, setNT: 22, sMax: 23,
-  setStep: 24, setN: 25, nRopes: 26, setTab: 32, setExp: 100, bars: 164,
+  setStep: 24, setN: 25, nRopes: 26, handK: 27, handMax: 28, setTab: 32, setExp: 100, bars: 164,
 } as const;
 
 const WGSL_COMMON = /* wgsl */ `
@@ -43,7 +43,8 @@ struct Seg {
   legT0: f32, rateF: f32, creep: f32, tension: f32,
   strength: f32, broken: f32, over: f32, firstKey: f32,
   uEm: f32, uEr: f32, uDir: f32, uLo: f32,
-  uSpan: f32, rate: f32, pad0: f32, pad1: f32,
+  uSpan: f32, rate: f32, aE: f32, aF: f32,       // anchoring of the unloading table (see
+  aDa: f32, aD1: f32, aPend: f32, pad0: f32,    // demo/rope/learned.ts): strain, force, offsets
   tab: array<f32, 66>,   // [0, 49) first loading, [49, 66) unloading
 }
 @group(0) @binding(5) var<uniform> cst: array<vec4f, 64>;
@@ -61,6 +62,7 @@ struct Node { x: vec4f, v: vec4f, q: vec4f }   // q: mass, effective mass, conta
 struct Rope {
   frame: u32, held: i32, tx: f32, ty: f32, tz: f32, S: u32, h: f32, pad0: u32,   // from the CPU
   time: f32, s: u32, lastFrame: u32, peak: f32, hx: f32, hy: f32, hz: f32, brokeAt: i32,
+  sx: f32, sy: f32, sz: f32, pad1: u32,   // from the CPU: hand position at the frame start
 }
 struct Items { count: atomic<u32>, valid: atomic<u32>, p1: u32, p2: u32, info: array<vec4u> }
 
@@ -88,7 +90,6 @@ var<workgroup> sT: array<f32, 256>;
 var<workgroup> flag: u32;
 var<workgroup> wTime: f32;
 var<workgroup> wS: u32;
-var<workgroup> wHs: vec3f;
 
 fn gd(i: u32) -> vec3f { return vec3f(sd[3u * i], sd[3u * i + 1u], sd[3u * i + 2u]); }
 fn gp(i: u32) -> vec3f { return vec3f(sp[3u * i], sp[3u * i + 1u], sp[3u * i + 2u]); }
@@ -146,10 +147,41 @@ fn lawTension(gk: u32, eps: f32) -> f32 {
   }
   let lo = segs[gk].uLo;
   if (eps <= lo) { return 0.0; }
+  let f = unloadRaw(gk, eps);
+  if (segs[gk].aPend > 0.5) { return max(0.0, f); }
+  let ea = segs[gk].aE;
+  if (segs[gk].uDir < 0.0) {
+    let w = select(1.0, clamp((eps - lo) / (ea - lo), 0.0, 1.0), ea > lo);
+    return max(0.0, f + segs[gk].aDa * w);
+  }
+  let eb = segs[gk].uEm - C(${C.band}u);
+  let tt = select(1.0, clamp((eps - ea) / (eb - ea), 0.0, 1.0), eb - ea > 1e-12);
+  return max(0.0, f + segs[gk].aDa * (1.0 - tt) + segs[gk].aD1 * tt);
+}
+fn unloadRaw(gk: u32, eps: f32) -> f32 {
+  let lo = segs[gk].uLo;
+  if (eps <= lo) { return 0.0; }
   let u = (eps - lo) / segs[gk].uSpan * f32(NU);
   let i = u32(min(max(floor(u), 0.0), f32(NU - 1u))); let f = clamp(u - f32(i), 0.0, 1.0);
   let a = segs[gk].tab[NF + 1u + i]; let b = segs[gk].tab[NF + 2u + i];
-  return max(0.0, a + (b - a) * f);
+  return a + (b - a) * f;
+}
+// offsets of a new unloading table, on its first substep (demo/rope/learned.ts): continuous with
+// the previous branch at aE only where it would otherwise create energy; a reloading table meets
+// the first-loading curve at em - band
+fn anchor(gk: u32) {
+  if (segs[gk].aPend < 0.5) { return; }
+  let em = segs[gk].epsMax; let band = C(${C.band}u);
+  let ok = segs[gk].uSpan > 0.0 && abs(em - segs[gk].uEm) <= band && segs[gk].uDir == segs[gk].dir
+    && abs(segs[gk].epsRev - segs[gk].uEr) * C(${C.q}u) <= 1.0;
+  if (!ok) { return; }
+  let ea = segs[gk].aE; let eb = segs[gk].uEm - band;
+  var d1 = 0.0;
+  if (segs[gk].uDir > 0.0) { d1 = firstLoading(gk, eb) - unloadRaw(gk, eb); }
+  let gap = segs[gk].aF - select(0.0, unloadRaw(gk, ea), ea > segs[gk].uLo);
+  segs[gk].aDa = select(max(gap, 0.0), min(gap, 0.0), segs[gk].uDir < 0.0);
+  segs[gk].aD1 = d1;
+  segs[gk].aPend = 0.0;
 }
 
 fn writeItem(idx: u32, e: f32, em: f32, er: f32, dir: f32, gk: u32, slot: u32, extra: f32) {
@@ -183,20 +215,18 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
 
   if (t == 0u) {
     var rp = ropes[r];
-    if (rp.lastFrame != rp.frame) {   // a new frame: substep counter and held start position
-      rp.lastFrame = rp.frame; rp.s = 0u;
-      if (rp.held >= 0) { let hn = nodes[r * N + u32(rp.held)].x; rp.hx = hn.x; rp.hy = hn.y; rp.hz = hn.z; }
-    }
+    if (rp.lastFrame != rp.frame) { rp.lastFrame = rp.frame; rp.s = 0u; }   // a new frame
     rp.time += rp.h;
     ropes[r].lastFrame = rp.lastFrame; ropes[r].s = rp.s; ropes[r].time = rp.time;
-    ropes[r].hx = rp.hx; ropes[r].hy = rp.hy; ropes[r].hz = rp.hz;
-    wTime = rp.time; wS = rp.s; wHs = vec3f(rp.hx, rp.hy, rp.hz);
+    wTime = rp.time; wS = rp.s;
   }
   let h = ropes[r].h; let S = ropes[r].S; let held = ropes[r].held;
   let tgtPos = vec3f(ropes[r].tx, ropes[r].ty, ropes[r].tz);
+  let handFrom = vec3f(ropes[r].sx, ropes[r].sy, ropes[r].sz);
 
   // ---- tensions of the last substep (mass scaling), broken flags ----
   if (isSeg) {
+    anchor(gk);
     sT[t] = segs[gk].tension / segs[gk].L0;
     sbrk[t] = segs[gk].broken;
   }
@@ -209,7 +239,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     let nd = nodes[gi];
     x = nd.x.xyz; v = nd.v.xyz; q = nd.q;
     let mass = q.x;
-    if (q.w > 0.5 || i32(t) == held) { w = 0.0; q.y = mass; }
+    if (q.w > 0.5) { w = 0.0; q.y = mass; }
     else {
       let tl = select(0.0, sT[max(t, 1u) - 1u], t > 0u);
       let tr = select(0.0, sT[t], t < m);
@@ -225,7 +255,15 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       v.y -= C(${C.g}u) * h * mass * w;
       d = v * h;
     }
-    if (i32(t) == held) { d = wHs + (tgtPos - wHs) * (f32(s + 1u) / f32(S)) - x; }
+    if (i32(t) == held && w > 0.0) {   // the hand: a stiff spring with a force cap (Chain.step)
+      let k = C(${C.handK}u);
+      var aim = handFrom + (tgtPos - handFrom) * (f32(s + 1u) / f32(S)) - x;   // relative to x
+      let al = length(aim);
+      if (k * al > C(${C.handMax}u)) { aim *= C(${C.handMax}u) / (k * al); }
+      let me = 1.0 / w; let kh = k * h * h;
+      d = (me * d + kh * aim) / (me + kh);
+      w = 1.0 / (me + kh);
+    }
     putd(t, d);
     sw[t] = w;
   }
@@ -271,7 +309,10 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       act = !brk && (d > -1e-3 || lam < 0.0);
       gam = 0.0;
       if (!brk && act) {
-        kk = segs[gk].kSec;
+        // secant at the current strain (Chain.solve): a lagged one creates energy on a
+        // stiffening curve
+        let dd = max(d, 1e-4);
+        kk = max(segs[gk].rateF * lawTension(gk, segs[gk].epsSet + dd) / (dd * L0), segs[gk].k0);
         let alpha = 1.0 / (kk * h * h);
         let tauK = min(C(${C.tau}u), 1.0 / sqrt(kk * (sw[t] + sw[t + 1u] + 1e-12)));
         gam = tauK / h;
@@ -357,8 +398,9 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       T = max(0.0, -lam / (h * h));
       var eps = length(segVec(t)) / sg.L0 - 1.0 - sg.creep;
       let es = sg.epsSet;
-      var F = 0.0;
-      if (eps > es) { F = sg.rateF * lawTension(gk, eps); }
+      var Fl = 0.0;
+      if (eps > es) { Fl = lawTension(gk, eps); }
+      var F = sg.rateF * Fl;
       let em = sg.epsMax;
       if (eps > em) {
         if (F > T && F > sg.fMax) { eps = em + (eps - em) * max(0.0, (T - sg.fMax) / (F - sg.fMax)); }
@@ -429,6 +471,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
           let lo = min(setStrain(emq), emq) * 0.98;
           let span = max(emq - lo, 1e-9);
           sg.uLo = lo; sg.uSpan = span;
+          sg.aE = eps; sg.aF = Fl; sg.aPend = 1.0;   // the previous branch where it ends
           let eHi = C(${C.eTop}u);
           for (var i = 0u; i <= NU; i++) {
             let e = lo + span * f32(i) / f32(NU);
@@ -521,6 +564,7 @@ export class ChainGPU {
     c[C.timeOn] = te ? 1 : 0;
     if (te) { c[C.rateSlope] = te.rateSlope; c[C.rateMax] = te.rateMax; c[C.creepLoad] = te.creepLoad; c[C.creepStrain] = te.creepStrain; }
     c[C.g] = 9.81; c[C.family] = opt.family; c[C.nNodes] = N; c[C.nRopes] = R;
+    c[C.handK] = cpu.handStiffness; c[C.handMax] = cpu.handMaxForce;
     c[C.setNT] = 64; c[C.sMax] = eTop;
     for (let i = 0; i <= 64; i++) c[C.setTab + i] = mat.setStrain(eTop * i / 64);
     const st = info.set_table;
@@ -552,10 +596,10 @@ export class ChainGPU {
         const o = (r * m + k) * SEG_FLOATS;
         const k0 = k1 / cpu.L0[k];
         // L0 epsMax epsSet fMax kSec k0 epsF epsExt tExt dir epsRev legE0 legT0 rateF creep tension
-        // strength broken over firstKey uEm uEr uDir uLo uSpan rate
+        // strength broken over firstKey uEm uEr uDir uLo uSpan rate aE aF aDa aD1 aPend
         segData.set([cpu.L0[k], 0, 0, 0, k0, k0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0,
-          cpu.strength[k], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], o);
-        segData.set(first, o + 28);
+          cpu.strength[k], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], o);
+        segData.set(first, o + 32);
       }
     }
     const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
@@ -595,12 +639,14 @@ export class ChainGPU {
     };
   }
 
-  /** Holds node `node` of every rope at `target` (kinematic), or releases it (node < 0). */
-  hold(node: number, target?: number[]) {
+  /** The hand (a capped spring, as Chain's) holds node `node` of every rope and pulls it to
+   *  `target`, or lets go (node < 0); `grab`: a new hold, the hand starts at the target. */
+  hold(node: number, target?: number[], grab = false) {
     const f = new Float32Array(this.ropeCtrl), i = new Int32Array(this.ropeCtrl);
     for (let r = 0; r < this.ropes; r++) {
       i[r * ROPE_WORDS + 1] = node;
       if (target) f.set(target, r * ROPE_WORDS + 2);
+      if (target && grab) f.set(target, r * ROPE_WORDS + 16);
     }
   }
 
@@ -617,8 +663,13 @@ export class ChainGPU {
     this.frame++;
     const u = new Uint32Array(this.ropeCtrl), f = new Float32Array(this.ropeCtrl);
     for (let r = 0; r < R; r++) { u[r * ROPE_WORDS] = this.frame; u[r * ROPE_WORDS + 5] = S; f[r * ROPE_WORDS + 6] = h; }
-    // only the CPU-owned words of each rope (the first 8)
-    for (let r = 0; r < R; r++) this.device.queue.writeBuffer(this.bufs.ropes, r * ROPE_WORDS * 4, this.ropeCtrl, r * ROPE_WORDS * 4, 32);
+    // only the CPU-owned words of each rope (the first 8 and the hand start, 16..19); the hand
+    // moves from where it was at the end of the last frame
+    for (let r = 0; r < R; r++) {
+      this.device.queue.writeBuffer(this.bufs.ropes, r * ROPE_WORDS * 4, this.ropeCtrl, r * ROPE_WORDS * 4, 32);
+      this.device.queue.writeBuffer(this.bufs.ropes, (r * ROPE_WORDS + 16) * 4, this.ropeCtrl, (r * ROPE_WORDS + 16) * 4, 16);
+      f.copyWithin(r * ROPE_WORDS + 16, r * ROPE_WORDS + 2, r * ROPE_WORDS + 5);
+    }
     const enc = this.device.createCommandEncoder();
     const pass = enc.beginComputePass();
     for (let s = 0; s < S; s++) {

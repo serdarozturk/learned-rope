@@ -96,23 +96,56 @@ function makeLawFactory(force: (e: number, em: number, er: number, dir: number) 
     const i = Math.min(Math.max(Math.floor(u), 0), t.length - 2), f = u - i;
     return t[i] + (t[i + 1] - t[i]) * f;
   };
+  const firstAt = (eps: number, er: number) =>
+    eps > eTop ? (directCalls++, force(eps, eps, er, 1)) : interp(firstCurve(er), (eps / eTop) * NF);
+  const rawAt = (c: Curve, eps: number) => (eps <= c.lo ? 0 : interp(c.t, ((eps - c.lo) / c.span) * NU));
   return (): SegmentLaw => {
     // the segment keeps a reference to its current table: the map lookup only on a history change
     let kEm = NaN, kEr = NaN, kDir = 0;
     let cur: Curve = { t: new Float64Array(NU + 1), lo: 0, span: 1 };
+    // Anchoring of the branch below the maximum. The network's branch levels are off by a few %
+    // of the force (steel unloads from 8 % above the loading curve), as much as the width of a
+    // small hysteresis loop, so the learned loop could run the wrong way round and create energy
+    // every cycle (a 1000 kg block on steel oscillated up to 2.4..18 kN). A loop dissipates when
+    // unloading gives back less than reloading took: an unloading branch must not start above
+    // the force at the reversal, a reloading branch not below it, and reloading rejoins the
+    // first-loading curve at the maximum. So the learned branch keeps its shape and gets an
+    // offset: da at the strain ea where it began, fading out at the set strain (unloading) or
+    // turning into d1, which meets the first-loading curve at eb = em - band (reloading).
+    let ea = 0, da = 0, d1 = 0, eb = 0;
+    let lastE = 0, lastF = 0;   // the latest evaluation: the previous branch at a history change
+    const branch = (eps: number) => {
+      if (eps <= cur.lo) return 0;
+      const f = rawAt(cur, eps);
+      if (kDir < 0) {
+        const w = ea > cur.lo ? Math.min(Math.max((eps - cur.lo) / (ea - cur.lo), 0), 1) : 1;
+        return f + da * w;
+      }
+      const t = eb - ea > 1e-12 ? Math.min(Math.max((eps - ea) / (eb - ea), 0), 1) : 1;
+      return f + da * (1 - t) + d1 * t;
+    };
     return {
       force(eps, em, er, dir) {
-        if (eps <= 0) return 0;
-        if (eps >= em - band) {
-          if (eps > eTop) { directCalls++; return force(eps, eps, er, 1); }   // past the table
-          return interp(firstCurve(er), (eps / eTop) * NF);
+        let F: number;
+        if (eps >= em - band) F = firstAt(Math.max(eps, 0), er);
+        else {
+          if (dir !== kDir || !(Math.abs(em - kEm) <= band / 2) || !(Math.abs(er - kEr) * q <= 0.5)) {
+            kEm = em; kEr = er; kDir = dir;
+            cur = unloadCurve(em, er, dir);
+            ea = lastE; eb = em - band;
+            da = 0; d1 = 0;
+            if (dir > 0) d1 = firstAt(eb, er) - rawAt(cur, eb);
+            // at the previous branch's force where it ended, but only in the direction that would
+            // create energy: an unloading branch may start lower (a quick initial drop, as the
+            // network learned for nylon, dissipates), not higher; a reloading branch the reverse
+            const gap = lastF - branch(ea);
+            da = dir < 0 ? Math.min(gap, 0) : Math.max(gap, 0);
+          }
+          F = branch(eps);
         }
-        if (dir !== kDir || !(Math.abs(em - kEm) <= band / 2) || !(Math.abs(er - kEr) * q <= 0.5)) {
-          kEm = em; kEr = er; kDir = dir;
-          cur = unloadCurve(em, er, dir);
-        }
-        if (eps <= cur.lo) return 0;
-        return Math.max(0, interp(cur.t, ((eps - cur.lo) / cur.span) * NU));
+        F = eps <= 0 ? 0 : Math.max(0, F);
+        lastE = eps; lastF = F;
+        return F;
       },
     };
   };

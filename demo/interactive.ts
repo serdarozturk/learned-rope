@@ -86,7 +86,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       <input id="kg" type="range" min="0" max="100" value="30" style="flex:1"><span id="kgv" style="width:70px;text-align:right"></span></div>
     <div class="row" id="stats" style="display:block;line-height:1.5"></div>
     <div class="legend"><span>gerilim / yerel dayanım:</span><span class="bar"></span><span>0 → 1</span></div>
-    <div style="font-size:11px;color:#999;margin-top:6px">İpi fareyle tutup sürükle, bırakınca fırlar. Boş yerde sürüklemek kamerayı döndürür.
+    <div style="font-size:11px;color:#999;margin-top:6px">İpi fareyle tutup sürükle, bırakınca fırlar. El bir insan kadar güçlü: en çok 0,6 kN çeker, fazlasında ip elde kayar. Boş yerde sürüklemek kamerayı döndürür.
       Klasik fizik önizlemesi: malzeme eğrileri kalibre edilmiş ürünlerden. "Öğrenilmiş" seçenekleri
       lif simülasyonundan eğitilmiş halat ağlarını kullanır (bu zincirde sadece eksenel: uzama, yükleme geçmişi, kalıcı uzama).</div>`;
   const matSel = ui.querySelector<HTMLSelectElement>('#mat')!;
@@ -186,13 +186,19 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     mouseTarget = [...chain.heldTarget];
     const p = new THREE.Vector3(chain.x[3 * best], chain.x[3 * best + 1], chain.x[3 * best + 2]);
     plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), p);
+    // keep the offset between the pointer and the node (up to 24 px, ~10 cm): the hand must not
+    // jump to the pointer when it takes hold
+    ray.setFromCamera(ndc, camera);
+    grabOffset = ray.ray.intersectPlane(plane, hit) ? [hit.x - p.x, hit.y - p.y, hit.z - p.z] : [0, 0, 0];
     el.setPointerCapture(e.pointerId);
   }, { capture: true });
   el.addEventListener('pointermove', (e) => {
     if (chain.held < 0) return;
     toNdc(e);
     ray.setFromCamera(ndc, camera);
-    if (ray.ray.intersectPlane(plane, hit)) mouseTarget = [hit.x, Math.max(hit.y, chain.radius), hit.z];
+    if (ray.ray.intersectPlane(plane, hit)) {
+      mouseTarget = [hit.x - grabOffset[0], Math.max(hit.y - grabOffset[1], chain.radius), hit.z - grabOffset[2]];
+    }
   });
   const up = () => { if (chain.held >= 0) { chain.release(); controls.enabled = true; } };
   el.addEventListener('pointerup', up);
@@ -201,7 +207,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   // The held point follows the mouse at most at HAND_SPEED: a pointer that jumps half a metre in
   // one frame is a 30 m/s hand, and the rope (with a weight on it) took it as a shock load and broke
   const HAND_SPEED = 8;   // m/s
-  let mouseTarget = [0, 0, 0];
+  let mouseTarget = [0, 0, 0], grabOffset = [0, 0, 0];
   function moveHand(h: number) {
     if (chain.held < 0) return;
     const t = chain.heldTarget, d = [0, 1, 2].map((i) => mouseTarget[i] - t[i]);
@@ -264,6 +270,10 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     if (weightNode >= 0) {
       html += ` · ağırlık ${kgNow.toFixed(0)} kg (${kN(weightN)} kN)`;
       if (chain.x[3 * weightNode + 1] <= chain.nodeR[weightNode] + 1e-3) html += ' · <i>yerde</i>';
+    }
+    if (chain.held >= 0) {
+      const F = chain.handForce();
+      html += `<br>el ${kN(F)} kN` + (F >= 0.98 * chain.handMaxForce ? ' · <i>ip elde kayıyor (bir insanın çekebileceği en çok)</i>' : '');
     }
     if (chain.brokeAt >= 0) {
       const at = (100 * (chain.brokeAt + 0.5) / (chain.n - 1)).toFixed(0);

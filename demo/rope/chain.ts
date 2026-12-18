@@ -45,8 +45,19 @@ export class Chain {
   private over: Uint8Array;   // consecutive substeps above strength
   peak = 0;                   // highest segment tension seen (N)
   brokeAt = -1;               // first segment that broke
-  held = -1;                  // node held by the mouse (kinematic)
+  held = -1;                  // node held by the mouse
   heldTarget = [0, 0, 0];
+  // The hand is a stiff spring with a force cap, not a kinematic point: a kinematic hand is
+  // infinitely strong, and a mouse move of a few cm on a rope holding a weight pulled 6-18 kN
+  // (any rope broke; steel from a 5 cm move). A person pulls at most about body weight; past
+  // that the rope slides through the hand. Folded into the held node's implicit step:
+  // inertia m/h^2 |x - x~|^2 plus k/2 |x - aim|^2 gives the mass m + k h^2 and the prediction
+  // (m x~ + k h^2 aim) / (m + k h^2), so the direct chain solve sees the hand as it is.
+  handStiffness = 4000;       // N/m
+  handMaxForce = 600;         // N
+  handF = 0;                  // hand force of the last substep (N)
+  private handFrom = [0, 0, 0];
+  private handAim = [0, 0, 0];
   extraMass = new Map<number, number>();   // weights hanging on nodes (kg)
   substeps = 24;
   iterations = 3;
@@ -123,7 +134,7 @@ export class Chain {
     for (let i = 0; i < n; i++) {
       const left = i > 0 ? L0[i - 1] : 0, right = i < n - 1 ? L0[i] : 0;
       this.mass[i] = mat.mu * (left + right) / 2 + (this.extraMass.get(i) ?? 0);
-      this.w[i] = this.pinned[i] || i === this.held ? 0 : 1 / this.mass[i];
+      this.w[i] = this.pinned[i] ? 0 : 1 / this.mass[i];
     }
   }
 
@@ -146,7 +157,7 @@ export class Chain {
     if (this.mEff.length !== n) this.mEff = Float64Array.from(mass);
     const relax = 1 - Math.exp(-h / this.massRelax);
     for (let i = 0; i < n; i++) {
-      if (this.pinned[i] || i === this.held) { w[i] = 0; this.mEff[i] = mass[i]; continue; }
+      if (this.pinned[i]) { w[i] = 0; this.mEff[i] = mass[i]; continue; }
       const tl = i > 0 ? tension[i - 1] / L0[i - 1] : 0;
       const tr = i < n - 1 ? tension[i] / L0[i] : 0;
       const target = Math.max(mass[i], this.massScale * Math.max(tl, tr) * h * h);
@@ -168,13 +179,18 @@ export class Chain {
     this.nodeR[i] = Math.max(this.radius, kg > 0 ? weightSide(kg) / 2 : 0);
     this.updateMasses();
   }
-  grab(i: number) { this.held = i; this.heldTarget = [this.x[3 * i], this.x[3 * i + 1], this.x[3 * i + 2]]; this.updateMasses(); }
-  release() { this.held = -1; this.updateMasses(); }
+  grab(i: number) {
+    this.held = i; this.heldTarget = [this.x[3 * i], this.x[3 * i + 1], this.x[3 * i + 2]];
+    this.handFrom = [...this.heldTarget]; this.handF = 0;
+  }
+  release() { this.held = -1; this.handF = 0; }
+  /** Force of the hand on the rope (N). */
+  handForce() { return this.held < 0 ? 0 : this.handF; }
 
   step(dt: number) {
     const S = this.substeps, h = dt / S;
     const { n, x, p, v, w } = this;
-    const hp = this.held >= 0 ? [x[3 * this.held], x[3 * this.held + 1], x[3 * this.held + 2]] : null;
+    const hp = this.held >= 0 && !this.pinned[this.held] ? this.handFrom : null;
     for (let s = 0; s < S; s++) {
       this.time += h;
       this.scaleMasses(h);
@@ -185,9 +201,17 @@ export class Chain {
         v[o + 1] -= G * h * this.mass[i] * w[i];   // gravity acts on the real mass
         x[o] += v[o] * h; x[o + 1] += v[o + 1] * h; x[o + 2] += v[o + 2] * h;
       }
-      if (hp) {   // move the held node along a straight line to the mouse target
-        const t = (s + 1) / S, o = 3 * this.held;
-        for (let d = 0; d < 3; d++) x[o + d] = hp[d] + (this.heldTarget[d] - hp[d]) * t;
+      if (hp) {   // the hand moves along a straight line to the mouse target; spring, capped
+        const t = (s + 1) / S, o = 3 * this.held, k = this.handStiffness, aim = this.handAim;
+        for (let d = 0; d < 3; d++) aim[d] = hp[d] + (this.heldTarget[d] - hp[d]) * t;
+        const dl = Math.hypot(aim[0] - p[o], aim[1] - p[o + 1], aim[2] - p[o + 2]);
+        if (k * dl > this.handMaxForce) {   // the rope slides through the hand
+          const f = this.handMaxForce / (k * dl);
+          for (let d = 0; d < 3; d++) aim[d] = p[o + d] + (aim[d] - p[o + d]) * f;
+        }
+        const me = 1 / w[this.held], kh = k * h * h;
+        for (let d = 0; d < 3; d++) x[o + d] = (me * x[o + d] + kh * aim[d]) / (me + kh);
+        w[this.held] = 1 / (me + kh);
       }
       this.lam.fill(0);
       // contacts between the constraint passes, the rope constraints last: projecting contacts
@@ -197,9 +221,14 @@ export class Chain {
         this.solve(h, it);
       }
       for (let i = 0; i < 3 * n; i++) v[i] = (x[i] - p[i]) / h;
+      if (hp) {
+        const o = 3 * this.held, a = this.handAim;
+        this.handF = this.handStiffness * Math.hypot(a[0] - x[o], a[1] - x[o + 1], a[2] - x[o + 2]);
+      }
       this.damp(h);
       this.updateTension(h);
     }
+    if (hp) this.handFrom = [...this.heldTarget];
   }
 
   private solve(h: number, it = 0) {
@@ -223,11 +252,15 @@ export class Chain {
       // secant stiffness about the set length (N/m), at least the small-strain one.
       // A learned law is costly to evaluate (~10 us per call in JS): its secant stiffness comes
       // from the evaluation at the end of the previous substep (updateTension).
+      // The secant must be that of the current strain (each iteration), not of the previous
+      // substep: on a stiffening curve (steel) a lagged secant pulls too little while the
+      // segment stretches and too much while it shortens, so every oscillation gains energy
+      // (1000 kg on steel grew from rest to 2.4..18 kN in 5 s). With the per-segment tables
+      // (useLawCache) a learned law costs a table lookup here.
       let kk = this.kSec[k];
-      if (!mat.branch) {
-        const dd = Math.max(d, 1e-4);
-        kk = Math.max(this.segTension(k, this.epsSet[k] + dd) / (dd * L0[k]), 1e-6);
-      }
+      const dd = Math.max(d, 1e-4);
+      if (!mat.branch) kk = Math.max(this.segTension(k, this.epsSet[k] + dd) / (dd * L0[k]), 1e-6);
+      else if (this.laws && this.useLawCache) kk = Math.max(this.segTension(k, this.epsSet[k] + dd) / (dd * L0[k]), this.k0[k]);
       void it;
       const alpha = 1 / (kk * h * h);
       // Kelvin-Voigt damping (XPBD damping term), viscous force = k * tau * stretch rate, with
