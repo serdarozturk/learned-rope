@@ -217,6 +217,26 @@ result.hand = handRes;
 // D/d 4 and 8, 5 mm steel at D/d 8 and 16), the block rising from 1.5 % to 1.3 MBL over 12 s;
 // break load, segment and strength factor ----
 const barRes: Record<string, unknown> = {};
+// bending: clamped cantilevers sagging under their own weight (tools/cantilever_test.ts)
+const cantRes: Record<string, number[]> = {};
+for (const [key, L] of [['steel_learned', 0.6], ['polyester_learned', 0.4], ['nylon_learned', 0.2]] as const) {
+  const mat = mats.find((m) => m.key === key)!;
+  const nSeg = Math.round(L / 0.0333) + 1, dl = L / (nSeg - 1);
+  const mk = () => {
+    const c = new Chain(mat, Array.from({ length: nSeg + 1 }, (_, i) => [(i - 1) * dl, 1, 0]), 1);
+    c.pin(0); c.pin(1); c.drag = 8;
+    return c;
+  };
+  const cpu = mk();
+  const g = new ChainGPU(device, gpu, mk(), model.nets[ROPE[key]], { ropes: 1, netKey: ROPE[key], family: model.index.families.indexOf(ROPE[key]) });
+  for (let s = 0; s < 360; s++) { cpu.step(1 / 60); g.step(1 / 60); }
+  const r = await g.read();
+  cantRes[key] = [1 - cpu.x[3 * nSeg + 1], 1 - r.x[3 * nSeg + 1]];
+  log(`${key} cantilever ${L} m: tip drop CPU ${(cantRes[key][0] * 1e3).toFixed(2)} mm, GPU ${(cantRes[key][1] * 1e3).toFixed(2)} mm`);
+  g.destroy();
+}
+result.cantilever = cantRes;
+
 // 161 nodes (12.5 mm segments) as tools/bar_test.ts; 81 nodes (25 mm) for thin bars, which the
 // chain holds with segments wrapped round them
 for (const [key, Dd, BN] of [['nylon_learned', 4, 161], ['nylon_learned', 8, 161], ['steel_learned', 8, 161], ['steel_learned', 16, 161],

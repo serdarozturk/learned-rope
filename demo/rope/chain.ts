@@ -8,7 +8,7 @@
 // inactive. Segments break when their tension exceeds a Weibull-distributed strength.
 //
 // Later the material law is replaced by the learned model and the solver moves to WebGPU.
-import { RopeMaterial, bendEfficiency, gamma, mulberry32 } from './materials';
+import { RopeMaterial, bendEfficiency, bendMoment, gamma, mulberry32 } from './materials';
 import { creepStep, stiffnessFactor } from '../../src/material/timeEffects';
 
 export const G = 9.81;
@@ -120,6 +120,27 @@ export class Chain {
   useLawCache = true;
   private B: Float64Array; private R: Float64Array; private CP: Float64Array;
 
+  // Bending (learned materials, mat.bendM): at each interior node the offset of the node from the
+  // point on its neighbours' chord that splits it in the ratio of the segment lengths,
+  //   C = x_i - (a x_{i-1} + b x_{i+1}),  a = l2 / (l1 + l2), b = l1 / (l1 + l2),
+  // is zero for any straight line (unequal segments too, so no axial force) and |C| =
+  // 2 sin(theta / 2) l1 l2 / (l1 + l2) for a turning angle theta. A vector XPBD constraint on C
+  // with energy (1/2) k_theta (2 sin(theta / 2))^2 ~ (1/2) (EI / lbar) theta^2, EI the secant of
+  // the moment table at the node's curvature theta / lbar (lbar: mean rest length). The nodes split
+  // in three colours (i mod 3) so that no two nodes of a colour share a neighbour: Gauss-Seidel
+  // here and parallel on the GPU give the same result. Run before the length solve in every
+  // iteration, so the lengths are met last (a steel rope reads a 0.1 mm length error as kN). A
+  // node next to a wrapped segment has no bending term (the bend is inside the segment's arc).
+  bendOn: boolean;
+  // bending passes before each length solve: Gauss-Seidel bending converges slowly along the
+  // chain; a clamped steel cantilever (tools/cantilever_test.ts) sagged 1.5-1.9x the beam answer
+  // at 3 iterations x 1 pass, within 1-10 % of 20 iterations at 3 x 4
+  bendSweeps = 4;
+  private lamB: Float64Array;
+  private lamCap: Float64Array;   // largest (pushing) length multiplier, see solve()
+  private pushOnly: Uint8Array;   // a shortened segment: pushes only, see solve()
+  unbuckleSpeed = 0.1;            // m/s
+
   constructor(public mat: RopeMaterial, points: number[][], seed = 1) {
     this.n = points.length;
     const n = this.n, m = n - 1;
@@ -148,6 +169,9 @@ export class Chain {
       for (let k = 0; k < m; k++) { this.k0[k] = k1 / this.L0[k]; this.kSec[k] = this.k0[k]; }
     }
     this.B = new Float64Array(m); this.R = new Float64Array(m); this.CP = new Float64Array(m);
+    this.bendOn = !!mat.bendM; this.lamB = new Float64Array(3 * n); this.lamCap = new Float64Array(m);
+    this.pushOnly = new Uint8Array(m);
+    for (let k = 0; k < m; k++) this.segLen[k] = this.L0[k];
     this.radius = mat.diameter / 2;
     this.nodeR = new Float64Array(n).fill(this.radius);
     // weakest link: segment strengths Weibull(scale s, shape M), scaled so that the expected
@@ -222,6 +246,7 @@ export class Chain {
       if (this.wrapSide[k] === 0) continue;
       const f = this.geom(k) / this.L0[k];
       this.L0[k] *= f; this.k0[k] /= f; this.kSec[k] /= f;
+      this.segLen[k] = this.L0[k];
     }
     this.updateMasses();
   }
@@ -266,11 +291,13 @@ export class Chain {
         w[this.held] = 1 / (me + kh);
       }
       this.lam.fill(0);
+      this.lamB.fill(0);
       this.wraps();
       // contacts between the constraint passes, the rope constraints last: projecting contacts
       // after the solve leaves sub-mm length errors that a stiff (steel) rope reads as kN
       for (let it = 0; it < this.iterations; it++) {
         if (it > 0) this.ground();
+        if (this.bendOn) for (let sw = 0; sw < this.bendSweeps; sw++) this.bendSolve(h);
         this.solve(h, it);
       }
       for (let i = 0; i < 3 * n; i++) v[i] = (x[i] - p[i]) / h;
@@ -377,6 +404,49 @@ export class Chain {
     }
   }
 
+  /** Bending constraints, one pass over the three node colours (see bendOn). */
+  private bendSolve(h: number) {
+    const { x, w, L0, broken, wrapSide, lamB } = this;
+    const tab = this.mat.bendM!, d = this.mat.diameter, n = this.n;
+    const kd1 = tab.kdMax / (tab.M.length - 1) ** 2, EI0 = tab.M[1] / (kd1 / d);   // first interval
+    for (let col = 0; col < 3; col++) {
+      for (let i = 1 + col; i < n - 1; i += 3) {
+        if (broken[i - 1] || broken[i] || wrapSide[i - 1] || wrapSide[i]) continue;
+        const o = 3 * i;
+        const e1x = x[o] - x[o - 3], e1y = x[o + 1] - x[o - 2], e1z = x[o + 2] - x[o - 1];
+        const e2x = x[o + 3] - x[o], e2y = x[o + 4] - x[o + 1], e2z = x[o + 5] - x[o + 2];
+        const l1 = Math.hypot(e1x, e1y, e1z), l2 = Math.hypot(e2x, e2y, e2z);
+        if (l1 < 1e-9 || l2 < 1e-9) continue;
+        const a = l2 / (l1 + l2), b = l1 / (l1 + l2);
+        const weff = w[i] + a * a * w[i - 1] + b * b * w[i + 1];
+        if (weff === 0) continue;
+        // turning angle, curvature, secant stiffness of the moment table
+        const cx = e1y * e2z - e1z * e2y, cy = e1z * e2x - e1x * e2z, cz = e1x * e2y - e1y * e2x;
+        const th = Math.atan2(Math.hypot(cx, cy, cz), e1x * e2x + e1y * e2y + e1z * e2z);
+        const lbar = 0.5 * (L0[i - 1] + L0[i]), kap = th / lbar;
+        const EI = kap * d > kd1 ? bendMoment(tab, kap * d) / kap : EI0;
+        // theta ~ c |C| with c = (l1 + l2) / (l1 l2), taken at the rest lengths: at the current
+        // ones the stiffness grows as 1 / l^2 when a slack segment shortens, and a steel rope
+        // rebounding after a catch collapsed its segments to zero length (636 kN)
+        const c = (L0[i - 1] + L0[i]) / (L0[i - 1] * L0[i]);
+        const K = EI / lbar * c * c;
+        if (!(K > 0)) continue;
+        const al = 1 / (K * h * h);
+        // the force on each node is along C (momentum and angular momentum kept); C has a
+        // component along the segments of order theta^2, which the length solve must resist
+        // in compression too (see lamCap)
+        for (let dd = 0; dd < 3; dd++) {
+          const C = a * (x[o + dd] - x[o - 3 + dd]) - b * (x[o + 3 + dd] - x[o + dd]);
+          const dl = (-C - al * lamB[o + dd]) / (weff + al);
+          lamB[o + dd] += dl;
+          x[o + dd] += w[i] * dl;
+          x[o - 3 + dd] -= a * w[i - 1] * dl;
+          x[o + 3 + dd] -= b * w[i + 1] * dl;
+        }
+      }
+    }
+  }
+
   private solve(h: number, it = 0) {
     const { x, p, w, L0, nrm, nrmB, a, b, c, r, active, lam, mat, B, R, CP } = this;
     const m = this.n - 1;
@@ -390,7 +460,7 @@ export class Chain {
       // Nearly taut segments start in the active set: taking only the stretched ones lets the
       // correction travel one segment per iteration down a falling rope (spurious stretch
       // waves); segments the solve would push apart are dropped by the active-set loop below.
-      active[k] = !this.broken[k] && (d > -1e-3 || lam[k] < 0) ? 1 : 0;
+      active[k] = !this.broken[k] && (d > -1e-3 || lam[k] < 0 || this.bendOn) ? 1 : 0;
       B[k] = 1; R[k] = 0; gam[k] = 0;
       if (this.broken[k] || (!active[k] && mat.branch)) continue;   // slack: rows unused
       // secant stiffness about the set length (N/m), at least the small-strain one.
@@ -415,7 +485,15 @@ export class Chain {
       const rate = nrmB[o] * (x[o + 3] - p[o + 3]) + nrmB[o + 1] * (x[o + 4] - p[o + 4]) + nrmB[o + 2] * (x[o + 5] - p[o + 5])
         - nrm[o] * (x[o] - p[o]) - nrm[o + 1] * (x[o + 1] - p[o + 1]) - nrm[o + 2] * (x[o + 2] - p[o + 2]);
       B[k] = (1 + g) * (w[k] + w[k + 1]) + alpha;
-      R[k] = -(len - L0[k] * (1 + es)) - alpha * lam[k] - g * rate;
+      // A segment shorter than its rest length (bendOn: it is in the active set) only pushes, and
+      // only back towards its length at the substep start plus unbuckleSpeed h: restoring a
+      // buckled segment in one substep kicked its light nodes at ~20 m/s (steel drop rebound:
+      // segments collapsed, 650 kN); left slack, slow drifts collapsed segments to zero length
+      // (a steel rope lifted off the ground turned at one node).
+      let target = L0[k] * (1 + es);
+      this.pushOnly[k] = this.bendOn && d < -1e-3 && this.wrapSide[k] === 0 ? 1 : 0;
+      if (this.pushOnly[k]) target = Math.min(target, this.segLen[k] + this.unbuckleSpeed * h);
+      R[k] = -(len - target) - alpha * lam[k] - g * rate;
     }
     // coupling of rows k and k+1 through node k+1 (row k is scaled by its own 1 + gamma)
     for (let k = 0; k + 1 < m; k++) {
@@ -427,6 +505,19 @@ export class Chain {
     // (lam > 0) is made inactive and the chain solved again. Clamping afterwards instead leaves
     // the neighbours with corrections computed for a push that never happens, which over-
     // stretches segments in fast events such as the snap-back after a break.
+    // With bending (bendOn) a nearly taut segment (in the active set) also resists shortening,
+    // up to its Euler load pi^2 EI / L0^2: past that it buckles and is released like a slack one
+    // (lam -> 0). Without it the bending correction slid a node along a segment that had no
+    // compression stiffness, and a clamped steel cantilever folded at its first free node (that
+    // segment shortened by 98 %). Holding a released row at the cap instead (a buckled segment
+    // carrying its Euler load) kicked the light node next to a heavy one by ~0.5 m in a substep
+    // (steel drop: segments collapsed, 600 kN), and so did making slack segments active.
+    const cap = this.lamCap;
+    if (this.bendOn) {
+      const tab = mat.bendM!, kd1 = tab.kdMax / (tab.M.length - 1) ** 2;
+      const pe = Math.PI * Math.PI * tab.M[1] / (kd1 / mat.diameter) * h * h;
+      for (let k = 0; k < m; k++) cap[k] = pe / (L0[k] * L0[k]);
+    }
     for (let pass = 0; pass < 8; pass++) {
       for (let k = 0; k < m; k++) {
         if (active[k]) {
@@ -444,12 +535,15 @@ export class Chain {
       }
       for (let k = m - 2; k >= 0; k--) r[k] -= c[k] * r[k + 1];
       let changed = false;
-      for (let k = 0; k < m; k++) if (active[k] && lam[k] + r[k] > 0) { active[k] = 0; changed = true; }
+      for (let k = 0; k < m; k++) {
+        if (active[k] && (lam[k] + r[k] > cap[k] || (this.pushOnly[k] && lam[k] + r[k] < 0))) { active[k] = 0; changed = true; }
+      }
       if (!changed) break;
     }
     for (let k = 0; k < m; k++) {
       let dl = r[k];
-      if (lam[k] + dl > 0) dl = -lam[k];   // only if the loop ran out of passes
+      // only if the loop ran out of passes
+      if (lam[k] + dl > cap[k] || (this.pushOnly[k] && lam[k] + dl < 0)) dl = -lam[k];
       if (dl === 0) continue;
       lam[k] += dl;
       const o = 3 * k;

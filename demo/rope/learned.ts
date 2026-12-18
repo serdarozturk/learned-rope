@@ -1,7 +1,8 @@
 // Learned rope material in the axial chain preview: the per-rope energy networks of phase 3
 // (ml/scripts/train.py, exported to public/model/ by ml/scripts/export_model.py, evaluated by
-// src/material/ropeNet.ts). The chain has no bending, twist or contact yet, so those inputs are
-// zero; the loading history (largest strain, strain at the last reversal, direction) comes from
+// src/material/ropeNet.ts). The axial law gets zero bending, twist and contact inputs; the
+// chain's bending stiffness comes from the same network at zero tension (bendTable); the loading
+// history (largest strain, strain at the last reversal, direction) comes from
 // the chain, and the set (mean fiber rest strain) from the largest strain (export table).
 import { loadRopeModel, RopeNet } from '../../src/material/ropeNet';
 import { TIME_EFFECTS } from '../../src/material/timeEffects';
@@ -11,10 +12,10 @@ let calls = 0, firstBuilds = 0, unloadBuilds = 0, directCalls = 0;
 
 // known gaps of the model (docs/notes.md, "All four ropes" and the open items)
 const CAVEATS: Record<string, string> = {
-  rope3: 'zincir önizlemesi: ip modeli sadece eksenel, çubukta bükülme kaybı lif simülasyonu tablosundan; hız etkisi literatürden, ölçüm aralığının dışında tahmini',
-  braid: 'zincir önizlemesi: ip modeli sadece eksenel, çubukta bükülme kaybı lif simülasyonu tablosundan; pimde ve kesikte model hatası %4-6',
-  steel: 'zincir önizlemesi: ip modeli sadece eksenel, çubukta bükülme kaybı lif simülasyonu tablosundan',
-  elastic: 'zincir önizlemesi: sadece eksenel, çubukta bükülme kaybı yok (veri yok); %140 uzamanın üstü bilinen boşluk (kılıf kilitlenmesi)',
+  rope3: 'zincir önizlemesi: uzama ve eğilme sertliği modelden (eğilme gerilimsiz durumdan), çubukta bükülme kaybı lif simülasyonu tablosundan; hız etkisi literatürden, ölçüm aralığının dışında tahmini',
+  braid: 'zincir önizlemesi: uzama ve eğilme sertliği modelden (eğilme gerilimsiz durumdan), çubukta bükülme kaybı lif simülasyonu tablosundan; pimde ve kesikte model hatası %4-6',
+  steel: 'zincir önizlemesi: uzama ve eğilme sertliği modelden (eğilme gerilimsiz durumdan), çubukta bükülme kaybı lif simülasyonu tablosundan',
+  elastic: 'zincir önizlemesi: sadece uzama (eğilme sertliği yok denecek kadar küçük), çubukta bükülme kaybı yok (veri yok); %140 uzamanın üstü bilinen boşluk (kılıf kilitlenmesi)',
 };
 
 // demo material key -> rope in the model
@@ -201,7 +202,41 @@ function learned(base: RopeMaterial, net: RopeNet): RopeMaterial {
     trainedStrain: eMax,
     caveat: CAVEATS[ROPE[base.key]],
     time: TIME_EFFECTS[base.key],
+    // the shock cord's table is ~5e-7 N m^2 (open item 11: few held bends), far below anything
+    // that shapes the chain: no bending pass for it
+    bendM: base.key === 'shockcord' ? undefined : bendTable(net),
   };
+}
+
+// Bending moment against curvature from the energy network (M = m_scale dg/dx1 mbl d), free bend
+// at zero tension, first loading. Only this slice is used: under tension the network's moment
+// does not vanish at zero curvature (an offset of up to ~0.15 N m for nylon at 0.2 strain, and
+// sign changes for steel below kd 0.02: the training data has bends on pins and a few held free
+// bends, no tensioned rope at small curvature), so the chain's bending stiffness does not follow
+// the tension yet. The value at kd = 0 is subtracted (polyester -0.02 N m) and the curve made
+// non-decreasing. kd up to 1 (bend radius = the rope diameter), 13 points, denser at small kd.
+const BEND_KD_MAX = 1, BEND_N = 13;
+function bendTable(net: RopeNet) {
+  const { ref, k_ref, m_scale, mbl, d } = net.info;
+  const x = new Float64Array(3), ctx = new Float64Array(net.nCtx), dg = new Float64Array(3);
+  const col = (n: string) => net.index.context.findIndex((c) => c.name === n);
+  const iKl = col('kd_lay'), iKm = col('kd_max'), iDir = col('dir'), iSet = col('set');
+  const moment = (kd: number) => {
+    x.fill(0); ctx.fill(0);
+    x[1] = kd / k_ref;
+    ctx[iKl] = kd / k_ref; ctx[iKm] = kd / k_ref; ctx[iDir] = 1; ctx[iSet] = net.setFromMax(0) / ref;
+    net.setInput(x, ctx);
+    net.energyGrad(dg);
+    return m_scale * dg[1] * mbl * d;
+  };
+  const m0 = moment(0);
+  const M: number[] = [];
+  for (let i = 0; i < BEND_N; i++) {
+    const kd = BEND_KD_MAX * (i / (BEND_N - 1)) ** 2;
+    M.push(Math.max(i ? M[i - 1] : 0, moment(kd) - m0));
+  }
+  M[0] = 0;
+  return { kdMax: BEND_KD_MAX, M };
 }
 
 /** The demo materials with the learned law, or [] (with a console warning) if the model is missing. */

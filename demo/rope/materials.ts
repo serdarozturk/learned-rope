@@ -32,6 +32,20 @@ export interface RopeMaterial {
   // bend efficiency (break load over a pin / straight break load) at D/d = 1, 2, 4, ..., 64,
   // for a 180 deg wrap; see bendEfficiency
   bendEff?: number[];
+  // bending moment (N m) against curvature x diameter, free bend at zero tension, first loading
+  // (learned model): M[i] at kd = kdMax (i / (M.length - 1))^2; see bendMoment
+  bendM?: { kdMax: number; M: number[] };
+}
+
+/** Bending moment (N m) at curvature x diameter kd from a bendM table: interpolated, past its end
+ *  continued at the last secant stiffness. */
+export function bendMoment(t: { kdMax: number; M: ArrayLike<number> }, kd: number) {
+  const n = t.M.length - 1;
+  if (kd >= t.kdMax) return t.M[n] * kd / t.kdMax;
+  const u = Math.sqrt(Math.max(kd, 0) / t.kdMax) * n;
+  const i = Math.min(Math.floor(u), n - 1);
+  const k0 = t.kdMax * (i / n) ** 2, k1 = t.kdMax * ((i + 1) / n) ** 2;
+  return t.M[i] + (t.M[i + 1] - t.M[i]) * (kd - k0) / (k1 - k0);
 }
 
 // Bend efficiencies from the fibre-level reference (bend sweep with 5 seeds, docs/notes.md):

@@ -1108,6 +1108,61 @@ the fibre table:
 - WGSL: `ref` is a reserved word; the shader failed to compile and the chain read zeros. The
   chain kernel now reports compilation errors to the console.
 
+### Learned bending stiffness in the chain (2026-12-18)
+
+The chain had no bending: a steel rope lifted off the ground turned at one node, and a lying rope
+folded its slack segments to zero length. It now has a bending stiffness taken from the learned
+network.
+
+- **Table** (`bendTable`, `demo/rope/learned.ts`): M(kd) at zero tension, first loading, 13
+  points to kd = 1 (quadratic spacing), minus M(0), made non-decreasing. EI = M / kappa:
+  nylon 1.5-2.2e-3, polyester 0.009-0.012, steel 0.43-0.56 N m^2 (full-slip 7-wire value 0.53),
+  shock cord ~5e-7 (open item 11; no bending pass for it). Under tension the network gives a
+  nonzero M at kappa -> 0 (it was trained on pin cases where tension and curvature come
+  together), so the table is the zero-tension one and the stiffness does not change with tension.
+- **Constraint** (`Chain.bendSolve`): per interior node C = x_i - (a x_{i-1} + b x_{i+1}),
+  a = l2 / (l1 + l2), vector XPBD with K = (EI / lbar) c^2, c = (L0a + L0b) / (L0a L0b), EI the
+  secant M(kappa d) / kappa at kappa = theta / lbar. Three node colours (Gauss-Seidel), 4 sweeps
+  before each length solve. Nodes next to a wrapped segment are skipped (the bar sets the shape).
+- **Compression** (`Chain.solve`): the bending correction slid a node along a segment that only
+  carried tension, and a clamped cantilever folded at its first free node (segment -98 %). With
+  bending every segment is in the active set; a shortened one (d < -1e-3) pushes only, up to its
+  Euler load pi^2 EI / L0^2 (past it the row is released, the segment buckles), and only back
+  towards its length at the substep start + 0.1 m/s * h. Two variants failed on the steel drop:
+  - holding a released row at the Euler load (a buckled segment pushing with its Euler force)
+    kicked the light node next to the 80 kg block by ~0.5 m in a substep: segments collapsed,
+    650 kN, the network called thousands of times per step;
+  - restoring a shortened segment to its rest length in one substep did the same (~20 m/s).
+  Without either the drop is unchanged (10.38 kN).
+
+**Check**
+
+- Cantilever (`tools/cantilever_test.ts`), tip drop under self weight, clamped by two nodes,
+  against the beam answer from the inverted M(kappa) (default 3 iterations x 4 sweeps):
+
+  | Rope | Length | Beam | Chain |
+  |---|---|---|---|
+  | Nylon 6 mm | 0.1 / 0.2 m | 1.9 / 29.1 mm | 3.3 / 38.5 mm |
+  | Polyester 8 mm | 0.2 / 0.4 m | 8.5 / 127 mm | 11.6 / 136 mm |
+  | Steel 5 mm | 0.3 / 0.6 / 1.0 m | 3.0 / 48.4 / 373 mm | 3.8 / 55.6 / 374 mm |
+
+  Short ones with 3-6 segments sag 1.1-1.8x the beam (the first segment's clamp and the
+  discretisation); 1 sweep instead of 4 gives steel 1.5-1.9x (20 iterations: within 4 %).
+- Lift (`tools/lift_test.ts`), 2 m on the ground, one end raised to 1.5 m: steel, polyester and
+  nylon curve off the ground (largest node angle 1.8 / 3.7 / 6.5 deg), length kept to 1e-6.
+  Without bending nylon turned 180 deg at one node and shortened 1 %.
+- Unchanged: drops 10.38 / 5.97 / 9.13 kN, settle (steel 1000 kg 9.80-9.82 kN, nylon and
+  polyester 300 kg 2.86-3.06 kN), hand test 40 / 40 with no break and with bars at 6 / 2 / 1 cm,
+  bar breaks (81 and 161 nodes, 6 seeds) identical to the table of "Thin bars".
+- GPU: cantilevers identical to the CPU (55.57 / 135.68 / 38.46 mm), drops, settle, hand and bars
+  as before. In the steel drop the slack phase after the rebound drifts apart (CPU float64 against
+  GPU float32 in buckling segments): same first peak, rebound and later peaks of 4-6 kN, different
+  timing (largest difference at one sample 5.8 kN).
+- Cost: steel drop at 1/600 s, CPU 0.8 -> 2.3 ms per step. GPU frame (1 / 64 / 1024 ropes):
+  8.5 / 9.7 / 125 ms (earlier 4.4 / 13.3 / 108; the single-rope number varies run to run).
+  The kernel now uses ~24.6 kB of workgroup memory (threshold in `gpuChain.ts` 28 kB).
+- WGSL: `target` is a reserved word too.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -1122,10 +1177,11 @@ the fibre table:
    regression set (tolerances, three-seed means) runs before a physics change is accepted.
 5. Longer specimen for nylon at D/d 8; longer steel specimen for the broken-wire
    recovery length.
-6. The demo chain uses the learned axial law only: bending, contact and damage inputs are zero
-   until the WebGPU rod solver carries them (the pilot model is gone). Breaks over bars use the
-   reference bend sweep ("Breaks over a bar"); the utilisation network needs the strand's twist
-   on a pin before it can replace it for steel.
+6. The demo chain uses the learned axial law plus a zero-tension bending stiffness ("Learned
+   bending stiffness in the chain"); the axial law's bending, contact and damage inputs stay
+   zero, and the bending stiffness does not change with tension or history. Twist is not
+   carried. Breaks over bars use the reference bend sweep ("Breaks over a bar"); the
+   utilisation network needs the strand's twist on a pin before it can replace it for steel.
 7. Two pins: steel capstan ratio 5-9 % low per 90 deg; no measured two-pin strength to check
    against; effect of the specimen length on U against S not tested.
 8. Steel strand flattening on pins at D/d < 8: the core wire reaches the pin through the outer
@@ -1158,6 +1214,9 @@ the fibre table:
     the arc is frictionless, so a thin bar has no capstan ratio between its sides. Friction on
     the arc (tension drop e^(mu theta) along the wrapped segment) is the next step there. A sharp
     edge (radius near zero) is untested.
+16. Slack shock cord lying on the ground folds segments to near zero length (180 deg at a
+    node); it did before bending too, and the cord has no bending pass. A neighbour contact
+    (nodes i and i + 2 kept a rope diameter apart) would stop it for every rope.
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 

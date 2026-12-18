@@ -34,8 +34,10 @@ const C = {
   creepStrain: 16, timeOn: 17, g: 18, nBars: 19, family: 20, nNodes: 21, setNT: 22, sMax: 23,
   setStep: 24, setN: 25, nRopes: 26, handK: 27, handMax: 28, diam: 29, weibullM: 30, bendOn: 31,
   setTab: 32, setExp: 100, bars: 164, bendTab: 232,
+  bmOn: 239, bmKdMax: 240, bmEI0: 241, bmSweeps: 242, bmTab: 243,
 } as const;
 const BEND_N = 7;   // bend efficiencies at D/d = 1, 2, 4, ..., 64 (RopeMaterial.bendEff)
+const BM_N = 13;    // bending moment table (RopeMaterial.bendM)
 
 const WGSL_COMMON = /* wgsl */ `
 struct Seg {
@@ -254,6 +256,17 @@ fn friction(d: vec3f, nrm: vec3f, pen: f32, mu: f32) -> vec3f {
   return d - tg * min(1.0, mu * pen / dt);
 }
 
+// bending moment at curvature x diameter kd (materials.ts bendMoment)
+fn bendMom(kd: f32) -> f32 {
+  let n = ${BM_N - 1}.0; let kdMax = C(${C.bmKdMax}u);
+  if (kd >= kdMax) { return C(${C.bmTab + BM_N - 1}u) * kd / kdMax; }
+  let u = sqrt(max(kd, 0.0) / kdMax) * n;
+  let fi = min(floor(u), n - 1.0); let i = u32(fi);
+  let k0 = kdMax * (fi / n) * (fi / n); let k1 = kdMax * ((fi + 1.0) / n) * ((fi + 1.0) / n);
+  let a = C(${C.bmTab}u + i); let b = C(${C.bmTab}u + i + 1u);
+  return a + (b - a) * (kd - k0) / (k1 - k0);
+}
+
 // bend efficiency at D/d over the wrap angle (materials.ts bendEfficiency)
 fn bendEff(Dd: f32, wrap: f32) -> f32 {
   let u = clamp(log2(max(Dd, 1e-6)), 0.0, ${BEND_N - 1}.0);
@@ -356,10 +369,16 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     }
     segs[gk].wSide = wSide; segs[gk].wBar = f32(wBar); segs[gk].wPhi = wPhi;
   }
+  // which segments are wrapped, for the bending pass (sBar is rewritten after the constraints)
+  if (isSeg) { sBar[t] = select(0, 1, wSide != 0.0); }
+  workgroupBarrier();
 
   // ---- constraints ----
   var lam = 0.0;
   var kk = 1.0; var gam = 0.0;
+  var lb = vec3f(0.0);   // bending multiplier of node t (Chain.bendSolve)
+  let bmOn = C(${C.bmOn}u) > 0.5;
+  let sweeps = u32(C(${C.bmSweeps}u));
   let iters = u32(C(${C.iterations}u));
   for (var it = 0u; it < iters; it++) {
     if (it > 0u && isNode && w > 0.0) {   // ground and bars
@@ -382,15 +401,60 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     }
     workgroupBarrier();
 
+    // bending (Chain.bendSolve): three node colours, no two nodes of a colour share a neighbour
+    if (bmOn) {
+      for (var sw2 = 0u; sw2 < sweeps; sw2++) {
+        for (var col = 0u; col < 3u; col++) {
+          if (isNode && t >= 1u && t + 1u < N && (t - 1u) % 3u == col
+              && sbrk[t - 1u] < 0.5 && sbrk[t] < 0.5 && sBar[t - 1u] == 0 && sBar[t] == 0) {
+            let e1 = (gp(t) - gp(t - 1u)) + (gd(t) - gd(t - 1u));
+            let e2 = (gp(t + 1u) - gp(t)) + (gd(t + 1u) - gd(t));
+            let l1 = length(e1); let l2 = length(e2);
+            let wa = sw[t - 1u]; let wb = sw[t + 1u];
+            let a = l2 / (l1 + l2); let b = l1 / (l1 + l2);
+            let weff = w + a * a * wa + b * b * wb;
+            if (l1 > 1e-9 && l2 > 1e-9 && weff > 0.0) {
+              let th = atan2(length(cross(e1, e2)), dot(e1, e2));
+              let lbar = 0.5 * (segs[gk - 1u].L0 + segs[gk].L0);
+              let kap = th / lbar; let dia = C(${C.diam}u);
+              let kd1 = C(${C.bmKdMax}u) / ${(BM_N - 1) ** 2}.0;
+              let EI = select(C(${C.bmEI0}u), bendMom(kap * dia) / kap, kap * dia > kd1);
+              let La = segs[gk - 1u].L0; let Lb = segs[gk].L0;
+              let cc = (La + Lb) / (La * Lb);   // at the rest lengths (Chain.bendSolve)
+              let K = EI / lbar * cc * cc;
+              if (K > 0.0) {
+                let al = 1.0 / (K * h * h);
+                let Cv = a * e1 - b * e2;
+                let dl = (-Cv - al * lb) / (weff + al);
+                lb += dl;
+                putd(t, gd(t) + w * dl);
+                putd(t - 1u, gd(t - 1u) - a * wa * dl);
+                putd(t + 1u, gd(t + 1u) - b * wb * dl);
+              }
+            }
+          }
+          workgroupBarrier();
+        }
+      }
+    }
+
     // rows: B, R, gamma; normals
-    var act = false; var Bk = 1.0; var Rk = 0.0;
+    var act = false; var Bk = 1.0; var Rk = 0.0; var pushO = false;
+    var capL = 0.0;   // largest pushing multiplier: Euler load of the segment; past it the row is
+                      // released (Chain.solve)
     if (isSeg) {
       let len = geom(t, wSide, wBar, wPhi).x;
       let es = segs[gk].epsSet + segs[gk].creep;
       let L0 = segs[gk].L0;
+      if (bmOn) { capL = 9.8696044 * C(${C.bmEI0}u) * h * h / (L0 * L0); }
       let d = len / L0 - 1.0 - es;
       let brk = sbrk[t] > 0.5;
-      act = !brk && (d > -1e-3 || lam < 0.0);
+      act = !brk && (d > -1e-3 || lam < 0.0 || bmOn);
+      // a shortened segment pushes only, back towards its start length + unbuckleSpeed h
+      // (Chain.solve, unbuckleSpeed 0.1 m/s)
+      pushO = bmOn && d < -1e-3 && wSide == 0.0;
+      var lTgt = L0 * (1.0 + es);
+      if (pushO) { lTgt = min(lTgt, length(gp(t + 1u) - gp(t)) + 0.1 * h); }
       gam = 0.0;
       if (!brk && act) {
         // secant at the current strain (Chain.solve): a lagged one creates energy on a
@@ -402,7 +466,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
         gam = tauK / h;
         let rate = dot(gnB(t), gd(t + 1u)) - dot(gn(t), gd(t));
         Bk = (1.0 + gam) * (sw[t] + sw[t + 1u]) + alpha;
-        Rk = -(len - L0 * (1.0 + es)) - alpha * lam - gam * rate;
+        Rk = -(len - lTgt) - alpha * lam - gam * rate;
       }
     }
     workgroupBarrier();
@@ -444,14 +508,14 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       }
       if (isSeg) {
         sol = sR[t] / sB[t];
-        if (act && lam + sol > 0.0) { act = false; flag = 1u; }
+        if (act && (lam + sol > capL || (pushO && lam + sol < 0.0))) { act = false; flag = 1u; }
       }
       let changed = workgroupUniformLoad(&flag);
       if (changed == 0u) { break; }
     }
     if (isSeg) {
       var dl = sol;
-      if (lam + dl > 0.0) { dl = -lam; }
+      if (lam + dl > capL || (pushO && lam + dl < 0.0)) { dl = -lam; }
       lam += dl;
       sdl[t] = dl;
     }
@@ -715,6 +779,13 @@ export class ChainGPU {
     if (mat.bendEff) {
       if (mat.bendEff.length !== BEND_N) throw new Error(`chainGPU: bendEff needs ${BEND_N} values`);
       c[C.bendOn] = 1; c.set(mat.bendEff, C.bendTab);
+    }
+    if (cpu.bendOn) {
+      const t = mat.bendM!;
+      if (t.M.length !== BM_N) throw new Error(`chainGPU: bendM needs ${BM_N} values`);
+      const kd1 = t.kdMax / (BM_N - 1) ** 2;
+      c[C.bmOn] = 1; c[C.bmKdMax] = t.kdMax; c[C.bmEI0] = t.M[1] / (kd1 / mat.diameter);
+      c[C.bmSweeps] = cpu.bendSweeps; c.set(t.M, C.bmTab);
     }
 
     // first-loading table at reversal strain 0, on the CPU (the GPU builds the later ones)

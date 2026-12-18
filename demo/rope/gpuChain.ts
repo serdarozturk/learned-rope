@@ -16,7 +16,8 @@ export interface GpuContext { device: GPUDevice; net: RopeNetGPU; model: RopeMod
 export async function initGpu(): Promise<GpuContext | null> {
   try {
     const adapter = await navigator.gpu?.requestAdapter();
-    if (!adapter || adapter.limits.maxComputeWorkgroupStorageSize < 24576) return null;
+    // the chain kernel keeps 24.6 kB per rope in workgroup memory (src/gpu/chainGPU.ts)
+    if (!adapter || adapter.limits.maxComputeWorkgroupStorageSize < 28672) return null;
     const device = await adapter.requestDevice({ requiredLimits: { maxComputeWorkgroupStorageSize: Math.min(32768, adapter.limits.maxComputeWorkgroupStorageSize) } });
     const model = await loadRopeModel(import.meta.env.BASE_URL + 'model/');
     return { device, net: new RopeNetGPU(device, model.index, model.weights), model };

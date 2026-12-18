@@ -91,7 +91,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     <div class="legend"><span>gerilim / yerel dayanım:</span><span class="bar"></span><span>0 → 1</span></div>
     <div style="font-size:11px;color:#999;margin-top:6px">İpi fareyle tutup sürükle, bırakınca fırlar. El bir insan kadar güçlü: en çok 0,6 kN çeker, fazlasında ip elde kayar. Boş yerde sürüklemek kamerayı döndürür.
       Klasik fizik önizlemesi: malzeme eğrileri kalibre edilmiş ürünlerden. "Öğrenilmiş" seçenekleri
-      lif simülasyonundan eğitilmiş halat ağlarını kullanır (bu zincirde sadece eksenel: uzama, yükleme geçmişi, kalıcı uzama).
+      lif simülasyonundan eğitilmiş halat ağlarını kullanır (bu zincirde uzama, yükleme geçmişi, kalıcı uzama ve eğilme sertliği).
       Çubuk üzerinde bükülen ip, lif simülasyonunun pim deneylerindeki kadar zayıflar.</div>`;
   const matSel = ui.querySelector<HTMLSelectElement>('#mat')!;
   const scnSel = ui.querySelector<HTMLSelectElement>('#scn')!;
