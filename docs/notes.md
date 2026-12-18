@@ -1237,6 +1237,35 @@ the other raised over 1 s to the ratio, then 2 s measured; mu 0.2, e^(mu pi) 1.8
   of (w n) dl, and the shock cord's lift test (slack, chaotic) ended with a lasting 180 deg fold
   instead of a 64 deg bend; same code, rounding only.
 
+### The axial law on a bar stays the straight one (2026-12-18)
+
+Open item 6 asked whether the chain should give the learned axial law its bend and contact
+inputs on a bar (curvature, lay-averaged curvature, pin curvature d / D, contact line load). It
+should not, for now. `tools/contact_probe.ts`: first loading, N / mbl at the same strain
+straight and on a pin, with the inputs the chain would give (contact load = 1.6 T kd, as
+util_probe.ts):
+
+| | nylon | polyester | steel | shock cord |
+|---|---|---|---|---|
+| bend only (D/d 1-16) | 0.92-1.07 | 0.19-1.51 | 0.06-1.22 | 1.00 |
+| bend + contact | 0.71-1.17 | 0.89-7.9 | 0.11-2.0 | 0.52-1.64 |
+
+The reference sim itself (`ml/data/features`, intact first-loading rows on pins against
+straight rows at the same strain, 10-90 % of the straight range):
+
+| | nylon | polyester | steel | shock cord |
+|---|---|---|---|---|
+| pin / straight N | 0.98-1.08 (1.29 at D/d 1, low strain) | 0.8-1.5, mean ~1.05 | 1.2-2.0 below 0.2 % strain (friction locks the pin section), else 0.94-1.15 | 0.93-1.18 |
+
+- So on a pin the reference sim's law is the straight one within ~10 % (more scatter in
+  polyester and in steel at small strain, both signs), while the network, given the chain's
+  inputs, moves 2-10x: it extrapolates (the chain's inputs are uniform over the wrap, the data's
+  vary along it with friction; the contact load is not known in the chain). The straight law on
+  a bar is closer to the data than the network's pin response.
+- Bending stiffness against tension and the damage inputs stay as they are: a taut rope's shape
+  is set by its tension, not its bending stiffness, and the chain has no partial damage state
+  (a segment is intact or broken). Breaks over bars keep the reference bend table.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -1252,10 +1281,12 @@ the other raised over 1 s to the ratio, then 2 s measured; mu 0.2, e^(mu pi) 1.8
 5. Longer specimen for nylon at D/d 8; longer steel specimen for the broken-wire
    recovery length.
 6. The demo chain uses the learned axial law plus a zero-tension bending stiffness ("Learned
-   bending stiffness in the chain"); the axial law's bending, contact and damage inputs stay
-   zero, and the bending stiffness does not change with tension or history. Twist is not
-   carried. Breaks over bars use the reference bend sweep ("Breaks over a bar"); the
-   utilisation network needs the strand's twist on a pin before it can replace it for steel.
+   bending stiffness in the chain"). The axial law's bend and contact inputs stay zero on bars
+   by choice ("The axial law on a bar stays the straight one": the network's pin response is
+   2-10x off where the data's is within ~10 %); a network trained on wrap-averaged inputs (what
+   a chain segment sees) would be needed to use them. Twist is not carried. Breaks over bars
+   use the reference bend sweep ("Breaks over a bar"); the utilisation network needs the
+   strand's twist on a pin before it can replace it for steel.
 7. Two pins: steel capstan ratio 5-9 % low per 90 deg; no measured two-pin strength to check
    against; effect of the specimen length on U against S not tested.
 8. Steel strand flattening on pins at D/d < 8: the core wire reaches the pin through the outer
