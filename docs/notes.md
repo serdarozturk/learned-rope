@@ -964,6 +964,36 @@ the MBL is the expected break of the straight chain):
 - Demo (6 cm bar, 225 kg, all mouse moves of the hand test): no break. The steel bar scenario
   peaks at 6.95 kN (15.6 before, with the old start shape).
 
+### Steel drop: CPU 13.3 kN, GPU 11.6 kN; slack ropes fed negative reversals (2026-12-18)
+
+Since the secant fix, the steel drop in gpu-check.html (80 kg, 5 cm onto 2.6 m) peaked at
+13.3 kN on the CPU and 11.6 kN on the GPU. The weight's drop and rebound were the same.
+- The peak was the second catch. After the first catch the steel goes slack, and a bunched
+  slack chain has segments shorter than their rest length (strain down to -1 %). The reversal
+  tracker recorded these as reversal strains. A rope is not compressed, so these lie outside
+  anything the network was trained on.
+- The slack motion is chaotic, so the CPU and the GPU (float32) recorded different values
+  (-1.0 % against -0.4 % on the same segment). The next catch then ran on different branches:
+  the CPU on a reloading branch flagged "unloading" one frame too long, stiffer.
+- Solver convergence is not the cause. The CPU at 96 substeps / 12 iterations gives 11.3 kN with
+  the old history too, but the history decided which side of it each run landed.
+
+Fix (Chain.updateTension and chainGPU.ts): the history sees a slack segment at its set strain,
+max(eps, epsSet).
+- Steel drop: 10.52 / 10.52 kN CPU / GPU. The peak is now the first catch, against 10.67 kN from
+  the quasi-static energy balance. Rebound unchanged (0.056 m).
+- Nylon 5.97 kN and polyester 9.13 kN unchanged, and the CPU / GPU difference over the run fell
+  from 0.6 to 0.04 kN (nylon).
+- The spurious reversals had also kept the tables rebuilding: network evaluations in the drop
+  test fell from 74 872 to 17 421 (nylon) and 272 663 to 82 771 (steel). CPU time per frame fell
+  from 3.3 to 0.8 ms (nylon) and from 6.2 to 0.7 ms (steel).
+- Settle (osc_test: steel 1000 / 2000 kg, nylon 300 kg), hand test (225 kg, all ropes and
+  moves, no break) and bar test unchanged.
+
+The solver's per-iteration secant now probes the learned law without moving its anchoring state
+(`SegmentLaw.force(..., commit = false)`). Only the end-of-substep evaluation commits, as on the
+GPU, where the anchor is set once per substep.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while

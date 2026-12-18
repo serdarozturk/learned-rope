@@ -461,8 +461,8 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
         if (eps > em) { sg.epsMax = eps; sg.fMax = min(F, T); sg.epsSet = setStrain(eps); }
       }
       sg.kSec = max(F / (max(eps - es, 1e-4) * sg.L0), sg.k0);
-      // reversals on the filtered strain
-      let ef = sg.epsF + (eps - sg.epsF) * min(1.0, h / 0.01);
+      // reversals on the filtered strain, a slack segment at its set strain (Chain.updateTension)
+      let ef = sg.epsF + (max(eps, sg.epsSet) - sg.epsF) * min(1.0, h / 0.01);
       sg.epsF = ef;
       let tol = C(${C.tol}u);
       if (sg.dir > 0.0) {

@@ -27,7 +27,10 @@ const pts = Array.from({ length: N }, (_, i) => [0, top - (L * i) / (N - 1), 0])
 const chain = new Chain(mat, pts, 7);
 chain.pin(0);
 chain.hang(N - 1, kg);
-chain.massScale = massScale;
+if (msS !== 'default') chain.massScale = massScale;
+if (process.env.NOCACHE) chain.useLawCache = false;   // lagged secant, law evaluated directly
+if (process.env.ITER) chain.iterations = Number(process.env.ITER);
+if (process.env.SUB) chain.substeps = Number(process.env.SUB);
 chain.groundFriction = 0;
 for (let k = 0; k < N - 1; k++) chain.strength[k] = Infinity;   // report the force even past the break load
 // the rope becomes taut as the mass passes: velocity from 0 at the anchor to v0 at the mass
@@ -56,6 +59,7 @@ for (let s = 0; s < duration / dt; s++) {
   // after the lowest point: how high the mass comes back (rebound, metres above the lowest point)
   if (y < yMax - 1e-4) { passedPeak = true; }
   if (passedPeak) { rebound = Math.max(rebound, yMax - y); yAtTurn = y; }
+  if (process.env.TRACE && t > 0.22 && t < 0.25) console.log(`  ${(t * 1e3).toFixed(1)} ms ${(T / 1e3).toFixed(3)} kN ${(y * 1e3).toFixed(3)} mm`);
   if (s % 30 === 0) series.push(`${t.toFixed(3)} ${(T / 1e3).toFixed(2)} ${y.toFixed(3)}`);
 }
 void yAtTurn;

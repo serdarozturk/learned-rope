@@ -50,6 +50,7 @@ async function run(key: string, inputs: Float32Array<ArrayBuffer>, n: number, re
 }
 
 const result: Record<string, unknown> = {};
+(window as unknown as { gpuPartial: unknown }).gpuPartial = result;   // readable while it runs
 let rnd = 12345;
 const rand = () => ((rnd = (rnd * 1103515245 + 12345) >>> 0) / 4294967296);
 
@@ -154,7 +155,10 @@ for (const [key, kg, fall] of [['nylon_learned', 80, 1.3], ['steel_learned', 80,
   let dT = 0;
   for (let s = 0; s < steps; s++) dT = Math.max(dT, Math.abs(Tc[s] - Tg[s]));
   const series = Array.from({ length: steps / 6 }, (_, i) => [((i * 6 + 1) * dt * 1e3).toFixed(0), (Tc[i * 6] / 1e3).toFixed(2), (Tg[i * 6] / 1e3).toFixed(2), yc[i * 6].toFixed(4), yg[i * 6].toFixed(4)].join(' '));
-  chainRes[key] = { cpu: { ...a, T: undefined }, gpu: { ...b, T: undefined }, maxDiffT: dT, cpuMsPerStep: tCpu / steps, items, series };
+  // every step around the peaks
+  const s0 = Math.max(0, Math.round(Math.min(a.tPeak, b.tPeak) / dt) - 25), s1 = Math.min(steps, Math.round(Math.max(a.tPeak, b.tPeak) / dt) + 15);
+  const near = Array.from({ length: s1 - s0 }, (_, i) => [((s0 + i + 1) * dt * 1e3).toFixed(1), (Tc[s0 + i] / 1e3).toFixed(3), (Tg[s0 + i] / 1e3).toFixed(3), yc[s0 + i].toFixed(5), yg[s0 + i].toFixed(5)].join(' '));
+  chainRes[key] = { cpu: { ...a, T: undefined }, gpu: { ...b, T: undefined }, maxDiffT: dT, cpuMsPerStep: tCpu / steps, items, series, near };
   log(`${key} ${kg} kg ${fall} m: peak CPU ${(a.peak / 1e3).toFixed(3)} kN @${(a.tPeak * 1e3).toFixed(0)} ms, GPU ${(b.peak / 1e3).toFixed(3)} kN @${(b.tPeak * 1e3).toFixed(0)} ms; drop ${a.yMax.toFixed(4)} / ${b.yMax.toFixed(4)} m; rebound ${a.rebound.toFixed(3)} / ${b.rebound.toFixed(3)} m; max |dT| ${(dT / 1e3).toFixed(3)} kN; CPU ${(tCpu / steps).toFixed(2)} ms/step; GPU net evaluations ${items} (${(items / steps / 24).toFixed(0)} per substep)`);
   gpuChain.destroy();
 }

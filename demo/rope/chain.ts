@@ -83,7 +83,7 @@ export class Chain {
   private k0: Float64Array;     // its floor: first-loading secant at a small strain
   private fMax: Float64Array;   // force at the largest strain so far
   // per-segment cached learned law (network runs only when the loading history changes)
-  laws: { force(eps: number, em: number, er: number, dir: number): number }[] | null = null;
+  laws: { force(eps: number, em: number, er: number, dir: number, commit?: boolean): number }[] | null = null;
   useLawCache = true;
   private B: Float64Array; private R: Float64Array; private CP: Float64Array;
 
@@ -265,7 +265,7 @@ export class Chain {
       let kk = this.kSec[k];
       const dd = Math.max(d, 1e-4);
       if (!mat.branch) kk = Math.max(this.segTension(k, this.epsSet[k] + dd) / (dd * L0[k]), 1e-6);
-      else if (this.laws && this.useLawCache) kk = Math.max(this.segTension(k, this.epsSet[k] + dd) / (dd * L0[k]), this.k0[k]);
+      else if (this.laws && this.useLawCache) kk = Math.max(this.segTension(k, this.epsSet[k] + dd, false) / (dd * L0[k]), this.k0[k]);
       void it;
       const alpha = 1 / (kk * h * h);
       // Kelvin-Voigt damping (XPBD damping term), viscous force = k * tau * stretch rate, with
@@ -422,13 +422,15 @@ export class Chain {
 
   // tension of segment k at strain eps (net of creep): first loading above the largest strain
   // reached so far, else the unloading / reloading branch; times the rate factor (mat.time)
-  segTension(k: number, eps: number) {
-    return this.mat.time ? this.rateFactor[k] * this.lawTension(k, eps) : this.lawTension(k, eps);
+  // commit = false: a probe that leaves the law's anchoring state alone (SegmentLaw.force)
+  segTension(k: number, eps: number, commit = true) {
+    const f = this.lawTension(k, eps, commit);
+    return this.mat.time ? this.rateFactor[k] * f : f;
   }
 
-  private lawTension(k: number, eps: number) {
+  private lawTension(k: number, eps: number, commit = true) {
     const em = this.epsMax[k];
-    if (this.laws && this.useLawCache) return this.laws[k].force(eps, em, this.epsRev[k], this.dir[k]);
+    if (this.laws && this.useLawCache) return this.laws[k].force(eps, em, this.epsRev[k], this.dir[k], commit);
     const br = this.mat.branch;
     if (br) return eps >= em ? br(eps, eps, this.epsRev[k], 1) : br(eps, em, this.epsRev[k], this.dir[k]);
     if (eps >= em) return this.mat.tension(eps);
@@ -475,7 +477,13 @@ export class Chain {
       // solver leaves a fast segment-scale jitter that is not a loading history. Unfiltered, it
       // flagged hundreds of reversals per segment and second and made the learned law rebuild
       // its tables (6000 network calls per frame instead of a few).
-      const ef = (this.epsF[k] += (eps - this.epsF[k]) * Math.min(1, h / 0.01));
+      // A slack segment is shorter than its set length only through the chain's geometry (a
+      // rope is not compressed): the material sits at its set strain. Raw, a bunched slack rope
+      // recorded reversals at strains down to -1 %, outside anything the network was trained on,
+      // and the next catch then ran on a branch that depended on the chaotic slack motion (a steel
+      // catch peaked at 11.6 or 13.3 kN on the GPU and the CPU).
+      const eh = Math.max(eps, this.epsSet[k]);
+      const ef = (this.epsF[k] += (eh - this.epsF[k]) * Math.min(1, h / 0.01));
       const tol = this.mat.reversalTol ?? 2e-4;
       if (this.dir[k] > 0) {
         if (ef > this.epsExt[k]) { this.epsExt[k] = ef; this.tExt[k] = this.time; }

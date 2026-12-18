@@ -56,7 +56,11 @@ function makeForce(net: RopeNet) {
 //    reversal strain, direction), also shared by all segments. A network call costs ~0.2 ms
 //    (3 x 256), and with one table per segment every swing of a hanging weight rebuilt all of
 //    them (3800 rebuilds in 20 s); the segments of one rope mostly share their history.
-export interface SegmentLaw { force(eps: number, em: number, er: number, dir: number): number }
+export interface SegmentLaw {
+  /** Force at the segment's history. commit = false: a probe (the solver's secant in each
+   * iteration) that leaves the anchoring state alone; only the end-of-substep evaluation commits. */
+  force(eps: number, em: number, er: number, dir: number, commit?: boolean): number;
+}
 
 function makeLawFactory(force: (e: number, em: number, er: number, dir: number) => number, s: number,
   eTop: number, setStrain: (em: number) => number) {
@@ -112,39 +116,40 @@ function makeLawFactory(force: (e: number, em: number, er: number, dir: number) 
     // first-loading curve at the maximum. So the learned branch keeps its shape and gets an
     // offset: da at the strain ea where it began, fading out at the set strain (unloading) or
     // turning into d1, which meets the first-loading curve at eb = em - band (reloading).
-    let ea = 0, da = 0, d1 = 0, eb = 0;
-    let lastE = 0, lastF = 0;   // the latest evaluation: the previous branch at a history change
-    const branch = (eps: number) => {
-      if (eps <= cur.lo) return 0;
-      const f = rawAt(cur, eps);
-      if (kDir < 0) {
-        const w = ea > cur.lo ? Math.min(Math.max((eps - cur.lo) / (ea - cur.lo), 0), 1) : 1;
-        return f + da * w;
+    type Anchor = { cur: Curve; kDir: number; ea: number; da: number; d1: number; eb: number };
+    let A: Anchor = { cur, kDir: 0, ea: 0, da: 0, d1: 0, eb: 0 };
+    let lastE = 0, lastF = 0;   // the latest committed evaluation: the previous branch at a history change
+    const branch = (a: Anchor, eps: number) => {
+      if (eps <= a.cur.lo) return 0;
+      const f = rawAt(a.cur, eps);
+      if (a.kDir < 0) {
+        const w = a.ea > a.cur.lo ? Math.min(Math.max((eps - a.cur.lo) / (a.ea - a.cur.lo), 0), 1) : 1;
+        return f + a.da * w;
       }
-      const t = eb - ea > 1e-12 ? Math.min(Math.max((eps - ea) / (eb - ea), 0), 1) : 1;
-      return f + da * (1 - t) + d1 * t;
+      const t = a.eb - a.ea > 1e-12 ? Math.min(Math.max((eps - a.ea) / (a.eb - a.ea), 0), 1) : 1;
+      return f + a.da * (1 - t) + a.d1 * t;
     };
     return {
-      force(eps, em, er, dir) {
+      force(eps, em, er, dir, commit = true) {
         let F: number;
         if (eps >= em - band) F = firstAt(Math.max(eps, 0), er);
         else {
+          let a = A;
           if (dir !== kDir || !(Math.abs(em - kEm) <= band / 2) || !(Math.abs(er - kEr) * q <= 0.5)) {
-            kEm = em; kEr = er; kDir = dir;
-            cur = unloadCurve(em, er, dir);
-            ea = lastE; eb = em - band;
-            da = 0; d1 = 0;
-            if (dir > 0) d1 = firstAt(eb, er) - rawAt(cur, eb);
+            const c = unloadCurve(em, er, dir);
+            a = { cur: c, kDir: dir, ea: lastE, da: 0, d1: 0, eb: em - band };
+            if (dir > 0) a.d1 = firstAt(a.eb, er) - rawAt(c, a.eb);
             // at the previous branch's force where it ended, but only in the direction that would
             // create energy: an unloading branch may start lower (a quick initial drop, as the
             // network learned for nylon, dissipates), not higher; a reloading branch the reverse
-            const gap = lastF - branch(ea);
-            da = dir < 0 ? Math.min(gap, 0) : Math.max(gap, 0);
+            const gap = lastF - branch(a, a.ea);
+            a.da = dir < 0 ? Math.min(gap, 0) : Math.max(gap, 0);
+            if (commit) { A = a; kEm = em; kEr = er; kDir = dir; }
           }
-          F = branch(eps);
+          F = branch(a, eps);
         }
         F = eps <= 0 ? 0 : Math.max(0, F);
-        lastE = eps; lastF = F;
+        if (commit) { lastE = eps; lastF = F; }
         return F;
       },
     };
