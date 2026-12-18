@@ -6,6 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Chain, G, weightSide } from './rope/chain';
 import { MATERIALS, RopeMaterial } from './rope/materials';
 import { loadLearnedMaterials } from './rope/learned';
+import { GpuChain, initGpu } from './rope/gpuChain';
 
 const N = 81;            // nodes
 const LENGTH = 2.0;      // m
@@ -79,7 +80,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   scene.add(grabMark);
 
   ui.innerHTML = `
-    <div class="row"><select id="mat"></select><select id="scn"></select><button id="reset">Sıfırla</button></div>
+    <div class="row"><select id="mat"></select><select id="scn"></select><button id="reset">Sıfırla</button>
+      <label id="gpuRow" title="öğrenilmiş malzemeler ekran kartında"><input id="gpu" type="checkbox" checked> GPU</label></div>
     <div class="row"><span style="width:62px">Ağırlık</span>
       <input id="kg" type="range" min="0" max="100" value="30" style="flex:1"><span id="kgv" style="width:70px;text-align:right"></span></div>
     <div class="row" id="stats" style="display:block;line-height:1.5"></div>
@@ -93,12 +95,16 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const kgv = ui.querySelector<HTMLSpanElement>('#kgv')!;
   const stats = ui.querySelector<HTMLDivElement>('#stats')!;
   const ALL = [...MATERIALS, ...(await loadLearnedMaterials())];
+  // learned materials run on the GPU when it allows the chain kernel (else the CPU chain)
+  const gpuCtx = await initGpu();
+  const gpuIn = ui.querySelector<HTMLInputElement>('#gpu')!;
+  if (!gpuCtx) ui.querySelector<HTMLElement>('#gpuRow')!.style.display = 'none';
   for (const m of ALL) matSel.add(new Option(m.label, m.key));
   for (const [k, l] of SCENARIOS) scnSel.add(new Option(l, k));
 
   // weight slider: quadratic 0 .. 2500 kg
   const sliderKg = () => Math.round(2500 * (Number(kgIn.value) / 100) ** 2);
-  let chain: Chain, mat: RopeMaterial, scenario: Scenario = 'hang';
+  let chain: Chain | GpuChain, mat: RopeMaterial, scenario: Scenario = 'hang';
   let weightNode = -1, kgNow = 0, seed = 1;
 
   function build() {
@@ -123,10 +129,12 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       }
       else pts.push([-LENGTH / 2 + t, mat.diameter / 2 + 0.002, 0]);
     }
-    chain = new Chain(mat, pts, seed++);
-    if (scenario === 'hang') chain.pin(0);
-    if (scenario === 'span') { chain.pin(0); chain.pin(N - 1); }
-    if (scenario === 'bar') { chain.bars.push(BAR); chain.pin(0); }
+    const cpu = new Chain(mat, pts, seed++);
+    if (scenario === 'hang') cpu.pin(0);
+    if (scenario === 'span') { cpu.pin(0); cpu.pin(N - 1); }
+    if (scenario === 'bar') { cpu.bars.push(BAR); cpu.pin(0); }
+    if (chain instanceof GpuChain) chain.destroy();
+    chain = gpuCtx && gpuIn.checked && mat.branch ? new GpuChain(gpuCtx, cpu) : cpu;
     weightNode = scenario === 'hang' ? N - 1 : scenario === 'span' ? (N - 1) / 2 : scenario === 'bar' ? N - 1 : -1;
     kgNow = 0;
     beam.visible = gallows.visible = scenario === 'hang';
@@ -154,7 +162,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     };
   }
 
-  matSel.onchange = scnSel.onchange = () => build();
+  matSel.onchange = scnSel.onchange = gpuIn.onchange = () => build();
   ui.querySelector<HTMLButtonElement>('#reset')!.onclick = () => build();
   matSel.value = 'nylon';
   build();
@@ -175,6 +183,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     if (best < 0) return;
     controls.enabled = false;
     chain.grab(best);
+    mouseTarget = [...chain.heldTarget];
     const p = new THREE.Vector3(chain.x[3 * best], chain.x[3 * best + 1], chain.x[3 * best + 2]);
     plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), p);
     el.setPointerCapture(e.pointerId);
@@ -183,11 +192,22 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     if (chain.held < 0) return;
     toNdc(e);
     ray.setFromCamera(ndc, camera);
-    if (ray.ray.intersectPlane(plane, hit)) chain.heldTarget = [hit.x, Math.max(hit.y, chain.radius), hit.z];
+    if (ray.ray.intersectPlane(plane, hit)) mouseTarget = [hit.x, Math.max(hit.y, chain.radius), hit.z];
   });
   const up = () => { if (chain.held >= 0) { chain.release(); controls.enabled = true; } };
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', up);
+
+  // The held point follows the mouse at most at HAND_SPEED: a pointer that jumps half a metre in
+  // one frame is a 30 m/s hand, and the rope (with a weight on it) took it as a shock load and broke
+  const HAND_SPEED = 8;   // m/s
+  let mouseTarget = [0, 0, 0];
+  function moveHand(h: number) {
+    if (chain.held < 0) return;
+    const t = chain.heldTarget, d = [0, 1, 2].map((i) => mouseTarget[i] - t[i]);
+    const len = Math.hypot(d[0], d[1], d[2]), f = Math.min(1, HAND_SPEED * h / (len || 1));
+    chain.heldTarget = [t[0] + d[0] * f, t[1] + d[1] * f, t[2] + d[2] * f];
+  }
 
   const tmp = new THREE.Object3D(), col = new THREE.Color(), a = new THREE.Vector3(), b = new THREE.Vector3();
   const yAxis = new THREE.Vector3(0, 1, 0);
@@ -232,7 +252,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     const L = chain.ropeLength();
     const kN = (v: number) => (v / 1e3).toFixed(v < 1e3 ? 3 : 2);
     const weightN = kgNow * G;
-    let html = `<b>${mat.label}</b> · kopma yükü (MBL) ${kN(mat.mbl)} kN<br>` +
+    let html = `<b>${mat.label}</b> · kopma yükü (MBL) ${kN(mat.mbl)} kN` +
+      (mat.branch ? ` · ${chain instanceof GpuChain ? 'GPU' : 'CPU'}` : '') + '<br>' +
       `gerilim (en yüksek) <b>${kN(Tmax)} kN</b> (MBL'nin %${(100 * Tmax / mat.mbl).toFixed(0)}'i, segment ${kmax})` +
       ` · tepe ${kN(chain.peak)} kN<br>` +
       `boy ${L.toFixed(3)} m · uzama %${(100 * (L / rest - 1)).toFixed(1)}`;
@@ -274,7 +295,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       }
       acc = Math.min(acc + dt, 0.1);
       const h = 1 / 60;
-      while (acc >= h) { chain.step(h); acc -= h; }
+      while (acc >= h) { moveHand(h); chain.step(h); acc -= h; }
       draw();
       updateStats();
       controls.update();

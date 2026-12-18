@@ -821,6 +821,36 @@ measured peak. The quasi-static balance is the model's own first-loading curve:
   dynamic ropes (9.2 kN at ~160 ms; near-critical damping after the peak).
 - Polyester loses only 10 %: open item 12.
 
+### The chain on the GPU (2026-12-18)
+
+`src/gpu/ropeNetGPU.ts` evaluates the networks in WGSL: one 256-thread workgroup per 16 inputs
+(weights read once per 16), pre-activations in registers, hidden weights stored twice
+(transposed for the forward pass, as exported for the backward pass). Against the float64 CPU
+evaluator (exported test rows plus 2000 random inputs per rope): g within 1e-4, dg/dx within
+1.5e-5 of up to 4. 0.3-0.5 us per evaluation (a JS call is ~195 us).
+
+`src/gpu/chainGPU.ts` is `demo/rope/chain.ts` step for step, one workgroup per rope: the
+Thomas solve becomes parallel cyclic reduction, and the event-driven tables are per segment.
+The step kernel requests a table when its history key changes; an indirect network dispatch
+and a gather pass fill it before the next substep, so each substep uses the tables of the
+current history, as on the CPU. Two float32 traps:
+
+- `x += v h` lost gravity: a node moves g h^2 ~ 5e-8 m per substep, below the spacing of a
+  float32 position of a few metres. Substep start positions and displacements are now separate
+  (velocity = displacement / h, segment vectors from the two parts).
+- An unloading table requested half a band before it is needed can still be one substep late
+  in a fast drop; extrapolating the old table created energy (polyester rebounded 3.7 m from a
+  1.3 m fall). Now no extrapolation, and a straight line to the set for that substep.
+
+Drop tests, CPU / GPU (80 kg on 2.6 m): nylon 1.3 m fall 5.974 / 5.975 kN at 153 ms, rebound
+0.776 / 0.776 m; polyester 9.131 / 9.131 kN; steel 5 cm 11.54 / 11.77 kN, same timing and
+rebound. One 1/60 s frame (24 substeps, 81 nodes): 1 rope 2.2 ms, 64 ropes 11 ms, 1024 ropes
+102 ms; the CPU chain 2.5 ms per rope. The demo runs learned materials on the GPU
+(`demo/rope/gpuChain.ts`, own device, state read back asynchronously for drawing), 60 fps.
+
+The held point now follows the mouse at most at 8 m/s (both chains): a pointer jump of half a
+metre in one frame was a 30 m/s yank and broke a rope carrying 225 kg (92 kN on the CPU too).
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while

@@ -604,6 +604,13 @@ export class ChainGPU {
     }
   }
 
+  /** Mass (kg), contact radius and pin flag of node i in every rope (the effective mass restarts
+   *  at the mass). */
+  setNode(i: number, mass: number, radius: number, pinned: boolean) {
+    const q = new Float32Array([mass, mass, radius, pinned ? 1 : 0]);
+    for (let r = 0; r < this.ropes; r++) this.device.queue.writeBuffer(this.bufs.nodes, ((r * this.nodes + i) * NODE_FLOATS + 8) * 4, q);
+  }
+
   /** Advances all ropes by dt (this.substeps substeps): one submission. */
   step(dt: number) {
     const R = this.ropes, S = this.substeps, h = dt / S;

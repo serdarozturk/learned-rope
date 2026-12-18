@@ -1,0 +1,85 @@
+// The interactive preview's chain on the GPU (src/gpu/chainGPU.ts): the same fields and calls as
+// demo/rope/chain.ts that demo/interactive.ts uses, backed by one GPU rope. The state comes back
+// by an asynchronous readback, so what is drawn and shown is one or two frames old; the
+// simulation itself never waits for it.
+import { Chain } from './chain';
+import { ChainGPU } from '../../src/gpu/chainGPU';
+import { RopeNetGPU } from '../../src/gpu/ropeNetGPU';
+import { loadRopeModel, type RopeModel } from '../../src/material/ropeNet';
+
+const ROPE: Record<string, string> = { nylon: 'rope3', polyester: 'braid', steel: 'steel', shockcord: 'elastic' };
+
+export interface GpuContext { device: GPUDevice; net: RopeNetGPU; model: RopeModel }
+
+/** A WebGPU device that allows the chain kernel's workgroup storage, and the networks on it;
+ *  null when WebGPU or the limit is not there (the CPU chain is used then). */
+export async function initGpu(): Promise<GpuContext | null> {
+  try {
+    const adapter = await navigator.gpu?.requestAdapter();
+    if (!adapter || adapter.limits.maxComputeWorkgroupStorageSize < 24576) return null;
+    const device = await adapter.requestDevice({ requiredLimits: { maxComputeWorkgroupStorageSize: Math.min(32768, adapter.limits.maxComputeWorkgroupStorageSize) } });
+    const model = await loadRopeModel(import.meta.env.BASE_URL + 'model/');
+    return { device, net: new RopeNetGPU(device, model.index, model.weights), model };
+  } catch (e) {
+    console.warn('GPU chain unavailable, using the CPU chain:', e);
+    return null;
+  }
+}
+
+export class GpuChain {
+  readonly gpu: ChainGPU;
+  readonly cpu: Chain;   // set-up data (pins, radii, strengths, bars) and the mirrored state
+  readonly n: number;
+  readonly onGpu = true;
+  peak = 0;
+  brokeAt = -1;
+  private pending = false;
+
+  constructor(ctx: GpuContext, cpu: Chain) {
+    const key = ROPE[cpu.mat.key.replace(/_learned$/, '')];
+    this.cpu = cpu;
+    this.n = cpu.n;
+    this.gpu = new ChainGPU(ctx.device, ctx.net, cpu, ctx.model.nets[key], {
+      ropes: 1, netKey: key, family: ctx.model.index.families.indexOf(key),
+    });
+  }
+
+  // the fields the preview reads, mirrored from the GPU
+  get x() { return this.cpu.x; }
+  get tension() { return this.cpu.tension; }
+  get broken() { return this.cpu.broken; }
+  get strength() { return this.cpu.strength; }
+  get epsMax() { return this.cpu.epsMax; }
+  get pinned() { return this.cpu.pinned; }
+  get nodeR() { return this.cpu.nodeR; }
+  get radius() { return this.cpu.radius; }
+  get held() { return this.cpu.held; }
+  get heldTarget() { return this.cpu.heldTarget; }
+  set heldTarget(t: number[]) { this.cpu.heldTarget = t; this.gpu.hold(this.cpu.held, t); }
+
+  hang(i: number, kg: number) {
+    this.cpu.hang(i, kg);
+    this.gpu.setNode(i, this.cpu.mass[i], this.cpu.nodeR[i], !!this.cpu.pinned[i]);
+  }
+  grab(i: number) { this.cpu.grab(i); this.gpu.hold(i, this.cpu.heldTarget); }
+  release() { this.cpu.release(); this.gpu.hold(-1); }
+  ropeLength() { return this.cpu.ropeLength(); }
+
+  step(dt: number) {
+    this.gpu.step(dt);
+    if (this.pending) return;
+    this.pending = true;
+    this.gpu.read().then((r) => {
+      this.cpu.x.set(r.x);
+      this.cpu.tension.set(r.tension);
+      for (let k = 0; k < this.n - 1; k++) {
+        this.cpu.epsMax[k] = r.seg(k)[1];
+        if (r.broken[k] && !this.cpu.broken[k]) { this.cpu.broken[k] = 1; if (this.brokeAt < 0) this.brokeAt = k; }
+      }
+      this.peak = r.peak;
+      this.pending = false;
+    });
+  }
+
+  destroy() { this.gpu.destroy(); }
+}
