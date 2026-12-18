@@ -17,9 +17,11 @@ Inputs
   kd_max      largest |curvature| x d so far
   on_pin      1 where the slab touches a pin, pin_dd  pin diameter / d there (0 elsewhere)
   qn          contact line load x d / mbl: the force change from plane to plane normal to the rope
-  cut         area fraction of fibers cut before the test, brk  area fraction broken (cut included)
+  cut         fraction of fibers cut before the test, brk  fraction broken (cut included); these
+              and near*, set weight each fiber by its share of the load (fiber_load_weight: the
+              area share, except where a core carries far more than its area, as in polyester)
   near2, near8, near32
-              broken fibers nearby: sum over fibers of area x exp(-distance to the fiber's nearest
+              broken fibers nearby: sum over fibers of weight x exp(-distance to the fiber's nearest
               break / L), L = 2, 8, 32 rope diameters. A broken fiber is slack for some distance
               from its break (friction picks its load up again), so the slab's own breaks are not
               enough; the browser knows where each fiber or sector broke and can compute the same.
@@ -27,7 +29,7 @@ Inputs
               the same strains averaged over one lay length centred on the slab. A wire or strand
               changes side every half lay, and on a pin their tensions even out over about a lay;
               for steel (lay 14 d) the slab's own strain does not set its tension
-  set         area-weighted mean rest strain of the fibers (plastic set and hysteresis slider)
+  set         weighted mean rest strain of the fibers (plastic set and hysteresis slider)
 Targets
   N           tension / mbl
   Q           torque / (mbl d) (conjugate to twd; twist is not imposed, it comes from the lay)
@@ -80,6 +82,26 @@ def fiber_area(key, length):
     spec = PRODUCTS[key][0](length)
     a = np.array([np.pi * r ** 2 * s for r, s in zip(spec.radii, spec.area_scale)])
     return a / a.sum()
+
+
+# Share of the tension the core (strand 0) carries in intact tension, for ropes where it is far
+# from its area share. Polyester: the core is nearly straight, the sheath a 30 mm helix, so the
+# core carries 0.76-0.78 of the load (fiber forces E * area * strain at 40 % of the break load,
+# and utilisation * area: 0.75-0.82) on 0.38 of the area. With area weights a cut sheath (cut 6,
+# 31 % of the area, 10.4 kN) and a cut core (cut 10, 37 %, 4.7 kN) looked alike to the model.
+# Nylon and steel: load shares equal the area shares within 1 %. Shock cord: the sheath is slack
+# until lockout, so its share depends on the strain; left by area.
+CORE_LOAD_SHARE = {"braid": 0.77}
+
+
+def fiber_load_weight(key, length, strand):
+    """Weight per fiber for the damage columns (cut, brk, near*, set): its share of the load."""
+    w = fiber_area(key, length)
+    if key not in CORE_LOAD_SHARE:
+        return w
+    core = np.asarray(strand) == 0
+    out = np.where(core, w / w[core].sum() * CORE_LOAD_SHARE[key], w / w[~core].sum() * (1 - CORE_LOAD_SHARE[key]))
+    return out / out.sum()
 
 
 def _box(a, n):
@@ -157,7 +179,8 @@ def case_features(path):
     dFn = dF - np.sum(dF * tan, -1, keepdims=True) * tan
     qn = np.linalg.norm(dFn, axis=2) / q["ds"][None, :] * d / mbl
 
-    w = fiber_area(key, float(z["length"]))
+    w_area = fiber_area(key, float(z["length"]))
+    w = fiber_load_weight(key, float(z["length"]), z["strand"])
     brk = z["broken"].astype(np.float64) @ w
     cut = np.broadcast_to(brk[:1], brk.shape)
     near = {}
@@ -181,7 +204,7 @@ def case_features(path):
     cols = dict(eps_lay=box(q["eps"]), kd_lay=box(kd), twd_lay=box(q["twist"] * d), eps=q["eps"], eps_c=eps_c, kd=kd, twd=q["twist"] * d, eps_max=emax, eps_rev=erev, dir=dirn, kd_max=kd_max,
                 on_pin=on_pin, pin_dd=pin_dd, qn=qn, cut=cut, brk=brk, set=st, N=q["N"] / mbl, Mb=Mb, Q=q["Q"] / (mbl * d),
                 **near,
-                util_max=util.max(2), util_mean=util @ w)
+                util_max=util.max(2), util_mean=util @ w_area)
     out = {k: np.asarray(v, dtype=np.float32).reshape(-1) for k, v in cols.items()}
     out["t"] = np.repeat(np.arange(T), J).astype(np.int32)
     out["j"] = np.tile(np.arange(J), T).astype(np.int16)

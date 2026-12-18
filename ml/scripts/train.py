@@ -1,5 +1,7 @@
-"""Rope material model, first version (phase 3): one network for all ropes, trained on the
-slab rows of scripts/features.py.
+"""Rope material model, first version (phase 3): one network per rope, trained on the slab
+rows of scripts/features.py. One network for all four ropes fitted each of them worse than
+its own network (nylon on pin 1.35 -> 1.8 % alone vs joint, moment 3 -> 12 %); the solver
+evaluates one rope at a time anyway.
 
 Energy: g(x, c) with x = (eps / eps_ref, kd / k_ref, twd / t_ref) and c the context (history,
 contact, damage, rope one-hot, a reserved rate slot). The stored energy per unit length / mbl
@@ -12,7 +14,8 @@ context is held fixed in the derivatives: at a given loading history the rope is
 history changes are events (roadmap, decision 7). A penalty keeps the Hessian of g in x
 positive (stable solver). A second network gives the fiber utilisation (largest, mean).
 
-  uv run python scripts/train.py [rope ...]   env: TR_STEPS, TR_HIDDEN, TR_DEVICE, TR_OUT, TR_FEAT, TR_FOLD
+  uv run python scripts/train.py [rope ...]   one model per rope in TR_OUT/<rope>/
+  env: TR_STEPS, TR_HIDDEN, TR_BATCH, TR_DEVICE, TR_OUT, TR_FEAT, TR_FOLD
 Cases with index % 10 == TR_FOLD (default 9) are held out.
 """
 import json
@@ -34,6 +37,7 @@ N_RESERVED = 1          # rate, zero until its data exists
 X_MAX = 2.0            # rows with a strain above this many eps_ref are left out
 STEPS = int(os.environ.get("TR_STEPS", 6000))
 HIDDEN = int(os.environ.get("TR_HIDDEN", 256))
+BATCH_PER_ROPE = int(os.environ.get("TR_BATCH", 2048))
 DEV = os.environ.get("TR_DEVICE", "cpu")
 OUT = Path(os.environ.get("TR_OUT", ROOT / "runs" / "train_v1"))
 torch.set_num_threads(4)
@@ -95,6 +99,13 @@ def energy_grads(net, x, c, hessian=False):
 
 
 def main(keys):
+    for key in keys:
+        torch.manual_seed(0)
+        np.random.seed(0)
+        fit([key], OUT / key)
+
+
+def fit(keys, out):
     data = [load(k) for k in keys]
     n_ctx = data[0]["c"].shape[1]
     n_x = data[0]["x"].shape[1]
@@ -102,13 +113,14 @@ def main(keys):
     opt = torch.optim.Adam(list(energy.parameters()) + list(util.parameters()), 2e-3)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, STEPS)
     T = lambda a: torch.as_tensor(a, device=DEV)
-    # every batch: equal parts per rope and scenario
+    # every batch: equal parts per rope and scenario, BATCH_PER_ROPE rows per rope (a fixed total
+    # batch starves each rope as ropes are added: nylon went 1.56 -> 2.00 % on pin, train rows)
     groups = []
     for di, d in enumerate(data):
         for s in np.unique(d["sc"]):
             idx = np.where(~d["test"] & (d["sc"] == s))[0]
             groups.append((di, idx))
-    per = max(1, 4096 // len(groups))
+    per = max(1, BATCH_PER_ROPE * len(data) // len(groups))
     tens = [{k: T(d[k]) for k in ("x", "c", "N", "M", "Q", "U")} | {"m_ok": T(d["m_ok"].astype(np.float32))} for d in data]
     t0 = time.time()
     for step in range(STEPS + 1):
@@ -133,7 +145,7 @@ def main(keys):
             print(f"step {step:6d}  N {loss_n.item() ** 0.5:.4f}  M {loss_m.item() ** 0.5:.4f}  util {loss_u.item() ** 0.5:.4f}"
                   f"  hessian {loss_h.item():.2e}  {time.time() - t0:5.0f} s", flush=True)
 
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     report = {}
     with torch.no_grad():
         pass
@@ -165,9 +177,9 @@ def main(keys):
         for k, r in rows.items():
             print(f"  {k:11s} N {r['N']:5.2f}  unloading {r['N_unload']:5.2f}  on pin {r['N_pin']:5.2f}  M {r['M']:6.2f}  Q {r['Q']:6.2f}  "
                   f"util_max {r['util_max']:5.2f}  rows {r['n']}")
-    torch.save(dict(energy=energy.state_dict(), util=util.state_dict(), keys=keys, context=CONTEXT, hidden=HIDDEN), OUT / "model.pt")
-    (OUT / "report.json").write_text(json.dumps(report, indent=1))
+    torch.save(dict(energy=energy.state_dict(), util=util.state_dict(), keys=keys, context=CONTEXT, hidden=HIDDEN), out / "model.pt")
+    (out / "report.json").write_text(json.dumps(report, indent=1))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:] or ["rope3", "steel"])
+    main(sys.argv[1:] or FAMILIES)

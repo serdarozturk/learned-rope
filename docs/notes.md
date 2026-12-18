@@ -738,6 +738,43 @@ The network is now 3 x 256 (CPU, ~12 min). Held-out tension error, % of the brea
   legs near broken wires 5.5-7.9 %, legs with plastic set 6-7 %, on the pin 6-7 %. What is
   left is post-break and post-yield history, not the strain measure.
 
+**All four ropes: one network per rope, polyester load weights (2026-12-18).** With polyester
+(100 cases) and shock cord (20) added, one network for all four ropes fitted each of them
+worse than before: nylon on pin 1.5 -> 1.8 %, two pins 2.7 -> 3.7 %, also in training (pin
+1.56 -> 2.07 %). Giving every rope the same share of each batch as before (2048 rows per rope)
+changed nothing, while nylon alone came back to pin 1.35 % and its moment from 12 % to 3 %. So
+`train.py` fits one network per rope (TR_OUT/<rope>/model.pt); the solver evaluates one rope at
+a time anyway.
+
+Polyester cut cases were the next gap (cut 6.3 % in training, 7.3 % held out; kNN gap between
+cases 9 %, within a case 1 %). The model core is nearly straight and the sheath a 30 mm helix,
+so the core carries 0.76-0.78 of the tension on 0.38 of the area (fiber forces E x area x
+strain at 40 % of the break load; utilisation x area gives 0.75-0.82). The damage columns
+weighted fibers by area, so a cut sheath (cut 6: 31 % of the area, 10.4 kN) and a cut core
+(cut 10: 37 %, 4.7 kN) looked alike. `features.py` now weights cut, brk, near* and set by the
+load share (`CORE_LOAD_SHARE`, polyester only: for nylon and steel the shares equal the area
+shares within 1 %; the shock cord sheath is slack until lockout, so its share depends on the
+strain). Polyester cut: 6.3 -> 3.1 % in training, 7.3 -> 4.2 % held out, slide 7.8 -> 5.5 %.
+
+Shock cord: tension 0.1-0.5 % alone (0.6-1.3 % joint). Its moment is poorly held out (65 % of
+its scale on one test case, ~37 held-bend rows; 3 x 64 is no better and loses tension), but
+the scale is tiny (about 0.006 N m). Kept at 3 x 256.
+
+Held-out tension error, % of the break load (fold 9, one network per rope, 3 x 256, ~8 min each):
+
+| | ax | cut | free | pin | slide | two |
+| --- | --- | --- | --- | --- | --- | --- |
+| Nylon | 1.3 | 1.4 | 0.2 | 1.5 | 1.1 | 2.3 |
+| Polyester | 1.5 | 3.8 | 0.2 | 4.1 | 5.2 | 5.5 |
+| Steel | 1.5 | 1.6 | 0.6 | 2.8 | 9.8 | 3.9 |
+| Shock cord | - | - | - | 0.1 | - | 0.3 |
+
+- Moments: nylon 2-5 % (12-16 % in the joint network), steel 0.5-7 %, polyester 2-12 %.
+- Run to run (seed, sampling) the errors move by about 0.15.
+- Polyester on pins (4-6 %) is open item 10: in the straight legs of pin cases the strain at a
+  given tension is 1.3-1.6 x that of a straight pull at 0.1-0.2 of the break load (after the
+  bend the braid has settled), 1.03-1.1 x at 0.3-0.6.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -763,6 +800,10 @@ The network is now 3 x 256 (CPU, ~12 min). Held-out tension error, % of the brea
    to strain 6 at 3 % of the break load). Friction on the pin alone (mu 0.13, 111 deg) cannot
    hold that ratio, so the core is locked inside the sheath there. Check whether this is
    physical; features.py stops shock cord records at the first fiber break (STOP_AT_BREAK).
+10. Polyester after a bend: straight legs stretch 1.3-1.6 x more than a straight pull at low
+    tension; the context has no measure of this settling, so pin cases stay at 4-6 %.
+11. Shock cord bending moment: few held bends (one held-out case, 65 % of a tiny scale); more
+    held-bend data if the cord's bending shape matters in the showcase.
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 
