@@ -79,6 +79,14 @@ These fix the data format; changing them later means regenerating data and retra
    - **Reserved input slots** for every feature on this roadmap (contact, rate, cut fibers,
      twist, later knots), zero until their data exists. The input layout then never changes.
    - **Shared trunk, light family heads** if one trunk underfits; still one weights file.
+   - **Revised 2026-12-18: one network per rope for now.** With all four ropes, the shared
+     network fitted every rope worse than its own network, also on training rows (nylon on
+     pin 1.35 -> 1.8 %, two pins 2.1 -> 3.7 %, moment 3 -> 12 %); a larger per-rope batch share
+     did not help (notes, "All four ropes"). With one product per family there is nothing to
+     interpolate between yet, so separate networks lose nothing. The inputs stay
+     nondimensional and the layout the same (family one-hot kept), so a shared trunk with
+     family heads can come back when a family has several products. The browser still loads
+     one weights file holding the four networks.
    - **Curriculum with replay**: train on tensile data for all families first, then add each
      scenario's data while keeping earlier data in the mix (fine-tuning on new data only
      would make the model forget the old behaviour).
