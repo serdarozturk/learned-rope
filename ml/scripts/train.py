@@ -27,7 +27,9 @@ curve), which inverted small loops and created energy in the solver (notes, open
   uv run python scripts/train.py [rope ...]   one model per rope in TR_OUT/<rope>/
   TR_EVAL=1 uv run python scripts/train.py [rope ...]   branch conditions of TR_OUT/<rope>/model.pt only
   env: TR_STEPS, TR_HIDDEN, TR_BATCH, TR_DEVICE, TR_OUT, TR_FEAT, TR_FOLD, TR_BRANCH
-Cases with index % 10 == TR_FOLD (default 9) are held out.
+Cases whose file number (rope3_pin_013.npz: 13) % 10 == TR_FOLD (default 9) are held out, so the
+split stays put when cases of a new scenario are added (it used the running index over all files
+before 2026-12-19: runs up to v12 held out other cases).
 """
 import json
 import os
@@ -41,7 +43,7 @@ from torch import nn
 
 ROOT = Path(__file__).resolve().parents[1]
 FEAT = Path(os.environ.get("TR_FEAT", ROOT / "data" / "features"))
-FOLD = int(os.environ.get("TR_FOLD", 9))     # held-out cases: index % 10 == FOLD
+FOLD = int(os.environ.get("TR_FOLD", 9))     # held-out cases: file number % 10 == FOLD
 FAMILIES = ["rope3", "braid", "steel", "elastic"]
 CONTEXT = ["eps_lay", "kd_lay", "twd_lay", "eps_max", "eps_rev", "dir", "kd_max", "pin_curv", "qn", "cut", "brk", "near2", "near8", "near32", "set"]
 N_RESERVED = 1          # rate, zero until its data exists
@@ -67,6 +69,7 @@ def load(key):
     g = lambda k: z[k][keep].astype(np.float32)
     case = z["case"][keep]
     sc = np.array([m["scenario"] for m in metas])[case]
+    num = np.array([int(Path(m["file"]).stem.rsplit("_", 1)[1]) for m in metas])
     # moments are trusted everywhere for steel (balance error 0.2 %), only in held bends for
     # ropes whose fibers slide (notes, "Known limit, bending moment while fibers slide")
     m_ok = np.ones(keep.sum(), bool) if key == "steel" else z["settled"][keep]
@@ -81,7 +84,7 @@ def load(key):
     return dict(key=key, ref=ref, k_ref=k_ref, m_scale=m_scale, q_scale=q_scale,
                 x=np.column_stack([g("eps") / ref, g("kd") / k_ref, g("twd") / t_ref]),
                 c=ctx.astype(np.float32), N=g("N"), M=g("Mb") / m_scale, Q=g("Q") / q_scale, m_ok=m_ok, U=np.column_stack([g("util_max"), g("util_mean")]),
-                test=case % 10 == FOLD, sc=sc, unload=g("dir") < 0, pin=g("pin_dd") > 0)
+                test=num[case] % 10 == FOLD, sc=sc, unload=g("dir") < 0, pin=g("pin_dd") > 0)
 
 
 class MLP(nn.Module):

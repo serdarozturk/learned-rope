@@ -1306,6 +1306,45 @@ strain stays). No first-cycle loss figure for polyester rope was found.
   0.97, 161 nodes D/d 4 / 8 0.84 / 0.96. Hand test 225 kg: 40 / 40 with no break on 6, 2 and
   1 cm bars.
 
+### Near-break cycles for nylon, steel and shock cord; model v13 frozen (2026-12-19)
+
+- **Data**: five axhi cases each for rope3, steel and elastic (rope3 and steel 1-2 min a case,
+  shock cord 25-45 min). Every case ends in a pull to break. Reference first loops: nylon from
+  22.8 / 24.3 / 28.7 % strain loses 55-58 %, the unload ends at 12.3 / 13.2 / >18.9 % (set);
+  steel stays elastic up to ~0.6 % (78 % of the break; loss ~0), from 1.07 % (21.6 kN) it keeps
+  0.34 % set and loses 46 %; shock cord from 94-125 % loses 28-35 %.
+- **Fixed test split** (`train.py`): the held-out cases were `case index % 10` over the sorted
+  files, so adding a scenario shifted them (axhi sorts between ax and cut): every comparison
+  across a scenario change (v12 against v11 for braid) was on other cases. Now the file number
+  (`rope3_pin_013.npz` -> 13) % 10. The shock cord has numbers 0-4 only, so it trains with
+  `TR_FOLD=1` (fold 9 holds nothing out for it).
+- **Same split, with and without axhi** (`runs/train_v13`, control `runs/train_v13c`):
+  - nylon: near break the control has no set at all (zero force at 0 %, loss 35-39 %); with
+    axhi 11.6 / 12.5 / 15.6 % set, 55-57 % loss. But at small strain the axhi net lost its set:
+    from 2 / 4 % peaks zero force at 0 %, loss 27 / 48 % (reference: set ~60 % of the peak, loss
+    48-56 %; v11: 0.65 / 2.17 %, 47 / 53 %). In the chain that showed as a bouncing rope over a
+    bar (capstan leg ratio 0.7-6 at 1.5 : 1, 20 kg weights) and CPU / GPU drifting apart (drop
+    max |dT| 0.44 kN against 0.03, the GPU re-tabulating twice per substep). **Nylon stays
+    v11** (`runs/train_v13/rope3` is a copy of v11's; the axhi net is in
+    `runs/train_v13_rope3_axhi`). Its near-break gap stays: set 10.4-10.6 % from 22.8-26.4 %
+    (reference 12-14 %), zero above ~29 %; the demo's drops reach 67 % of the break.
+  - steel: with axhi the set from 1.07 / 1.13 % is 0.35 / 0.39 % (reference 0.34, control 0.16);
+    test N error ax 1.12 against 0.97, others within 0.1-0.4; branch gaps wider (unloading start
+    2.06 % mbl rms against 0.97), the chain's anchoring takes them. Kept (v13).
+  - shock cord: better in every scenario (pin N 0.49 against 0.65, cut 0.18 / 0.23); kept (v13).
+- **Regression** (v13 = nylon v11, polyester v12, steel and shock cord v13): drops 10.32 /
+  5.97 / 8.88 kN; settle steel 1000 kg 9.80-9.82, nylon 300 kg 2.86-3.07, polyester 2.87-3.02;
+  hand 225 kg 40 / 40; capstan holds at 1.5 : 1 and slides at 2.1 : 1 for nylon and steel; GPU =
+  CPU on all rows (gpu-check). Steel cantilever 0.6 / 1.0 m 68 / 422 mm (v11 56 / 374: the new
+  net's bending curve is softer, the chain follows it). Shock cord lift: a 180 deg fold at node
+  17 (v11 64 deg), item 16. Shock cord drop (10 kg, 1 m on 2.6 m) stretches to 206 % with v11
+  and v13 alike (item 1).
+- **Pre-existing, found here**: the nylon 300 kg settle test decays to +-0.1 kN by 5 s, then a
+  kick at ~5.8 s (epsMax 15.07 -> 15.28 %) and a +-0.25 kN oscillation that does not decay over
+  15 s; v11 does the same at ~6.5 s, so it is the chain (item 17), not the model.
+- The model is frozen at v13 for the showcase phase: model gaps go to the open items, a new
+  data / training round only for an error seen in the demo.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -1346,8 +1385,11 @@ strain stays). No first-cycle loss figure for polyester rope was found.
     put it back in the network.
 12. Polyester energy loss: fixed ("Polyester energy loss", a first catch loses 47 %). Open:
     the set is fitted to one source (Feng et al. 2024); the bedded-in loop (slip 10 %) and the
-    first-cycle loss have no polyester measurement; nylon, steel and shock cord have no
-    near-break cycles (axhi) yet, their drops stay below 70 % of the break.
+    first-cycle loss have no polyester measurement. Steel and shock cord have near-break
+    cycles since v13; nylon's axhi net lost its small-strain set ("Near-break cycles ... v13
+    frozen"), so nylon keeps v11 with ~25 % less set than the reference near break and none
+    above ~29 %. A nylon retrain needs axhi weighted below 1/7 of a batch (it is a scenario of
+    its own now) or merged into ax.
 13. Learned branch levels: the training loss now carries continuity at reversals and loop
     dissipation ("Branch conditions in training"); the gaps fell 2-5x, but steel loops are still
     inverted in about half of the samples (by 0.75 % of mbl), so the demo keeps its anchoring.
@@ -1366,7 +1408,10 @@ strain stays). No first-cycle loss figure for polyester rope was found.
 16. Buckled segments: a slack rope lying on the ground keeps segments shortened by up to 50 %
     (the shock cord after a recoil: 3 % of its length hidden this way, ~0.1 s 180 deg folds
     while it recoils). A segment's chord cannot show a sub-segment curl; finer segments where the
-    rope is slack would.
+    rope is slack would. With the v13 shock cord net the lift test ends with a 180 deg fold.
+17. A settled heavy block on nylon (300 kg) restarts oscillating after ~6 s (+-0.25 kN, no decay
+    over 15 s), with v11 and v13 alike: energy enters at a branch change in the chain, not from
+    the material's loops.
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 
