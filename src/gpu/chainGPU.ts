@@ -17,7 +17,7 @@
 // when the segment unloads or comes within half a band of it (the CPU builds it on first use),
 // so the first substep of an unloading leg can use the previous table; unloading points past the
 // trained strain continue with the smallest slope (0.5 break load per reference strain).
-import { type Chain, stiffnessFloor } from '../../demo/rope/chain';
+import { type Chain, FOLD_GAP, stiffnessFloor } from '../../demo/rope/chain';
 import { RATE_DECAY_TAU, RATE_T_MIN } from '../material/timeEffects';
 import type { RopeNet } from '../material/ropeNet';
 import { NET_OUT, RopeNetGPU } from './ropeNetGPU';
@@ -506,6 +506,21 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
                 putd(t, gd(t) + w * dl);
                 putd(t - 1u, gd(t - 1u) - a * wa * dl);
                 putd(t + 1u, gd(t + 1u) - b * wb * dl);
+                // no hairpin at one node (Chain.foldStop)
+                let dMin = ${FOLD_GAP.toFixed(3)} * dia;
+                var nf = (gp(t + 1u) + gd(t + 1u)) - (gp(t - 1u) + gd(t - 1u));
+                let df = length(nf);
+                let ws = wa + wb;
+                if (df < dMin && ws > 0.0) {
+                  if (df > 1e-6 * dMin) { nf = nf / df; }
+                  else {
+                    let ex = e1.x; let ez = e1.z; let el = length(vec2f(ex, ez));
+                    nf = select(vec3f(-ez / el, 0.0, ex / el), vec3f(1.0, 0.0, 0.0), el < 1e-12);
+                  }
+                  let corr = dMin - df;
+                  putd(t - 1u, gd(t - 1u) - nf * (corr * wa / ws));
+                  putd(t + 1u, gd(t + 1u) + nf * (corr * wb / ws));
+                }
               }
             }
           }

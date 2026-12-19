@@ -1370,6 +1370,20 @@ time effects off):
   capstan holds at 1.5 : 1, slides at 2.1 : 1; the full regression and gpu-check rows as in
   "Near-break cycles"; steel, polyester and shock cord have no rate factor.
 
+### No hairpin at one node (2026-12-19)
+
+Lift test (`tools/lift_test.ts`, 2 m of shock cord on the ground, one end raised to 1.5 m and
+moved back 0.3 m): the spare length folded flat onto itself at one node, nodes 15-19 lying
+exactly on 19-15 (180 deg turn). At 180 deg the bending correction (`a e1 - b e2`) points
+along the segments, so it cannot open the fold, and ground friction holds it. `Chain.foldStop`
+(and the GPU bending pass) keeps the two neighbours of a node `FOLD_GAP` = 2 rope diameters
+apart, a hard one-sided projection along their separation (across the rope in the ground plane
+when they coincide); at the demo's segment lengths that allows a turn of ~145 deg per node, so
+ordinary bends never reach it. Lift test now: largest turn 43 deg (was 180), length and strain
+unchanged. Regression and gpu-check rows unchanged (cantilevers, drops, settle, hand 40 / 40,
+bars, capstan). In the demo a dragged-back cord ends in a small round hook instead of lying
+doubled.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -1433,7 +1447,9 @@ time effects off):
 16. Buckled segments: a slack rope lying on the ground keeps segments shortened by up to 50 %
     (the shock cord after a recoil: 3 % of its length hidden this way, ~0.1 s 180 deg folds
     while it recoils). A segment's chord cannot show a sub-segment curl; finer segments where the
-    rope is slack would. With the v13 shock cord net the lift test ends with a 180 deg fold.
+    rope is slack would. The 180 deg fold at one node is stopped since 2026-12-19
+    ("No hairpin at one node"); segments of a slack rope still buckle for a moment (-44 % in the
+    lift test at 3 s).
 17. Settled blocks that keep swinging: fixed for nylon ("The rate factor kept nylon blocks
     swinging"). Open: polyester 100 / 225 kg keeps +-0.06-0.08 kN (a few mm) and nylon 100 kg
     +-0.05 kN without decay; the material's small loops are narrow (item 13) and the solver's

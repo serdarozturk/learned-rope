@@ -12,6 +12,7 @@ import { RopeMaterial, bendEfficiency, bendMoment, gamma, mulberry32 } from './m
 import { creepStep, RATE_T_MIN, rateFactorStep, stiffnessFactor } from '../../src/material/timeEffects';
 
 export const G = 9.81;
+export const FOLD_GAP = 2;   // rope diameters between the neighbours of a node (Chain.foldStop)
 export const weightSide = (kg: number) => Math.cbrt(kg / 7850);   // steel block side (m)
 const wrapPi = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));   // to [-pi, pi]
 
@@ -464,8 +465,37 @@ export class Chain {
           x[o - 3 + dd] -= a * w[i - 1] * dl;
           x[o + 3 + dd] -= b * w[i + 1] * dl;
         }
+        this.foldStop(i);
       }
     }
+  }
+
+  // No hairpin at one node: the two neighbours of node i stay foldGap rope diameters apart (a
+  // turn of at most ~145 deg at the demo's segment lengths). Near 180 deg the bending
+  // correction points along the segments, so it cannot open a fold, and a slack shock cord
+  // lifted off the ground lay folded flat onto itself at one node (open item 16). A hard,
+  // one-sided projection along the neighbours' separation (in the ground plane, across the
+  // rope, when they coincide). Ordinary bends never reach it.
+  private foldStop(i: number) {
+    const { x, w } = this;
+    const dMin = FOLD_GAP * this.mat.diameter;
+    const o0 = 3 * (i - 1), o1 = 3 * (i + 1);
+    let nx = x[o1] - x[o0], ny = x[o1 + 1] - x[o0 + 1], nz = x[o1 + 2] - x[o0 + 2];
+    const dist = Math.hypot(nx, ny, nz);
+    if (dist >= dMin) return;
+    const ws = w[i - 1] + w[i + 1];
+    if (ws === 0) return;
+    if (dist > 1e-6 * dMin) { nx /= dist; ny /= dist; nz /= dist; }
+    else {
+      // coincident: across the segment into node i, horizontal (e x up)
+      const ex = x[3 * i] - x[o0], ez = x[3 * i + 2] - x[o0 + 2];
+      const el = Math.hypot(ex, ez);
+      if (el < 1e-12) { nx = 1; ny = 0; nz = 0; } else { nx = -ez / el; ny = 0; nz = ex / el; }
+    }
+    const corr = dMin - dist;
+    const s0 = corr * w[i - 1] / ws, s1 = corr * w[i + 1] / ws;
+    x[o0] -= nx * s0; x[o0 + 1] -= ny * s0; x[o0 + 2] -= nz * s0;
+    x[o1] += nx * s1; x[o1 + 1] += ny * s1; x[o1 + 2] += nz * s1;
   }
 
   private solve(h: number, it = 0) {
