@@ -10,19 +10,32 @@ import { MATERIALS, RopeMaterial, bendEfficiency } from './rope/materials';
 import { loadLearnedMaterials } from './rope/learned';
 import { GpuChain, initGpu } from './rope/gpuChain';
 import { RopeMesh, lookOf } from './rope/ropeMesh';
+import { dropShape } from './rope/dropShape';
 
 const N = 81;            // nodes
 const LENGTH = 2.0;      // m
 const BEAM_Y = 3.2;   // high enough that a heavy block on a stretched nylon rope stays off the ground
 
-type Scenario = 'hang' | 'span' | 'bar' | 'free' | 'compare';
+type Scenario = 'hang' | 'span' | 'bar' | 'free' | 'compare' | 'drop';
 const SCENARIOS: [Scenario, string][] = [
   ['hang', 'Asılı ağırlık'],
   ['span', 'İki direk arası'],
   ['bar', 'Çubuk üstünden'],
   ['free', 'Serbest (yerde)'],
   ['compare', 'Dört ip yan yana'],
+  ['drop', 'Düşme (dört ip)'],
 ];
+const MULTI = (s: Scenario) => s === 'compare' || s === 'drop';
+// drop scene: 1 m ropes, the weight held `fall` above the taut point for DROP_HOLD s, then let go
+const DROP_LENGTH = 1.0;
+const DROP_FALLS: [number, string][] = [[0.5, 'düşüş 0,5 m'], [0.25, 'düşüş 0,25 m'], [1.0, 'düşüş 1 m']];
+const DROP_HOLD = 0.8;   // s
+// The drop runs in slow motion: the catch lasts milliseconds, and at the preview's 1/60 s frame
+// (24 substeps, 0.7 ms) the peak is off (CPU chain, 81 kg, 0.5 m on 1 m: polyester 6.3 kN
+// against 8.6 converged, a steel rope 66 kN against ~30). A quarter of the frame per frame gives
+// the converged peaks (tools/drop_scene.ts at 240 / 1200 Hz: nylon 5.88 / 5.86, polyester
+// 8.58 / 8.58 kN) at the same cost per frame.
+const DROP_SLOW = 4;
 // the compare scene, left to right
 const COMPARE: [string, string][] = [
   ['nylon_learned', 'naylon'], ['polyester_learned', 'polyester'], ['steel_learned', 'çelik'], ['shockcord_learned', 'kordon'],
@@ -119,7 +132,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   scene.add(grabMark);
 
   ui.innerHTML = `
-    <div class="row"><select id="mat"></select><select id="scn"></select><select id="barD"></select><button id="reset">Sıfırla</button></div>
+    <div class="row"><select id="mat"></select><select id="scn"></select><select id="barD"></select><select id="fall"></select><button id="reset">Sıfırla</button></div>
     <div class="row"><label id="gpuRow" title="öğrenilmiş malzemeler ekran kartında"><input id="gpu" type="checkbox" checked> GPU</label>
       <label title="ipi gerilim / yerel dayanım oranına göre renklendir"><input id="heat" type="checkbox"> gerilim rengi</label></div>
     <div class="row"><span style="width:62px">Ağırlık</span>
@@ -144,6 +157,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   for (const [k, l] of SCENARIOS) scnSel.add(new Option(l, k));
   const barSel = ui.querySelector<HTMLSelectElement>('#barD')!;
   for (const [d, l] of BAR_DIAMETERS) barSel.add(new Option(l, String(d)));
+  const fallSel = ui.querySelector<HTMLSelectElement>('#fall')!;
+  for (const [d, l] of DROP_FALLS) fallSel.add(new Option(l, String(d)));
   const heatIn = ui.querySelector<HTMLInputElement>('#heat')!;
   const legend = ui.querySelector<HTMLDivElement>('#legend')!;
   heatIn.onchange = () => {
@@ -155,6 +170,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const sliderKg = () => Math.round(2500 * (Number(kgIn.value) / 100) ** 2);
   let ropes: Rope[] = [], scenario: Scenario = 'hang';
   let kgNow = 0, seed = 1, lastScenario: Scenario = 'hang';
+  let dropIn = -1;   // s until the drop scene lets its weights go (< 0: not waiting)
 
   function makeRope(mat: RopeMaterial, pts: number[][], slot: number, name: string, len: number, weightNode: number,
     setup: (c: Chain) => void): Rope {
@@ -172,11 +188,14 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     for (const r of ropes) if (r.chain instanceof GpuChain) r.chain.destroy();
     for (const p of pool) { p.mesh.mesh.visible = false; p.weight.visible = false; }
     scenario = scnSel.value as Scenario;
-    matSel.style.display = scenario === 'compare' ? 'none' : '';
+    if (scenario === 'drop' && lastScenario !== 'drop') kgIn.value = '18';   // 81 kg, a person
+    matSel.style.display = MULTI(scenario) ? 'none' : '';
     BAR.r = Number(barSel.value) / 2;
     bar.scale.set(BAR.r / 0.03, 1, BAR.r / 0.03);
     barSel.style.display = scenario === 'bar' ? '' : 'none';
+    fallSel.style.display = scenario === 'drop' ? '' : 'none';
     kgNow = 0;
+    dropIn = -1;
 
     if (scenario === 'compare') {
       ropes = COMPARE.map(([key, name], j) => {
@@ -185,6 +204,18 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         const pts = Array.from({ length: N }, (_, i) => [x0, BEAM_Y - i * LENGTH / (N - 1), 0]);
         return makeRope(mat, pts, j, name, LENGTH, N - 1, (c) => c.pin(0));
       });
+    } else if (scenario === 'drop') {
+      // the weights hang on the ropes at once (held), and are let go after DROP_HOLD
+      kgNow = sliderKg();
+      const fall = Number(fallSel.value);
+      ropes = COMPARE.map(([key, name], j) => {
+        const mat = ALL.find((m) => m.key === key)!;
+        const x0 = (j - (COMPARE.length - 1) / 2) * COMPARE_DX;
+        return makeRope(mat, dropShape(x0, BEAM_Y, DROP_LENGTH, fall, N), j, name, DROP_LENGTH, N - 1, (c) => {
+          c.pin(0); c.pin(N - 1); c.hang(N - 1, kgNow);
+        });
+      });
+      dropIn = DROP_HOLD;
     } else {
       const mat = ALL.find((m) => m.key === matSel.value)!;
       const len = scenario === 'bar' ? BAR_LENGTH : LENGTH;
@@ -214,17 +245,17 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     }
 
     // camera: framed for the scene when the scene changes (a reset keeps the user's view)
-    if (scenario !== lastScenario && (scenario === 'compare' || lastScenario === 'compare')) {
-      const cmp = scenario === 'compare';
+    if (scenario !== lastScenario && MULTI(scenario) !== MULTI(lastScenario)) {
+      const cmp = MULTI(scenario);
       camera.position.set(cmp ? 1.4 : 2.2, cmp ? 2.3 : 2.0, cmp ? 6.4 : 4.8);
       controls.target.set(0, cmp ? 1.8 : 1.5, 0);
       controls.update();
     }
     lastScenario = scenario;
 
-    const onBeam = scenario === 'hang' || scenario === 'compare';
+    const onBeam = scenario === 'hang' || MULTI(scenario);
     beam.visible = gallows.visible = onBeam;
-    const beamW = scenario === 'compare' ? COMPARE.length * COMPARE_DX + 0.3 : 1.2;
+    const beamW = MULTI(scenario) ? COMPARE.length * COMPARE_DX + 0.3 : 1.2;
     beam.scale.x = beamW;
     gallows.position.x = -beamW / 2;
     postL.visible = postR.visible = scenario === 'span';
@@ -248,7 +279,9 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     };
   }
 
-  matSel.onchange = scnSel.onchange = gpuIn.onchange = barSel.onchange = () => build();
+  matSel.onchange = scnSel.onchange = gpuIn.onchange = barSel.onchange = fallSel.onchange = () => build();
+  // the drop scene starts again with the new weight
+  kgIn.onchange = () => { if (scenario === 'drop') build(); };
   ui.querySelector<HTMLButtonElement>('#reset')!.onclick = () => build();
   matSel.value = 'nylon';
   build();
@@ -342,27 +375,44 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
 
   function compareStats() {
     const weightN = kgNow * G;
-    let html = `Aynı ağırlık dört ipte: ${kgNow.toFixed(0)} kg (${kN(weightN)} kN) · soldan sağa` +
-      `<table style="width:100%;border-collapse:collapse;margin-top:4px"><tr style="color:#aaa"><td></td><td>MBL</td><td>gerilim</td><td>uzama</td><td>tepe</td></tr>`;
+    const drop = scenario === 'drop';
+    let html = drop
+      ? `${kgNow.toFixed(0)} kg (${kN(weightN)} kN), ${fallSel.value.replace('.', ',')} m serbest düşüş, ${DROP_LENGTH.toFixed(0)} m ip ` +
+        `(düşme faktörü ${(Number(fallSel.value) / DROP_LENGTH).toFixed(2).replace('.', ',')})` +
+        (dropIn >= 0 ? ` · <b>${dropIn.toFixed(1).replace('.', ',')} s</b> sonra bırakılıyor` : '') +
+        ` · <b>ağır çekim ×${DROP_SLOW}</b> · soldan sağa`
+      : `Aynı ağırlık dört ipte: ${kgNow.toFixed(0)} kg (${kN(weightN)} kN) · soldan sağa`;
+    html += `<table style="width:100%;border-collapse:collapse;margin-top:4px"><tr style="color:#aaa"><td></td><td>MBL</td>` +
+      (drop ? '<td>tepe</td><td>tepe / ağırlık</td><td>durum</td>' : '<td>gerilim</td><td>uzama</td><td>tepe</td>') + '</tr>';
+    let grounded = false;
     for (const r of ropes) {
       const c = r.chain, [T] = maxTension(c);
       const L = c.ropeLength();
+      const broke = c.brokeAt >= 0;
       let state = '';
-      if (c.brokeAt >= 0) state = '<span style="color:#f77"><b>KOPTU</b></span>';
-      else if (r.weightNode >= 0 && kgNow > 0.05 && c.x[3 * r.weightNode + 1] <= c.nodeR[r.weightNode] + 1e-3) state = '<i>yerde</i>';
-      html += `<tr><td><b>${r.name}</b></td><td>${kN(r.mat.mbl)}</td>` +
-        (c.brokeAt >= 0 ? `<td colspan="2">${state}</td>` :
-          `<td>${kN(T)} <span style="color:#999">(%${(100 * T / r.mat.mbl).toFixed(0)})</span></td><td>%${(100 * (L / r.len - 1)).toFixed(1)} ${state}</td>`) +
-        `<td>${kN(c.peak)}</td></tr>`;
+      if (broke) state = '<span style="color:#f77"><b>KOPTU</b></span>';
+      else if (r.weightNode >= 0 && kgNow > 0.05 && c.x[3 * r.weightNode + 1] <= c.nodeR[r.weightNode] + 1e-3) { state = '<i>yerde</i>'; grounded = true; }
+      html += `<tr><td><b>${r.name}</b></td><td>${kN(r.mat.mbl)}</td>`;
+      if (drop) {
+        html += `<td><b>${kN(c.peak)}</b> <span style="color:#999">(%${(100 * c.peak / r.mat.mbl).toFixed(0)})</span></td>` +
+          `<td>${(c.peak / weightN).toFixed(1).replace('.', ',')}×</td><td>${state || (dropIn >= 0 ? '' : `tuttu, uzama %${(100 * (L / r.len - 1)).toFixed(0)}`)}</td>`;
+      } else {
+        html += broke ? `<td colspan="2">${state}</td>` :
+          `<td>${kN(T)} <span style="color:#999">(%${(100 * T / r.mat.mbl).toFixed(0)})</span></td><td>%${(100 * (L / r.len - 1)).toFixed(1)} ${state}</td>`;
+        html += `<td>${kN(c.peak)}</td>`;
+      }
+      html += '</tr>';
     }
-    html += '</table><span style="color:#999">kN · MBL: kopma yükü · Ağırlığı artırınca ipler kopma yüklerine göre sırayla kopar; ' +
-      'aynı ağırlıkta uzama ve salınım farkı malzemeden gelir.</span>';
+    html += '</table><span style="color:#999">kN · MBL: kopma yükü · ' + (drop
+      ? 'Aynı enerjiyi uzayan ip uzun yolda, düşük kuvvetle durdurur; sert çelik kısa yolda durdurmaya çalışır ve tepe kuvveti ağırlığın onlarca katına çıkar.'
+      : 'Ağırlığı artırınca ipler kopma yüklerine göre sırayla kopar; aynı ağırlıkta uzama ve salınım farkı malzemeden gelir.') +
+      (drop && grounded ? ' "Yerde": ip ağırlığı durduramadan yere kadar uzadı (kordonda %140 uzamanın üstü modelin bilinen boşluğu).' : '') + '</span>';
     return html;
   }
 
   function updateStats() {
     kgv.textContent = `${sliderKg()} kg`;
-    if (scenario === 'compare') { stats.innerHTML = compareStats(); return; }
+    if (MULTI(scenario)) { stats.innerHTML = compareStats(); return; }
     const { chain, mat, weightNode } = ropes[0];
     const [Tmax, kmax] = maxTension(chain);
     const rest = ropes[0].len;
@@ -423,13 +473,18 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     render(dt: number) {
       // weights ramp to the slider value over ~1 s, so adding one is not a sudden drop
       const target = ropes[0].weightNode >= 0 ? sliderKg() : 0;
-      if (Math.abs(target - kgNow) > 0.01) {
+      if (dropIn >= 0) {
+        dropIn -= dt;
+        if (dropIn < 0) for (const r of ropes) r.chain.pin(r.weightNode, false);
+      }
+      if (scenario !== 'drop' && Math.abs(target - kgNow) > 0.01) {
         kgNow += Math.sign(target - kgNow) * Math.min(Math.abs(target - kgNow), Math.max(5, target, kgNow) * dt * 0.5);
         for (const r of ropes) if (r.weightNode >= 0) r.chain.hang(r.weightNode, kgNow);
       }
       acc = Math.min(acc + dt, 0.1);
       const h = 1 / 60;
-      while (acc >= h) { moveHand(h); for (const r of ropes) r.chain.step(h); acc -= h; }
+      const hs = scenario === 'drop' ? h / DROP_SLOW : h;   // simulated time per frame
+      while (acc >= h) { moveHand(hs); for (const r of ropes) r.chain.step(hs); acc -= h; }
       draw();
       updateStats();
       controls.update();

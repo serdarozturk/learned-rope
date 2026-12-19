@@ -1405,6 +1405,39 @@ doubled.
 - Frame time with the pane in view: 16.6 ms (vsync) for one rope and for the four GPU ropes,
   worst frame 19.4 ms.
 
+### Drop scene (2026-12-19)
+
+"Düşme (dört ip)": the four learned ropes, 1 m each, the weight (81 kg by default) held for
+0.8 s at 0.25 / 0.5 / 1 m above the point where its rope comes taut, the rope hanging below it in
+a loop (`demo/rope/dropShape.ts`), then let go. The table gives the peak anchor force, peak /
+weight and whether the rope held.
+
+- **Time step.** The catch lasts milliseconds. At the preview's 1/60 s frame (24 substeps,
+  0.7 ms) the peaks are off: 81 kg, 0.5 m on 1 m, CPU chain, `tools/drop_scene.ts`
+  (DS_HZ = steps per second):
+
+  | Hz | nylon | polyester | steel (unbreakable) |
+  |---|---|---|---|
+  | 60 | 5.37 | 6.33 | 65.8 |
+  | 120 | 5.85 | 8.74 | 37.7 |
+  | 240 | 5.88 | 8.58 | 25.1 |
+  | 1200 | 5.86 | 8.58 | 29.7 |
+
+  (kN.) The scene runs in slow motion x4 (a quarter of the frame per frame, the same cost),
+  which is converged for the fibre ropes at all three falls (240 against 1200 Hz within 1 %);
+  the steel rope's unbreakable peak scatters (25-51 kN) but it breaks the same way at both
+  (holds at 0.25 m at ~22 kN, breaks at 0.5 and 1 m at its strength). The other scenes are slow
+  loads and keep real time.
+- **Slack start against the validated set-up** (rope straight, weight given the catch speed,
+  `demo/gpuCheck.ts`): the slack start gives 4-7 % lower peaks for the fibre ropes (nylon 5.88
+  against 6.20 kN at 0.5 m; 4.18 / 4.37 at 0.25 m; 8.75 / 9.39 at 1 m), the falling loop of rope
+  taking part of the energy.
+- **In the demo (GPU, x4):** 81 kg, 0.5 m: nylon holds at 5.90 kN (7.4 x the weight, stretched
+  18 % afterwards); steel breaks at 24.9 kN (31 x); polyester peaks at 92 % of its MBL and
+  breaks on the demo's strength draw (it held on the tool's seed: the peak is at ~95 % MBL);
+  the shock cord stretches until the weight reaches the floor (0.48 kN), past the ~140 % strain
+  where the model's known gap starts (item 1); the panel says so. 60 fps, worst frame 23 ms.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while

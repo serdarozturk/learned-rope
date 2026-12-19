@@ -66,6 +66,10 @@ export class GpuChain {
     this.gpu.setNode(i, this.cpu.mass[i], this.cpu.nodeR[i], !!this.cpu.pinned[i]);
   }
   grab(i: number) { this.cpu.grab(i); this.gpu.hold(i, this.cpu.heldTarget, true); }
+  pin(i: number, on = true) {
+    this.cpu.pin(i, on);
+    this.gpu.setNode(i, this.cpu.mass[i], this.cpu.nodeR[i], on);
+  }
   get handMaxForce() { return this.cpu.handMaxForce; }
   /** Hand force (N), from the read-back position of the held node (a frame or two old). */
   handForce() {
