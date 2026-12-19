@@ -49,15 +49,16 @@ export function bendMoment(t: { kdMax: number; M: ArrayLike<number> }, kd: numbe
 }
 
 // Bend efficiencies from the fibre-level reference (bend sweep with 5 seeds, docs/notes.md):
-// D/d 1-8 measured, made non-decreasing (polyester 0.64 / 0.60 and steel 0.66 / 0.64 / 0.59 are
-// within the seed scatter of a flat run and pooled); D/d 16-64 continue to 1 with the shape of
-// the published curves (fibre rope ~0.95 at 16, wire rope ~0.87 at 16 and ~0.95 at 32).
+// D/d 1-8 measured, made non-decreasing (steel 0.66 / 0.64 / 0.59 is within the seed scatter of a
+// flat run and pooled); D/d 16-64 continue to 1 with the shape of the published curves (fibre
+// rope ~0.95 at 16, wire rope ~0.87 at 16 and ~0.95 at 32). Polyester: the sweep with the
+// yarn that sets on first loading (2026-12-19, 0.70 / 0.74 / 0.82 / 0.97, +-0.04).
 // The learned utilisation network was tried first (break where its largest fibre utilisation
 // reaches a calibrated level): within ~0.03 of these for polyester and ~0.1 for nylon, but for
 // steel it gives no loss at D/d 8, because the chain cannot give it the twist the strand takes
 // on a pin (docs/notes.md, "Breaks over a bar").
 const BEND_NYLON = [0.41, 0.62, 0.77, 0.91, 0.95, 0.98, 1];
-const BEND_POLYESTER = [0.62, 0.62, 0.74, 0.90, 0.95, 0.98, 1];
+const BEND_POLYESTER = [0.70, 0.74, 0.82, 0.97, 0.98, 0.99, 1];
 const BEND_STEEL = [0.63, 0.63, 0.63, 0.75, 0.87, 0.95, 1];
 
 /** Strength factor of a rope bent over a pin of diameter D (Dd = D / d) through the wrap angle

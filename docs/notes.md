@@ -1266,6 +1266,46 @@ straight rows at the same strain, 10-90 % of the straight range):
   is set by its tension, not its bending stiffness, and the chain has no partial damage state
   (a segment is intact or broken). Breaks over bars keep the reference bend table.
 
+### Polyester energy loss: yarn set and a near-break scenario (2026-12-19)
+
+Open item 12: a polyester drop catch lost 10 % of the energy (nylon 55-58 %), because the
+polyester yarn had no set and almost no loop. Target: Feng et al. 2024, new braided polyester
+loaded to 35 % of the break and unloaded: peak strain 4.86 %, set 2.53 % (about half of the
+strain stays). No first-cycle loss figure for polyester rope was found.
+
+- **Yarn** (`rope_sim/materials.py`, `POLYESTER`): E 15.5 GPa, yield (set) from 0.3 % with half
+  the modulus after it, and a Jenkins slip branch (10 % of the load, slip strain 0.4 %; half of
+  nylon's, no polyester number found). `ml/scripts/tune_polyester.py`, 8 mm plait, 0.01 -> 0.35
+  of the break: first top 4.46 %, set 2.06 %, first-cycle loss 56 % (was 4.80 %, 0.00 %, 2 %);
+  bedded cycles 7-11 %; break 8.70 kN (data sheet 8.7). The old elastic yarn stays as
+  `POLYESTER_ELASTIC` for the shock cord's sheath, so the shock cord does not change.
+- **Bend factor** refit to 0.15 (the bend term scales with E). Reference bend sweep, 5 seeds
+  (`bend.py run braid`, tag `_v12`): D/d 1 / 2 / 4 / 8 0.70 / 0.74 / 0.82 / 0.97 +- 0.04, was
+  0.64 / 0.60 / 0.74 / 0.90 with the old yarn. No polyester D/d curve was found; these lie
+  between the HMPE eye-and-eye and grommet sling tables (literature.md), the old ones near the
+  wire-rope curve. The demo table follows the sweep (the dataset's pin cases use the same yarn).
+- **Dataset**: the 100 braid cases regenerated (old ones in `ml/data/dataset_braid_elastic/`).
+  The cycle targets stop at 75 % of the break, a drop catch goes to ~100 %: the first model
+  (v12a) lost 47-53 % from 3-9 % strain but only 14 % from 11.6 % (extrapolating; its set fell
+  as the peak rose). New scenario **axhi** (`dataset.py`, last in `SCENARIOS`, so the other
+  seeds stay): straight cycles with one to three upper levels at 60-95 % of the break. The
+  reference: full unload from 70-74 % loses 47-48 % (from lower levels 36-60 %, the same).
+  Five braid cases added (105).
+- **Model v12** (`runs/train_v12`: braid retrained, the other three nets from v11). Test N
+  error (% mbl) ax 1.70, cut 2.12, free 0.31, pin 3.13, slide 3.96, two 2.43 (v11: 1.33 / 3.79 /
+  0.13 / 3.77 / 5.97 / 5.65). Branch gap at an unloading start 1.49 % mbl rms (v11 0.50): the
+  loop is now wide, the chain's anchoring takes it. First-cycle loss of the law
+  (`tools/firstloop_probe.ts`): 47 / 52 / 47 / 41 % from 3 / 6 / 9 / 11.6 % strain, set 1.3 / 2.9 / 4.1 / 4.7 %.
+- **Demo drop** (80 kg, 1.3 m fall on 2.6 m): peak 8.88 kN (energy balance 9.01), rebound
+  0.85 m, **loses 47 %** (was 9.13 kN, 10 %). CPU and GPU the same (8.876 kN, 0.849 m); all
+  other `gpu-check.html` rows unchanged, frame 1 / 64 / 1024 ropes 2.0 / 9.3 / 126 ms.
+- **Regression**: steel, nylon and shock cord unchanged (drops 10.38 / 5.97 kN, settle, lift,
+  cantilevers, bars). Polyester: settle 300 kg 2.87-3.02 kN with 2.4 % set (2.86-3.06, ~0 %);
+  cantilever 0.4 m 78 mm (beam from the new law 68 mm; was 136 / 127, the yarn is stiffer);
+  bar breaks 81 nodes 0.70 / 0.73 / 0.80 / 0.89 of MBL against the table 0.70 / 0.74 / 0.82 /
+  0.97, 161 nodes D/d 4 / 8 0.84 / 0.96. Hand test 225 kg: 40 / 40 with no break on 6, 2 and
+  1 cm bars.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -1304,10 +1344,10 @@ straight rows at the same strain, 10-90 % of the straight range):
     5.5e-5 N m^2), so the demo takes the rows' median ("Learned bending stiffness in the chain").
     More held free bends (at several curvatures, zero and small tension) and a retrain would
     put it back in the network.
-12. Polyester energy loss: a first catch loses 10 % (nylon 55-58 %). The polyester fibers have
-    no hysteresis term yet (phase 1d) and its set stays near zero below 0.8 of the trained
-    strain, so the loss is mostly friction. Needs measured first-cycle loss of a braided
-    polyester rope before the showcase leans on polyester drops.
+12. Polyester energy loss: fixed ("Polyester energy loss", a first catch loses 47 %). Open:
+    the set is fitted to one source (Feng et al. 2024); the bedded-in loop (slip 10 %) and the
+    first-cycle loss have no polyester measurement; nylon, steel and shock cord have no
+    near-break cycles (axhi) yet, their drops stay below 70 % of the break.
 13. Learned branch levels: the training loss now carries continuity at reversals and loop
     dissipation ("Branch conditions in training"); the gaps fell 2-5x, but steel loops are still
     inverted in about half of the samples (by 0.75 % of mbl), so the demo keeps its anchoring.

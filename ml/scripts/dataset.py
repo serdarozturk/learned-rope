@@ -43,7 +43,9 @@ ROPES = {
 CORD_STRAIN = 1.4
 STRAIGHT = 0.20       # specimen length (m); 0.13 m between the protected ends
 # scenario -> cases in one block of the set
-SCENARIOS = {"ax": 4, "cut": 3, "pin": 5, "slide": 3, "two": 3, "free": 2}
+# (axhi, added last so the seeds of the others stay: straight cycles that unload from 60-95 % of
+# the break load, where a drop catch goes; the targets below stop at 75 %)
+SCENARIOS = {"ax": 4, "cut": 3, "pin": 5, "slide": 3, "two": 3, "free": 2, "axhi": 1}
 
 
 def targets(rng, key):
@@ -54,6 +56,16 @@ def targets(rng, key):
     out = []
     for h in np.exp(rng.uniform(np.log(hi[0]), np.log(hi[1]), n)):
         out += [float(h), float(h * rng.choice([0.0, rng.uniform(0.0, 0.8)], p=[0.25, 0.75]))]
+    return out
+
+
+def targets_high(rng, key):
+    """Cycles near the break: one to three upper levels at 60-95 % of the break load (shock cord:
+    of its strain limit), rising, each unloaded to slack or part way."""
+    hi = (0.9, 1.35) if key == "elastic" else (0.6, 0.95)
+    out = []
+    for h in np.sort(rng.uniform(hi[0], hi[1], int(rng.integers(1, 4)))):
+        out += [float(h), float(h * rng.choice([0.0, rng.uniform(0.0, 0.6)], p=[0.5, 0.5]))]
     return out
 
 
@@ -83,6 +95,8 @@ def make_case(key, scenario, i):
         # case 0 of each is a plain pull to failure
         t = [] if i == 0 else targets(rng, key)
         return Case(STRAIGHT, targets=t, cuts=cuts(0.0) if scenario == "cut" else [], **kw)
+    if scenario == "axhi":
+        return Case(STRAIGHT, targets=targets_high(rng, key), **kw)
     if scenario == "free":
         # the whole rope between the clamps bends, over three lay lengths or more (clamped
         # ends stop the fibers from sliding; over whole lays the length differences cancel)
