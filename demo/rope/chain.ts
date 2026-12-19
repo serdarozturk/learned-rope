@@ -9,7 +9,7 @@
 //
 // Later the material law is replaced by the learned model and the solver moves to WebGPU.
 import { RopeMaterial, bendEfficiency, bendMoment, gamma, mulberry32 } from './materials';
-import { creepStep, stiffnessFactor } from '../../src/material/timeEffects';
+import { creepStep, RATE_T_MIN, rateFactorStep, stiffnessFactor } from '../../src/material/timeEffects';
 
 export const G = 9.81;
 export const weightSide = (kg: number) => Math.cbrt(kg / 7850);   // steel block side (m)
@@ -57,6 +57,9 @@ export class Chain {
   // rope rests, so a rope that settles on an unloading leg does not stay stiffer for ever.
   // The leg starts at the time of the extreme itself, not at its detection a reversalTol later
   // (from the detection time the first step of every leg read tol / h and jumped to the cap).
+  // The mean is taken over at least RATE_T_MIN, and the factor rises at once but falls only
+  // slowly (rateFactorStep): swinging within a cycle, it kept a settled block oscillating
+  // (open item 17).
   // creep: strain that shifts the strain the material law sees.
   rate: Float64Array; creep: Float64Array; rateFactor: Float64Array;
   private tExt: Float64Array; private legE0: Float64Array; private legT0: Float64Array;
@@ -887,8 +890,8 @@ export class Chain {
         // mean strain rate of the current cycle: strain gained in the last loading leg over the
         // time since that leg began (while unloading, the leg's amplitude over a growing time)
         const amp = (this.dir[k] > 0 ? ef : this.epsRev[k]) - this.legE0[k];
-        this.rate[k] = Math.max(amp, 0) / Math.max(this.time - this.legT0[k], h);
-        this.rateFactor[k] = stiffnessFactor(te, this.rate[k]);
+        this.rate[k] = Math.max(amp, 0) / Math.max(this.time - this.legT0[k], h, RATE_T_MIN);
+        this.rateFactor[k] = rateFactorStep(this.rateFactor[k], stiffnessFactor(te, this.rate[k]), h);
         this.creep[k] = creepStep(te, this.creep[k], T / this.mat.mbl, Math.max(eps, 0), h);
       }
       this.tension[k] = T;

@@ -18,6 +18,7 @@
 // so the first substep of an unloading leg can use the previous table; unloading points past the
 // trained strain continue with the smallest slope (0.5 break load per reference strain).
 import { type Chain, stiffnessFloor } from '../../demo/rope/chain';
+import { RATE_DECAY_TAU, RATE_T_MIN } from '../material/timeEffects';
 import type { RopeNet } from '../material/ropeNet';
 import { NET_OUT, RopeNetGPU } from './ropeNetGPU';
 
@@ -715,10 +716,12 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       }
       if (C(${C.timeOn}u) > 0.5) {
         let amp = select(sg.epsRev, ef, sg.dir > 0.0) - sg.legE0;
-        sg.rate = max(amp, 0.0) / max(time - sg.legT0, h);
+        sg.rate = max(amp, 0.0) / max(max(time - sg.legT0, h), ${RATE_T_MIN.toFixed(4)});
         let slope = C(${C.rateSlope}u);
-        sg.rateF = 1.0;
-        if (sg.rate > 1e-3 && slope > 0.0) { sg.rateF = 1.0 + min(slope * log2(sg.rate / 1e-3) * 0.30103, C(${C.rateMax}u)); }
+        var rfTgt = 1.0;
+        if (sg.rate > 1e-3 && slope > 0.0) { rfTgt = 1.0 + min(slope * log2(sg.rate / 1e-3) * 0.30103, C(${C.rateMax}u)); }
+        // up at once, down slowly (timeEffects.rateFactorStep)
+        sg.rateF = select(sg.rateF + (rfTgt - sg.rateF) * min(1.0, h / ${RATE_DECAY_TAU.toFixed(4)}), rfTgt, rfTgt >= sg.rateF);
         // creep once per frame (strain-hardening form: exact over the longer step; float32
         // increments per substep would vanish against the creep strain within minutes)
         if (s + 1u == S) {

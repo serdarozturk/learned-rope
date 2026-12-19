@@ -14,6 +14,7 @@ const learned = await loadLearnedMaterials(async (name) => {
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 });
 let mat: RopeMaterial = [...MATERIALS, ...learned].find((m) => m.key === key)!;
+if (variant === 'notime') mat = { ...mat, time: undefined };   // no rate factor and creep
 // 'elastic': the learned first-loading curve both ways (no unloading branch)
 if (variant === 'elastic' && mat.branch) {
   const br = mat.branch;
@@ -34,8 +35,12 @@ for (let s = 0; s < Number(secS) / dt; s++) {
   const T = chain.tension[0];
   lo = Math.min(lo, T); hi = Math.max(hi, T);
   if ((s + 1) % 30 === 0) {
+    const rf = (chain as unknown as { rateFactor: Float64Array }).rateFactor;
+    let rlo = Infinity, rhi = 0;
+    for (let k = 0; k < N - 1; k++) { rlo = Math.min(rlo, rf[k]); rhi = Math.max(rhi, rf[k]); }
     console.log(`${((s + 1) * dt).toFixed(1)} s  T ${(lo / 1e3).toFixed(2)} .. ${(hi / 1e3).toFixed(2)} kN` +
-      `  epsMax ${(100 * chain.epsMax[0]).toFixed(3)} %  epsSet ${(100 * chain.epsSet[0]).toFixed(3)} %  dir ${chain.dir[0]}`);
+      `  epsMax ${(100 * chain.epsMax[0]).toFixed(3)} %  epsSet ${(100 * chain.epsSet[0]).toFixed(3)} %  dir ${chain.dir[0]}` +
+      (mat.time ? `  rate factor ${rlo.toFixed(3)}..${rhi.toFixed(3)}` : ''));
     lo = Infinity; hi = 0;
   }
 }

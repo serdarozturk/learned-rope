@@ -1345,6 +1345,31 @@ strain stays). No first-cycle loss figure for polyester rope was found.
 - The model is frozen at v13 for the showcase phase: model gaps go to the open items, a new
   data / training round only for an error seen in the demo.
 
+### The rate factor kept nylon blocks swinging (2026-12-19)
+
+The nylon rate factor (`timeEffects.ts`, 7 % per decade of strain rate, at most +24 %)
+multiplies the whole force at a fixed strain, so any swing of it within a load cycle moves
+energy: higher on the way down than on the way up at the same strain, a cycle gains. Settle
+test, 15 s (`tools/osc_test.ts`, which now prints the factor's range; variant `notime` turns
+time effects off):
+
+| block | before | `notime` | leg mean over >= 0.1 s | + up at once, down over 2 s (kept) | up only at a cycle's start |
+|---|---|---|---|---|---|
+| 100 kg | settles | +-0.02, decaying | settles | +-0.05 | +-0.05 |
+| 225 kg | **+-0.19, never decays** | +-0.015 | +-0.11 | **+-0.01** | +-0.07 |
+| 300 kg | **+-0.26 after a kick at ~6 s** | +-0.08, decaying | +-0.2 | +-0.08, decaying | +-0.08 |
+
+- Cause: when a block had nearly settled, the segment-scale jitter made legs of a few ms just
+  above the reversal band; the leg-mean rate read up to 0.2 /s and the factor jumped to 1.15 at
+  a fixed strain (the kick), and from then on the factor swung with every cycle.
+- Fix: the mean strain rate is taken over at least `RATE_T_MIN` = 0.1 s, and the factor
+  follows a higher target at once but a lower one only with `RATE_DECAY_TAU` = 2 s
+  (`rateFactorStep`; CPU and GPU). Stepping it up only at a cycle's start (passive on paper)
+  left +-0.05-0.08 kN at every weight, so the asymmetric filter stays.
+- Unchanged: nylon drop 6.03 kN (CPU = GPU, max |dT| 0.011 kN, was 0.031), rebound 0.76 m;
+  capstan holds at 1.5 : 1, slides at 2.1 : 1; the full regression and gpu-check rows as in
+  "Near-break cycles"; steel, polyester and shock cord have no rate factor.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -1409,9 +1434,11 @@ strain stays). No first-cycle loss figure for polyester rope was found.
     (the shock cord after a recoil: 3 % of its length hidden this way, ~0.1 s 180 deg folds
     while it recoils). A segment's chord cannot show a sub-segment curl; finer segments where the
     rope is slack would. With the v13 shock cord net the lift test ends with a 180 deg fold.
-17. A settled heavy block on nylon (300 kg) restarts oscillating after ~6 s (+-0.25 kN, no decay
-    over 15 s), with v11 and v13 alike: energy enters at a branch change in the chain, not from
-    the material's loops.
+17. Settled blocks that keep swinging: fixed for nylon ("The rate factor kept nylon blocks
+    swinging"). Open: polyester 100 / 225 kg keeps +-0.06-0.08 kN (a few mm) and nylon 100 kg
+    +-0.05 kN without decay; the material's small loops are narrow (item 13) and the solver's
+    damping is all that takes it out. A small-loop loss (bedded-in ropes lose a few % a cycle)
+    would settle them.
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 
