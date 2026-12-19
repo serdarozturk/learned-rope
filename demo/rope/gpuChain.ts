@@ -54,6 +54,7 @@ export class GpuChain {
   get bars() { return this.cpu.bars; }
   get epsMax() { return this.cpu.epsMax; }
   get pinned() { return this.cpu.pinned; }
+  get L0() { return this.cpu.L0; }
   get nodeR() { return this.cpu.nodeR; }
   get radius() { return this.cpu.radius; }
   get held() { return this.cpu.held; }

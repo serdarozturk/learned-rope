@@ -1384,6 +1384,27 @@ unchanged. Regression and gpu-check rows unchanged (cantilevers, drops, settle, 
 bars, capstan). In the demo a dragged-back cord ends in a small round hook instead of lying
 doubled.
 
+### Showcase visuals and the compare scene (2026-12-19)
+
+- Rope drawn as one smooth tube (`demo/rope/ropeMesh.ts`): uniform Catmull-Rom through the
+  nodes, 4 rings per segment, 12 sides, parallel-transport frames seeded from the previous
+  frame (no flipping), rebuilt on the CPU each frame (~4.2k vertices per rope). A broken segment
+  ends both pieces with a flat cap. Procedural surfaces per construction, drawn into 128 x 128
+  colour and bump textures: three-strand nylon with a tracer, 16-carrier braided polyester, the
+  six outer wires of the 1x7 steel strand, the shock cord's braided sheath. The texture runs
+  along the rest length (a stretched rope shows its lay stretched) and its repeat is scaled with
+  the drawn radius (the rope is drawn at 2x its real radius), so the lay angle stays.
+- "gerilim rengi" switches to the tension / local strength colouring (vertex colours, with the
+  surface relief kept); off by default.
+- Scene: ACES tone mapping, a RoomEnvironment PMREM at 0.35 (reflections on the steel), sun
+  with 2048 soft shadows, a floor that takes them, fog.
+- "Dört ip yan yana": the four learned ropes on one beam under the same weight slider, with a
+  table of tension, % MBL, stretch and peak. At 225 kg: nylon 11 %, polyester 3.5 %, steel 0.1 %,
+  shock cord stretched ~52 % with its block on the floor. Raised to 1089 kg: nylon breaks at a
+  peak of 7.6 kN, polyester at 8.1 kN, steel holds at 10.7 kN (46 % MBL).
+- Frame time with the pane in view: 16.6 ms (vsync) for one rope and for the four GPU ropes,
+  worst frame 19.4 ms.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while

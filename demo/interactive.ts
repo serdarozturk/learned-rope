@@ -1,47 +1,81 @@
 // Interactive rope preview: gravity, ground and bar contact, mouse drag / throw, hanging
 // weights, weakest-link breaking. Classic physics with the calibrated rope-level laws
-// (demo/rope/materials.ts); the learned material model replaces the law later.
+// (demo/rope/materials.ts), or the learned rope networks (demo/rope/learned.ts, on the GPU when
+// it allows). The "compare" scene hangs the four learned ropes side by side under one weight.
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Chain, G, weightSide } from './rope/chain';
 import { MATERIALS, RopeMaterial, bendEfficiency } from './rope/materials';
 import { loadLearnedMaterials } from './rope/learned';
 import { GpuChain, initGpu } from './rope/gpuChain';
+import { RopeMesh, lookOf } from './rope/ropeMesh';
 
 const N = 81;            // nodes
 const LENGTH = 2.0;      // m
 const BEAM_Y = 3.2;   // high enough that a heavy block on a stretched nylon rope stays off the ground
 
-type Scenario = 'hang' | 'span' | 'bar' | 'free';
+type Scenario = 'hang' | 'span' | 'bar' | 'free' | 'compare';
 const SCENARIOS: [Scenario, string][] = [
   ['hang', 'Asılı ağırlık'],
   ['span', 'İki direk arası'],
   ['bar', 'Çubuk üstünden'],
   ['free', 'Serbest (yerde)'],
+  ['compare', 'Dört ip yan yana'],
 ];
+// the compare scene, left to right
+const COMPARE: [string, string][] = [
+  ['nylon_learned', 'naylon'], ['polyester_learned', 'polyester'], ['steel_learned', 'çelik'], ['shockcord_learned', 'kordon'],
+];
+const COMPARE_DX = 0.55;   // m between the ropes
+
+type AnyChain = Chain | GpuChain;
+interface Rope {
+  chain: AnyChain; mat: RopeMaterial; mesh: RopeMesh; weight: THREE.Mesh; weightNode: number;
+  visR: number; len: number; name: string;
+}
 
 export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLElement) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x15171a);
+  scene.fog = new THREE.Fog(0x15171a, 9, 22);
   const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.01, 100);
   camera.position.set(2.2, 2.0, 4.8);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.set(0, 1.5, 0);
   controls.update();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x404040, 1.5));
-  const sun = new THREE.DirectionalLight(0xffffff, 2.0);
-  sun.position.set(2, 4, 3);
+  // lighting: a soft room environment (reflections on the steel), a sky / ground fill and one sun
+  // with shadows on the floor
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.35;
+  scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a3226, 0.8));
+  const sun = new THREE.DirectionalLight(0xfff3e2, 2.6);
+  sun.position.set(2.5, 6, 3.5);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -3.5, right: 3.5, top: 4.5, bottom: -2.5, near: 1, far: 16 });
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.01;
   scene.add(sun);
-  const grid = new THREE.GridHelper(8, 32, 0x3a3f46, 0x262a2f);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40),
+    new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.92 }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  scene.add(floor);
+  const grid = new THREE.GridHelper(8, 32, 0x4a5058, 0x34383e);
+  grid.position.y = 0.0005;
   scene.add(grid);
 
   // props (shown per scenario)
-  const metal = new THREE.MeshStandardMaterial({ color: 0x59606a, metalness: 0.6, roughness: 0.45 });
-  const wood = new THREE.MeshStandardMaterial({ color: 0x6b5236, roughness: 0.8 });
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.08, 0.08), metal);
-  beam.position.set(0, BEAM_Y + 0.04, 0);
+  const metal = new THREE.MeshStandardMaterial({ color: 0x6a717b, metalness: 0.8, roughness: 0.4 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0x7a5c3a, roughness: 0.8 });
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(1, 0.08, 0.08), metal);
+  beam.position.y = BEAM_Y + 0.04;
   const gallows = new THREE.Mesh(new THREE.BoxGeometry(0.08, BEAM_Y + 0.08, 0.08), metal);
-  gallows.position.set(-0.6, (BEAM_Y + 0.08) / 2, 0);
+  gallows.position.y = (BEAM_Y + 0.08) / 2;
   const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 16), wood);
   const postR = postL.clone();
   postL.position.set(-0.9, 0.8, 0); postR.position.set(0.9, 0.8, 0);
@@ -65,30 +99,33 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   });
   const anchor = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, ANCHOR[1] + 0.1, 16), wood);
   anchor.position.set(ANCHOR[0], (ANCHOR[1] + 0.1) / 2, 0);
-  scene.add(beam, gallows, postL, postR, bar, anchor, ...barLegs);
+  const props = [beam, gallows, postL, postR, bar, anchor, ...barLegs];
+  for (const m of props) m.castShadow = m.receiveShadow = true;
+  scene.add(...props);
 
-  // rope: one instanced cylinder per segment, coloured by tension / local strength
-  const segGeo = new THREE.CylinderGeometry(1, 1, 1, 10, 1, true);
-  segGeo.translate(0, 0.5, 0);
-  const ropeMat = new THREE.MeshStandardMaterial({ roughness: 0.7 });
-  const rope = new THREE.InstancedMesh(segGeo, ropeMat, N - 1);
-  rope.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  scene.add(rope);
-  const weightMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshStandardMaterial({ color: 0x8a8f96, metalness: 0.7, roughness: 0.35 }));
-  scene.add(weightMesh);
+  // ropes: a pool of smooth tubes and weight blocks (one in use, four in the compare scene)
+  const weightMat = new THREE.MeshStandardMaterial({ color: 0x8a8f96, metalness: 0.85, roughness: 0.35 });
+  const pool = COMPARE.map(() => {
+    const mesh = new RopeMesh(N - 1);
+    const weight = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), weightMat);
+    weight.castShadow = weight.receiveShadow = true;
+    mesh.mesh.visible = weight.visible = false;
+    scene.add(mesh.mesh, weight);
+    return { mesh, weight };
+  });
   const grabMark = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12),
     new THREE.MeshBasicMaterial({ color: 0xe0b060 }));
   grabMark.visible = false;
   scene.add(grabMark);
 
   ui.innerHTML = `
-    <div class="row"><select id="mat"></select><select id="scn"></select><select id="barD"></select><button id="reset">Sıfırla</button>
-      <label id="gpuRow" title="öğrenilmiş malzemeler ekran kartında"><input id="gpu" type="checkbox" checked> GPU</label></div>
+    <div class="row"><select id="mat"></select><select id="scn"></select><select id="barD"></select><button id="reset">Sıfırla</button></div>
+    <div class="row"><label id="gpuRow" title="öğrenilmiş malzemeler ekran kartında"><input id="gpu" type="checkbox" checked> GPU</label>
+      <label title="ipi gerilim / yerel dayanım oranına göre renklendir"><input id="heat" type="checkbox"> gerilim rengi</label></div>
     <div class="row"><span style="width:62px">Ağırlık</span>
       <input id="kg" type="range" min="0" max="100" value="30" style="flex:1"><span id="kgv" style="width:70px;text-align:right"></span></div>
     <div class="row" id="stats" style="display:block;line-height:1.5"></div>
-    <div class="legend"><span>gerilim / yerel dayanım:</span><span class="bar"></span><span>0 → 1</span></div>
+    <div class="legend" id="legend" style="display:none"><span>gerilim / yerel dayanım:</span><span class="bar"></span><span>0 → 1</span></div>
     <div style="font-size:11px;color:#999;margin-top:6px">İpi fareyle tutup sürükle, bırakınca fırlar. El bir insan kadar güçlü: en çok 0,6 kN çeker, fazlasında ip elde kayar. Boş yerde sürüklemek kamerayı döndürür.
       Klasik fizik önizlemesi: malzeme eğrileri kalibre edilmiş ürünlerden. "Öğrenilmiş" seçenekleri
       lif simülasyonundan eğitilmiş halat ağlarını kullanır (bu zincirde uzama, yükleme geçmişi, kalıcı uzama ve eğilme sertliği).
@@ -107,54 +144,94 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   for (const [k, l] of SCENARIOS) scnSel.add(new Option(l, k));
   const barSel = ui.querySelector<HTMLSelectElement>('#barD')!;
   for (const [d, l] of BAR_DIAMETERS) barSel.add(new Option(l, String(d)));
+  const heatIn = ui.querySelector<HTMLInputElement>('#heat')!;
+  const legend = ui.querySelector<HTMLDivElement>('#legend')!;
+  heatIn.onchange = () => {
+    for (const p of pool) p.mesh.setHeat(heatIn.checked);
+    legend.style.display = heatIn.checked ? '' : 'none';
+  };
 
   // weight slider: quadratic 0 .. 2500 kg
   const sliderKg = () => Math.round(2500 * (Number(kgIn.value) / 100) ** 2);
-  let chain: Chain | GpuChain, mat: RopeMaterial, scenario: Scenario = 'hang';
-  let weightNode = -1, kgNow = 0, seed = 1;
+  let ropes: Rope[] = [], scenario: Scenario = 'hang';
+  let kgNow = 0, seed = 1, lastScenario: Scenario = 'hang';
+
+  function makeRope(mat: RopeMaterial, pts: number[][], slot: number, name: string, len: number, weightNode: number,
+    setup: (c: Chain) => void): Rope {
+    const cpu = new Chain(mat, pts, seed++);
+    setup(cpu);
+    const chain = gpuCtx && gpuIn.checked && mat.branch ? new GpuChain(gpuCtx, cpu) : cpu;
+    const { mesh, weight } = pool[slot];
+    const visR = Math.max(mat.diameter, 0.006);   // drawn at 2x the real radius so thin ropes stay visible
+    mesh.setLook(lookOf(mat.key), visR / (mat.diameter / 2));
+    mesh.mesh.visible = true;
+    return { chain, mat, mesh, weight, weightNode, visR, len, name };
+  }
 
   function build() {
-    mat = ALL.find((m) => m.key === matSel.value)!;
+    for (const r of ropes) if (r.chain instanceof GpuChain) r.chain.destroy();
+    for (const p of pool) { p.mesh.mesh.visible = false; p.weight.visible = false; }
     scenario = scnSel.value as Scenario;
-    const pts: number[][] = [];
-    ropeLen = scenario === 'bar' ? BAR_LENGTH : LENGTH;
+    matSel.style.display = scenario === 'compare' ? 'none' : '';
     BAR.r = Number(barSel.value) / 2;
     bar.scale.set(BAR.r / 0.03, 1, BAR.r / 0.03);
     barSel.style.display = scenario === 'bar' ? '' : 'none';
-    const dl = ropeLen / (N - 1);
-    const rr = mat.diameter / 2;
-    const overBar = polyline([[ANCHOR[0] + 0.045, ANCHOR[1]], [BAR.x - 0.01, BAR.y + BAR.r + rr],
-      [BAR.x + 0.02, BAR.y + BAR.r + rr], [BAR.x + BAR.r + rr + 0.003, BAR.y], [BAR.x + BAR.r + rr + 0.003, -10]]);
-    for (let i = 0; i < N; i++) {
-      const t = i * dl;
-      if (scenario === 'bar') { pts.push(overBar(t)); continue; }
-      if (scenario === 'hang') pts.push([0, BEAM_Y - t, 0]);
-      else if (scenario === 'span') {
-        // start already sagged (a V with the rope's own length), not straight: a straight start
-        // drops the rope ~0.4 m and the catch is an artificial shock load
-        const u = i / (N - 1), half = LENGTH / 2;
-        const sag = Math.sqrt(Math.max(half * half - 0.81, 0));
-        pts.push([-0.9 + 1.8 * u, 1.6 - sag * (1 - Math.abs(2 * u - 1)), 0]);
-      }
-      else pts.push([-LENGTH / 2 + t, mat.diameter / 2 + 0.002, 0]);
-    }
-    const cpu = new Chain(mat, pts, seed++);
-    if (scenario === 'hang') cpu.pin(0);
-    if (scenario === 'span') { cpu.pin(0); cpu.pin(N - 1); }
-    if (scenario === 'bar') { cpu.addBar(BAR); cpu.pin(0); }
-    if (chain instanceof GpuChain) chain.destroy();
-    chain = gpuCtx && gpuIn.checked && mat.branch ? new GpuChain(gpuCtx, cpu) : cpu;
-    weightNode = scenario === 'hang' ? N - 1 : scenario === 'span' ? (N - 1) / 2 : scenario === 'bar' ? N - 1 : -1;
     kgNow = 0;
-    beam.visible = gallows.visible = scenario === 'hang';
+
+    if (scenario === 'compare') {
+      ropes = COMPARE.map(([key, name], j) => {
+        const mat = ALL.find((m) => m.key === key)!;
+        const x0 = (j - (COMPARE.length - 1) / 2) * COMPARE_DX;
+        const pts = Array.from({ length: N }, (_, i) => [x0, BEAM_Y - i * LENGTH / (N - 1), 0]);
+        return makeRope(mat, pts, j, name, LENGTH, N - 1, (c) => c.pin(0));
+      });
+    } else {
+      const mat = ALL.find((m) => m.key === matSel.value)!;
+      const len = scenario === 'bar' ? BAR_LENGTH : LENGTH;
+      const dl = len / (N - 1), rr = mat.diameter / 2;
+      const overBar = polyline([[ANCHOR[0] + 0.045, ANCHOR[1]], [BAR.x - 0.01, BAR.y + BAR.r + rr],
+        [BAR.x + 0.02, BAR.y + BAR.r + rr], [BAR.x + BAR.r + rr + 0.003, BAR.y], [BAR.x + BAR.r + rr + 0.003, -10]]);
+      const pts: number[][] = [];
+      for (let i = 0; i < N; i++) {
+        const t = i * dl;
+        if (scenario === 'bar') pts.push(overBar(t));
+        else if (scenario === 'hang') pts.push([0, BEAM_Y - t, 0]);
+        else if (scenario === 'span') {
+          // start already sagged (a V with the rope's own length), not straight: a straight start
+          // drops the rope ~0.4 m and the catch is an artificial shock load
+          const u = i / (N - 1), half = LENGTH / 2;
+          const sag = Math.sqrt(Math.max(half * half - 0.81, 0));
+          pts.push([-0.9 + 1.8 * u, 1.6 - sag * (1 - Math.abs(2 * u - 1)), 0]);
+        }
+        else pts.push([-LENGTH / 2 + t, mat.diameter / 2 + 0.002, 0]);
+      }
+      const weightNode = scenario === 'hang' ? N - 1 : scenario === 'span' ? (N - 1) / 2 : scenario === 'bar' ? N - 1 : -1;
+      ropes = [makeRope(mat, pts, 0, mat.label, len, weightNode, (c) => {
+        if (scenario === 'hang') c.pin(0);
+        if (scenario === 'span') { c.pin(0); c.pin(N - 1); }
+        if (scenario === 'bar') { c.addBar(BAR); c.pin(0); }
+      })];
+    }
+
+    // camera: framed for the scene when the scene changes (a reset keeps the user's view)
+    if (scenario !== lastScenario && (scenario === 'compare' || lastScenario === 'compare')) {
+      const cmp = scenario === 'compare';
+      camera.position.set(cmp ? 1.4 : 2.2, cmp ? 2.3 : 2.0, cmp ? 6.4 : 4.8);
+      controls.target.set(0, cmp ? 1.8 : 1.5, 0);
+      controls.update();
+    }
+    lastScenario = scenario;
+
+    const onBeam = scenario === 'hang' || scenario === 'compare';
+    beam.visible = gallows.visible = onBeam;
+    const beamW = scenario === 'compare' ? COMPARE.length * COMPARE_DX + 0.3 : 1.2;
+    beam.scale.x = beamW;
+    gallows.position.x = -beamW / 2;
     postL.visible = postR.visible = scenario === 'span';
     bar.visible = anchor.visible = scenario === 'bar';
     barLegs.forEach((m) => (m.visible = scenario === 'bar'));
-    kgIn.disabled = weightNode < 0;
-    const s = mat.diameter * 1.0;   // drawn at 2x the real radius so thin ropes stay visible
-    ropeVisR = Math.max(s, 0.006);
+    kgIn.disabled = ropes[0].weightNode < 0;
   }
-  let ropeVisR = 0.006, ropeLen = LENGTH;
 
   // point at arclength t along a polyline (2D, z = 0)
   function polyline(P: number[][]) {
@@ -176,20 +253,26 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   matSel.value = 'nylon';
   build();
 
-  // --- mouse: grab the nearest node within 24 px, drag it on a camera-facing plane
+  // --- mouse: grab the nearest node of any rope within 24 px, drag it on a camera-facing plane
   const ndc = new THREE.Vector2(), ray = new THREE.Raycaster(), plane = new THREE.Plane(), hit = new THREE.Vector3();
   const el = renderer.domElement;
   const toNdc = (e: PointerEvent) => ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  let heldRope: Rope | null = null;
   el.addEventListener('pointerdown', (e) => {
     toNdc(e);
-    let best = -1, bestD = 24;
+    let best = -1, bestD = 24, bestRope: Rope | null = null;
     const v = new THREE.Vector3();
-    for (let i = 0; i < chain.n; i++) {
-      v.set(chain.x[3 * i], chain.x[3 * i + 1], chain.x[3 * i + 2]).project(camera);
-      const d = Math.hypot((v.x - ndc.x) * innerWidth / 2, (v.y - ndc.y) * innerHeight / 2);
-      if (d < bestD && !chain.pinned[i]) { bestD = d; best = i; }
+    for (const r of ropes) {
+      const c = r.chain;
+      for (let i = 0; i < c.n; i++) {
+        v.set(c.x[3 * i], c.x[3 * i + 1], c.x[3 * i + 2]).project(camera);
+        const d = Math.hypot((v.x - ndc.x) * innerWidth / 2, (v.y - ndc.y) * innerHeight / 2);
+        if (d < bestD && !c.pinned[i]) { bestD = d; best = i; bestRope = r; }
+      }
     }
-    if (best < 0) return;
+    if (!bestRope) return;
+    const chain = bestRope.chain;
+    heldRope = bestRope;
     controls.enabled = false;
     chain.grab(best);
     mouseTarget = [...chain.heldTarget];
@@ -202,14 +285,17 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     el.setPointerCapture(e.pointerId);
   }, { capture: true });
   el.addEventListener('pointermove', (e) => {
-    if (chain.held < 0) return;
+    if (!heldRope || heldRope.chain.held < 0) return;
     toNdc(e);
     ray.setFromCamera(ndc, camera);
     if (ray.ray.intersectPlane(plane, hit)) {
-      mouseTarget = [hit.x - grabOffset[0], Math.max(hit.y - grabOffset[1], chain.radius), hit.z - grabOffset[2]];
+      mouseTarget = [hit.x - grabOffset[0], Math.max(hit.y - grabOffset[1], heldRope.chain.radius), hit.z - grabOffset[2]];
     }
   });
-  const up = () => { if (chain.held >= 0) { chain.release(); controls.enabled = true; } };
+  const up = () => {
+    if (heldRope && heldRope.chain.held >= 0) { heldRope.chain.release(); controls.enabled = true; }
+    heldRope = null;
+  };
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', up);
 
@@ -218,54 +304,69 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const HAND_SPEED = 8;   // m/s
   let mouseTarget = [0, 0, 0], grabOffset = [0, 0, 0];
   function moveHand(h: number) {
-    if (chain.held < 0) return;
+    const chain = heldRope?.chain;
+    if (!chain || chain.held < 0) return;
     const t = chain.heldTarget, d = [0, 1, 2].map((i) => mouseTarget[i] - t[i]);
     const len = Math.hypot(d[0], d[1], d[2]), f = Math.min(1, HAND_SPEED * h / (len || 1));
     chain.heldTarget = [t[0] + d[0] * f, t[1] + d[1] * f, t[2] + d[2] * f];
   }
 
-  const tmp = new THREE.Object3D(), col = new THREE.Color(), a = new THREE.Vector3(), b = new THREE.Vector3();
-  const yAxis = new THREE.Vector3(0, 1, 0);
   let acc = 0;
 
   function draw() {
-    const { x } = chain;
-    for (let k = 0; k < chain.n - 1; k++) {
-      if (chain.broken[k]) {
-        tmp.scale.set(0, 0, 0); tmp.updateMatrix(); rope.setMatrixAt(k, tmp.matrix);
-        continue;
+    for (const r of ropes) {
+      const { chain } = r;
+      // heat colour of a segment: tension over its local strength, blue (0) to red (1)
+      r.mesh.update(chain.x, chain.L0, chain.broken, r.visR, (k, out) => {
+        const q = Math.min(chain.tension[k] / (chain.strength[k] * chain.bendFactor[k]), 1);
+        out.setHSL((223 - 223 * q) / 360, 0.85, 0.35 + 0.25 * q);
+      });
+      r.weight.visible = r.weightNode >= 0 && kgNow > 0.05;
+      if (r.weight.visible) {
+        const s = weightSide(kgNow), x = chain.x, i = r.weightNode;
+        r.weight.scale.set(s, s, s);
+        r.weight.position.set(x[3 * i], x[3 * i + 1], x[3 * i + 2]);
       }
-      a.set(x[3 * k], x[3 * k + 1], x[3 * k + 2]);
-      b.set(x[3 * k + 3], x[3 * k + 4], x[3 * k + 5]);
-      const len = a.distanceTo(b);
-      tmp.position.copy(a);
-      tmp.quaternion.setFromUnitVectors(yAxis, b.sub(a).normalize());
-      tmp.scale.set(ropeVisR, len, ropeVisR);
-      tmp.updateMatrix();
-      rope.setMatrixAt(k, tmp.matrix);
-      const r = Math.min(chain.tension[k] / (chain.strength[k] * chain.bendFactor[k]), 1);
-      col.setHSL((223 - 223 * r) / 360, 0.85, 0.35 + 0.25 * r);
-      rope.setColorAt(k, col);
     }
-    rope.instanceMatrix.needsUpdate = true;
-    if (rope.instanceColor) rope.instanceColor.needsUpdate = true;
+    const h = heldRope?.chain;
+    grabMark.visible = !!h && h.held >= 0;
+    if (h && grabMark.visible) grabMark.position.set(h.x[3 * h.held], h.x[3 * h.held + 1], h.x[3 * h.held + 2]);
+  }
 
-    weightMesh.visible = weightNode >= 0 && kgNow > 0.05;
-    if (weightMesh.visible) {
-      const s = weightSide(kgNow);
-      weightMesh.scale.set(s, s, s);
-      weightMesh.position.set(x[3 * weightNode], x[3 * weightNode + 1], x[3 * weightNode + 2]);
+  const kN = (v: number) => (v / 1e3).toFixed(v < 1e3 ? 3 : 2);
+  const maxTension = (c: AnyChain) => {
+    let T = 0, k0 = 0;
+    for (let k = 0; k < c.n - 1; k++) if (c.tension[k] > T) { T = c.tension[k]; k0 = k; }
+    return [T, k0];
+  };
+
+  function compareStats() {
+    const weightN = kgNow * G;
+    let html = `Aynı ağırlık dört ipte: ${kgNow.toFixed(0)} kg (${kN(weightN)} kN) · soldan sağa` +
+      `<table style="width:100%;border-collapse:collapse;margin-top:4px"><tr style="color:#aaa"><td></td><td>MBL</td><td>gerilim</td><td>uzama</td><td>tepe</td></tr>`;
+    for (const r of ropes) {
+      const c = r.chain, [T] = maxTension(c);
+      const L = c.ropeLength();
+      let state = '';
+      if (c.brokeAt >= 0) state = '<span style="color:#f77"><b>KOPTU</b></span>';
+      else if (r.weightNode >= 0 && kgNow > 0.05 && c.x[3 * r.weightNode + 1] <= c.nodeR[r.weightNode] + 1e-3) state = '<i>yerde</i>';
+      html += `<tr><td><b>${r.name}</b></td><td>${kN(r.mat.mbl)}</td>` +
+        (c.brokeAt >= 0 ? `<td colspan="2">${state}</td>` :
+          `<td>${kN(T)} <span style="color:#999">(%${(100 * T / r.mat.mbl).toFixed(0)})</span></td><td>%${(100 * (L / r.len - 1)).toFixed(1)} ${state}</td>`) +
+        `<td>${kN(c.peak)}</td></tr>`;
     }
-    grabMark.visible = chain.held >= 0;
-    if (grabMark.visible) grabMark.position.set(x[3 * chain.held], x[3 * chain.held + 1], x[3 * chain.held + 2]);
+    html += '</table><span style="color:#999">kN · MBL: kopma yükü · Ağırlığı artırınca ipler kopma yüklerine göre sırayla kopar; ' +
+      'aynı ağırlıkta uzama ve salınım farkı malzemeden gelir.</span>';
+    return html;
   }
 
   function updateStats() {
-    let Tmax = 0, kmax = 0;
-    for (let k = 0; k < chain.n - 1; k++) if (chain.tension[k] > Tmax) { Tmax = chain.tension[k]; kmax = k; }
-    const rest = ropeLen;
+    kgv.textContent = `${sliderKg()} kg`;
+    if (scenario === 'compare') { stats.innerHTML = compareStats(); return; }
+    const { chain, mat, weightNode } = ropes[0];
+    const [Tmax, kmax] = maxTension(chain);
+    const rest = ropes[0].len;
     const L = chain.ropeLength();
-    const kN = (v: number) => (v / 1e3).toFixed(v < 1e3 ? 3 : 2);
     const weightN = kgNow * G;
     let html = `<b>${mat.label}</b> · kopma yükü (MBL) ${kN(mat.mbl)} kN` +
       (mat.branch ? ` · ${chain instanceof GpuChain ? 'GPU' : 'CPU'}` : '') + '<br>' +
@@ -316,20 +417,19 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       if (mat.caveat) html += `<br><span style="color:#999">not: ${mat.caveat}</span>`;
     }
     stats.innerHTML = html;
-    kgv.textContent = `${sliderKg()} kg`;
   }
 
   return {
     render(dt: number) {
       // weights ramp to the slider value over ~1 s, so adding one is not a sudden drop
-      const target = weightNode >= 0 ? sliderKg() : 0;
+      const target = ropes[0].weightNode >= 0 ? sliderKg() : 0;
       if (Math.abs(target - kgNow) > 0.01) {
         kgNow += Math.sign(target - kgNow) * Math.min(Math.abs(target - kgNow), Math.max(5, target, kgNow) * dt * 0.5);
-        chain.hang(weightNode, kgNow);
+        for (const r of ropes) if (r.weightNode >= 0) r.chain.hang(r.weightNode, kgNow);
       }
       acc = Math.min(acc + dt, 0.1);
       const h = 1 / 60;
-      while (acc >= h) { moveHand(h); chain.step(h); acc -= h; }
+      while (acc >= h) { moveHand(h); for (const r of ropes) r.chain.step(h); acc -= h; }
       draw();
       updateStats();
       controls.update();
