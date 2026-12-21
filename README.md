@@ -1,6 +1,6 @@
-# three-rope
+# learned-rope
 
-Rope, cable and elastic cord simulation for three.js on WebGPU, with material
+Rope, cable and elastic cord simulation on WebGPU (demo in three.js), with material
 behaviour (nonlinear stretch, bend/twist coupling, strand damage and breaking)
 learned from an offline fiber-level reference simulator.
 

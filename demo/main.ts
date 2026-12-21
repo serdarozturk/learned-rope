@@ -14,7 +14,7 @@ await renderer.init();
 const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2 (fallback)';
 // mode from the URL hash; switching reloads the page so each mode starts clean
 const mode = location.hash === '#tensile' ? 'tensile' : 'rope';
-hud.innerHTML = `three-rope · <select id="mode">
+hud.innerHTML = `learned-rope · <select id="mode">
   <option value="rope">İnteraktif ip (klasik fizik)</option>
   <option value="tensile">Çekme testi (lif seviyesi referans sim)</option>
 </select> · ${backend}`;

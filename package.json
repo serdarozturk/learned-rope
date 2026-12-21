@@ -1,7 +1,7 @@
 {
-  "name": "three-rope",
+  "name": "learned-rope",
   "version": "0.1.0",
-  "description": "Rope, cable and elastic cord simulation for three.js on WebGPU, with learned material models",
+  "description": "Rope, cable and elastic cord simulation on WebGPU with material models learned from a fiber-level simulator; three.js demo",
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
