@@ -1638,6 +1638,34 @@ the demo (GPU) held as well.
 The demo's pole panel measures the turn from the chords seen from above (the GPU chain does not
 read the wrap state back; it showed 0.4 turns for a coil of 1.2), as tools/pole_scene.ts does.
 
+### Towing scene (2026-12-21)
+
+A vehicle pulls steel blocks (sleds on the ground, friction 0.6) on 4 m ropes that lie slack on the
+ground with 0.5 m more rope than the straight way (demo/rope/towShape.ts). The vehicle waits 1 s,
+speeds up at 3 m/s^2 to the picked speed (1, 2 or 3 m/s), runs 7 m and brakes. The hitch is the
+hand mechanism made rigid (stiffness 1e8 N/m, no force cap; the GPU chain takes both from the CPU
+chain when it is built), 0.5 m above the ground. Mouse grabbing is off in the scene. Each rope
+keeps out of the other ropes' blocks as in the compare scene.
+
+tools/tow_scene.ts (CPU chain; peak tension with unbreakable segments, then the same run with the
+real strengths):
+
+| block, vehicle | nylon | polyester | steel |
+|---|---|---|---|
+| 306 kg, 2 m/s (default) | 4.92 kN (55 % MBL), held | 6.77 (75 %), held | 23.1 (100 %), broke with 3 of 4 strength draws |
+| 400 kg, 2 m/s | 6.28 (71 %), held | 8.39 (93 %), broke 2 of 4 | 25.7 (111 %), broke 4 of 4 |
+| 500 kg, 2 m/s, 60 / 240 Hz | 7.67 / 7.55 | 9.71 / 9.60 | 28.7 / 27.4 |
+
+60 Hz (the demo's frame, 24 substeps) is within 1-5 % of 240 Hz, so the scene runs in real time
+(the drop scene needs its slow motion because the catch lasts milliseconds; the snatch here lasts
+0.1-0.5 s). The demo on the GPU at 306 kg: nylon 4.99, polyester 6.88, steel 23.51 kN, within 2 %
+of the CPU tool. The nylon rope stores the snatch and throws its block forward (2.9 m/s against
+the vehicle's 2), the reason kinetic recovery ropes are nylon; steel stops the block in a few cm.
+
+The shock cord is not in the scene: it cannot drag a block heavier than ~240 kg (its MBL over the
+friction), and past 140 % strain (open item 1) it held 0.1 kN at 150 % and 0.5 kN at ~200 %
+instead of breaking.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while

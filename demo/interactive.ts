@@ -11,12 +11,13 @@ import { loadLearnedMaterials } from './rope/learned';
 import { GpuChain, initGpu } from './rope/gpuChain';
 import { RopeMesh, lookOf } from './rope/ropeMesh';
 import { dropShape } from './rope/dropShape';
+import { HITCH_Y, towShape } from './rope/towShape';
 
 const N = 81;            // nodes
 const LENGTH = 2.0;      // m
 const BEAM_Y = 3.2;   // high enough that a heavy block on a stretched nylon rope stays off the ground
 
-type Scenario = 'hang' | 'span' | 'bar' | 'pole' | 'free' | 'compare' | 'drop' | 'classic' | 'cut';
+type Scenario = 'hang' | 'span' | 'bar' | 'pole' | 'free' | 'compare' | 'drop' | 'classic' | 'cut' | 'tow';
 const SCENARIOS: [Scenario, string][] = [
   ['hang', 'Asılı ağırlık'],
   ['span', 'İki direk arası'],
@@ -27,9 +28,10 @@ const SCENARIOS: [Scenario, string][] = [
   ['drop', 'Düşme (dört ip)'],
   ['classic', 'Klasik / öğrenilmiş (düşme)'],
   ['cut', 'Kesik ip (yük artar)'],
+  ['tow', 'Çekme (üç ip)'],
 ];
 // scenes with several ropes; scenes that drop a weight
-const MULTI = (s: Scenario) => s === 'compare' || s === 'drop' || s === 'classic' || s === 'cut';
+const MULTI = (s: Scenario) => s === 'compare' || s === 'drop' || s === 'classic' || s === 'cut' || s === 'tow';
 // the cut scene: an intact rope and the same rope cut in the middle, the weight rising until both
 // break (to 1.3 x MBL in CUT_RAMP s: slow against the bounce of the weight, ~1 s)
 const CUT_SEG = (N - 1) / 2;
@@ -63,6 +65,21 @@ const POLE: import('./rope/chain').Bar = { x: 0, y: 0, r: 0.05, z0: 0, z1: 1.2, 
 const POLE_LENGTH = 3.0;
 const POLE_STAKE = [-1.0, 0.25];   // x, z
 const POLE_HAND_Y = 0.5;
+// tow scene: a vehicle pulls three steel blocks (sleds, ground friction 0.6) on 4 m ropes lying
+// slack on the ground (TOW_SLACK more rope than the straight way); it waits TOW_HOLD s, speeds up
+// at TOW_ACC to the picked speed, runs TOW_RUN m and stops. The hitch is the hand mechanism made
+// rigid (a vehicle does not give). 60 Hz is enough here: tools/tow_scene.ts at 60 / 240 Hz gives
+// peaks within 1-5 % (500 kg at 2 m/s: nylon 7.67 / 7.55, steel 28.7 / 27.4 kN).
+const TOW_LENGTH = 4.0, TOW_SLACK = 0.5, TOW_HOLD = 1.0, TOW_ACC = 3, TOW_RUN = 7, TOW_X0 = -1.0;
+const TOW_SPEEDS: [number, string][] = [[2, 'araç 2 m/s'], [1, 'araç 1 m/s'], [3, 'araç 3 m/s']];
+// The shock cord is left out: it cannot drag a block heavier than ~240 kg (its MBL over the
+// friction), and it would stretch past 140 %, the learned model's known gap (open item 1), where
+// it held 0.1 kN at 150 % instead of breaking. Defaults: 306 kg at 2 m/s, where tools/tow_scene.ts
+// gives nylon 4.9, polyester 6.8 and steel 23.1 kN (steel broke with 3 of 4 strength draws).
+// the camera follows the middle between the vehicle and the blocks (TOW_MID0 at the start) and
+// looks left of it, so the scene is clear of the panel on the left of the screen
+const TOW_MID0 = TOW_X0 - TOW_LENGTH / 2, TOW_VIEW_X = TOW_MID0 - 1.3;
+const TOW_ROPES = [['nylon_learned', 'naylon'], ['polyester_learned', 'polyester'], ['steel_learned', 'çelik']] as const;
 
 type AnyChain = Chain | GpuChain;
 interface Rope {
@@ -73,6 +90,9 @@ interface Rope {
   start?: number[][]; peaks: number[]; yLow: number; yUp: number; low: boolean;
   // cut scene: the load (N) when the rope broke, and the expected break load of the cut
   breakN?: number; cutEff?: number;
+  // tow scene: the lane (z), the block's start x and its fastest speed
+  // (speed from the block's travel: the GPU chain reads back positions only)
+  lane?: number; blockX0?: number; blockVmax?: number; bSample?: number[];
 }
 
 export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLElement) {
@@ -143,6 +163,25 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   pole.position.set(POLE.x, POLE.z1 / 2, POLE.y);
   const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 12), wood);
   stake.position.set(POLE_STAKE[0], 0.15, POLE_STAKE[1]);
+  // tow scene: the vehicle, its rear (the hitches) at x = towX
+  const towW = 3 * COMPARE_DX + 0.4;
+  const truck = new THREE.Group();
+  const paint = new THREE.MeshStandardMaterial({ color: 0x9a3a2a, metalness: 0.3, roughness: 0.55 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, towW), paint);
+  body.position.set(1.15, 0.85, 0);
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.7, towW * 0.9), paint);
+  cab.position.set(1.7, 1.65, 0);
+  const hitchBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, towW), metal);
+  hitchBar.position.set(0.0, HITCH_Y, 0);
+  truck.add(body, cab, hitchBar);
+  for (const wx of [0.55, 1.9]) for (const s of [-1, 1]) {
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.25, 24), new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.9 }));
+    wheel.rotation.x = Math.PI / 2; wheel.position.set(wx, 0.4, s * (towW / 2 - 0.1));
+    truck.add(wheel);
+  }
+  truck.traverse((o) => { o.castShadow = o.receiveShadow = true; });
+  truck.visible = false;
+  scene.add(truck);
   const props = [beam, gallows, postL, postR, bar, anchor, ...barLegs, pole, stake];
   for (const m of props) m.castShadow = m.receiveShadow = true;
   scene.add(...props);
@@ -163,7 +202,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   scene.add(grabMark);
 
   ui.innerHTML = `
-    <div class="row"><select id="mat"></select><select id="scn"></select><select id="barD"></select><select id="fall"></select><select id="cutSel"></select><button id="reset">Sıfırla</button><button id="redrop" title="ağırlığı aynı yere kaldırıp yeniden bırak; ip yükleme geçmişini korur">Tekrar bırak</button></div>
+    <div class="row"><select id="mat"></select><select id="scn"></select><select id="barD"></select><select id="fall"></select><select id="cutSel"></select><select id="speed"></select><button id="reset">Sıfırla</button><button id="redrop" title="ağırlığı aynı yere kaldırıp yeniden bırak; ip yükleme geçmişini korur">Tekrar bırak</button></div>
     <div class="row"><label id="gpuRow" title="öğrenilmiş malzemeler ekran kartında"><input id="gpu" type="checkbox" checked> GPU</label>
       <label title="ipi gerilim / yerel dayanım oranına göre renklendir"><input id="heat" type="checkbox"> gerilim rengi</label></div>
     <div class="row"><span style="width:62px">Ağırlık</span>
@@ -191,6 +230,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const fallSel = ui.querySelector<HTMLSelectElement>('#fall')!;
   for (const [d, l] of DROP_FALLS) fallSel.add(new Option(l, String(d)));
   const redropBtn = ui.querySelector<HTMLButtonElement>('#redrop')!;
+  const speedSel = ui.querySelector<HTMLSelectElement>('#speed')!;
+  for (const [v, l] of TOW_SPEEDS) speedSel.add(new Option(l, String(v)));
   const cutSel = ui.querySelector<HTMLSelectElement>('#cutSel')!;
   // the cuts the fibre-level tests have for the picked rope
   function fillCuts() {
@@ -216,6 +257,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   let ropes: Rope[] = [], scenario: Scenario = 'hang';
   let kgNow = 0, seed = 1, lastScenario: Scenario = 'hang';
   let dropIn = -1;   // s until the drop scene lets its weights go (< 0: not waiting)
+  let towX = TOW_X0, towV = 0, towIn = -1;   // tow scene: vehicle position, speed, s until it starts
 
   function makeRope(mat: RopeMaterial, pts: number[][], slot: number, name: string, len: number, weightNode: number,
     setup: (c: Chain) => void): Rope {
@@ -257,6 +299,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     for (const p of pool) { p.mesh.mesh.visible = false; p.weight.visible = false; }
     scenario = scnSel.value as Scenario;
     if (DROPS(scenario) && !DROPS(lastScenario)) kgIn.value = '18';   // 81 kg, a person
+    if (scenario === 'tow' && lastScenario !== 'tow') kgIn.value = '35';   // 306 kg
     matSel.style.display = MULTI(scenario) && scenario !== 'classic' && scenario !== 'cut' ? 'none' : '';
     BAR.r = Number(barSel.value) / 2;
     bar.scale.set(BAR.r / 0.03, 1, BAR.r / 0.03);
@@ -291,6 +334,24 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         const pts = Array.from({ length: N }, (_, i) => [x0, BEAM_Y - i * LENGTH / (N - 1), 0]);
         const r = makeRope(mat, pts, j, name, LENGTH, N - 1, (c) => c.pin(0));
         if (j === 1 && cut && mat.cutEff) r.cutEff = r.chain.cutSegment(CUT_SEG, cut.c);
+        return r;
+      });
+    } else if (scenario === 'tow') {
+      // three learned ropes in lanes, each from the vehicle's hitch to its own block
+      kgNow = sliderKg();
+      towX = TOW_X0; towV = 0; towIn = TOW_HOLD;
+      ropes = TOW_ROPES.map(([key, name], j) => {
+        const mat = ALL.find((m) => m.key === key)!;
+        const lane = (j - (TOW_ROPES.length - 1) / 2) * COMPARE_DX;
+        const pts = towShape(TOW_X0, TOW_LENGTH, TOW_SLACK, kgNow, mat.diameter / 2, N, lane);
+        const r = makeRope(mat, pts, j, name, TOW_LENGTH, N - 1, (c) => {
+          c.hang(N - 1, kgNow);
+          // the hitch: the hand mechanism made rigid (read by the GPU chain when it is built)
+          c.handStiffness = 1e8; c.handMaxForce = 1e9;
+        });
+        r.chain.grab(0);
+        r.chain.heldTarget = [TOW_X0, HITCH_Y, lane];
+        r.lane = lane; r.blockX0 = pts[N - 1][0]; r.blockVmax = 0;
         return r;
       });
     } else if (scenario === 'classic') {
@@ -334,16 +395,23 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     }
 
     // camera: framed for the scene when the scene changes (a reset keeps the user's view)
-    const view = (s: Scenario) => (s === 'pole' ? 2 : MULTI(s) ? 1 : 0);
+    const view = (s: Scenario) => (s === 'tow' ? 3 : s === 'pole' ? 2 : MULTI(s) ? 1 : 0);
     if (scenario !== lastScenario && view(scenario) !== view(lastScenario)) {
-      const [p, t] = [[[2.2, 2.0, 4.8], [0, 1.5, 0]], [[1.4, 2.3, 6.4], [0, 1.8, 0]], [[1.1, 1.5, 2.0], [-0.25, 0.2, 0]]][view(scenario)];
+      const [p, t] = [[[2.2, 2.0, 4.8], [0, 1.5, 0]], [[1.4, 2.3, 6.4], [0, 1.8, 0]], [[1.1, 1.5, 2.0], [-0.25, 0.2, 0]],
+        [[-5.5, 4.0, 8.0], [TOW_VIEW_X, 0.3, 0]]][view(scenario)];
       camera.position.set(p[0], p[1], p[2]);
       controls.target.set(t[0], t[1], t[2]);
       controls.update();
     }
     lastScenario = scenario;
 
-    const onBeam = scenario === 'hang' || MULTI(scenario);
+    const onBeam = scenario === 'hang' || (MULTI(scenario) && scenario !== 'tow');
+    truck.visible = scenario === 'tow';
+    truck.position.x = towX;
+    // the tow scene moves the camera and the sun along with it; back to the start
+    sun.position.set(2.5, 6, 3.5); sun.target.position.set(0, 0, 0); sun.target.updateMatrixWorld();
+    if (scenario === 'tow') { camera.position.x += TOW_VIEW_X - controls.target.x; controls.target.x = TOW_VIEW_X; }
+    speedSel.style.display = scenario === 'tow' ? '' : 'none';
     beam.visible = gallows.visible = onBeam;
     const beamW = scenario === 'classic' || scenario === 'cut' ? 2 * CLASSIC_DX + 0.3 : MULTI(scenario) ? COMPARE.length * COMPARE_DX + 0.3 : 1.2;
     beam.scale.x = beamW;
@@ -370,9 +438,9 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     };
   }
 
-  matSel.onchange = scnSel.onchange = gpuIn.onchange = barSel.onchange = fallSel.onchange = cutSel.onchange = () => build();
-  // the drop scenes start again with the new weight
-  kgIn.onchange = () => { if (DROPS(scenario)) build(); };
+  matSel.onchange = scnSel.onchange = gpuIn.onchange = barSel.onchange = fallSel.onchange = cutSel.onchange = speedSel.onchange = () => build();
+  // the drop and tow scenes start again with the new weight
+  kgIn.onchange = () => { if (DROPS(scenario) || scenario === 'tow') build(); };
   ui.querySelector<HTMLButtonElement>('#reset')!.onclick = () => build();
   redropBtn.onclick = () => redrop();
   matSel.value = 'nylon';
@@ -384,6 +452,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const toNdc = (e: PointerEvent) => ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   let heldRope: Rope | null = null;
   el.addEventListener('pointerdown', (e) => {
+    if (scenario === 'tow') return;   // the vehicle holds the ropes
     toNdc(e);
     let best = -1, bestD = 24, bestRope: Rope | null = null;
     const v = new THREE.Vector3();
@@ -451,6 +520,17 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       onStep(f: ((t: number) => void) | null) { stepHook = f; },
       get time() { return simT; },
     };
+  }
+
+  // tow scene: the vehicle waits, speeds up to the picked speed, runs TOW_RUN m and brakes; each
+  // rope's hitch follows it (the rigid hand, interpolated over the substeps by the chain)
+  function driveVehicle(h: number) {
+    if (towIn >= 0) { towIn -= h; return; }
+    const V = Number(speedSel.value), stop = TOW_X0 + TOW_RUN;
+    const brake = Math.sqrt(Math.max(0, 2 * TOW_ACC * (stop - towX)));
+    towV = Math.max(0, Math.min(V, towV + TOW_ACC * h, brake));
+    towX = Math.min(stop, towX + towV * h);
+    for (const r of ropes) if (r.chain.held >= 0) r.chain.heldTarget = [towX, HITCH_Y, r.lane ?? 0];
   }
 
   let acc = 0, simT = 0;
@@ -550,9 +630,34 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     return html;
   }
 
+  // tow scene: the snatch on each rope and how far its block came
+  function towStats() {
+    const V = Number(speedSel.value), drag = 0.6 * kgNow * G;
+    let html = `Araç ${num(V)} m/s'ye çıkıp ${TOW_RUN} m gidiyor · her ipin ucunda <b>${kgNow.toFixed(0)} kg</b> blok ` +
+      `(yerde sürtünme 0,6: sürüklemek için ${kN(drag)} kN) · ${TOW_LENGTH.toFixed(0)} m ip, ${num(TOW_SLACK)} m gevşek` +
+      (towIn >= 0 ? ` · <b>${num(towIn)} s</b> sonra kalkıyor` : ` · araç ${num(towV)} m/s`) + ' · önden arkaya';
+    html += '<table style="width:100%;border-collapse:collapse;margin-top:4px"><tr style="color:#aaa"><td></td><td>MBL</td>' +
+      '<td>şimdi</td><td>tepe</td><td>blok</td><td>durum</td></tr>';
+    for (const r of ropes) {
+      const c = r.chain, broke = c.brokeAt >= 0, i = r.weightNode;
+      const moved = c.x[3 * i] - (r.blockX0 ?? 0);
+      const state = broke ? '<span style="color:#f77"><b>KOPTU</b></span>'
+        : moved < 0.05 && towIn < 0 && towX > TOW_X0 + TOW_LENGTH ? '<i>blok kımıldamadı</i>' : '';
+      html += `<tr><td><b>${r.name}</b></td><td>${kN(r.mat.mbl)}</td><td>${broke ? '' : kN(c.tension[0])}</td>` +
+        `<td><b>${kN(c.peak)}</b> <span style="color:#999">(%${(100 * c.peak / r.mat.mbl).toFixed(0)})</span></td>` +
+        `<td>${num(moved, 2)} m, en çok ${num(r.blockVmax ?? 0)} m/s</td><td>${state}</td></tr>`;
+    }
+    html += '</table><span style="color:#999">kN · Gevşek ip aniden gerilince blok bir anda araç hızına çekilir. Uzayan ip bu ' +
+      'işi uzun yolda, düşük kuvvetle yapar ve fazla enerjiyi geri verip bloğu öne fırlatır (kinetik çekme halatları bu yüzden ' +
+      'naylondur); sert çelikte tepe kuvvet çok yüksek. Kordon bu sahnede yok: bu blokları sürükleyemez ve %140 uzamanın ' +
+      'üstünde modelin bilinen boşluğuna girer.</span>';
+    return html;
+  }
+
   function compareStats() {
     if (scenario === 'classic') return classicStats();
     if (scenario === 'cut') return cutStats();
+    if (scenario === 'tow') return towStats();
     const weightN = kgNow * G;
     const drop = scenario === 'drop';
     let html = drop
@@ -692,7 +797,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
           kgNow = Math.min(top, kgNow + top / CUT_RAMP * dt);
           for (const r of ropes) r.chain.hang(r.weightNode, kgNow);
         }
-      } else if (!DROPS(scenario) && Math.abs(target - kgNow) > 0.01) {
+      } else if (!DROPS(scenario) && scenario !== 'tow' && Math.abs(target - kgNow) > 0.01) {
         kgNow += Math.sign(target - kgNow) * Math.min(Math.abs(target - kgNow), Math.max(5, target, kgNow) * dt * 0.5);
         for (const r of ropes) if (r.weightNode >= 0) r.chain.hang(r.weightNode, kgNow);
       }
@@ -710,7 +815,30 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         }
         r.chain.obstacles = ob;
       }
-      while (acc >= h) { stepHook?.(simT); moveHand(hs); for (const r of ropes) r.chain.step(hs); acc -= h; simT += hs; }      // rebound of each weight after the catch (drop scenes, once let go)
+      while (acc >= h) {
+        stepHook?.(simT); moveHand(hs);
+        if (scenario === 'tow') driveVehicle(hs);
+        for (const r of ropes) r.chain.step(hs);
+        acc -= h; simT += hs;
+      }
+      if (scenario === 'tow') {
+        truck.position.x = towX;
+        // the camera follows along x: the middle between the vehicle and the blocks
+        let bx = 0;
+        for (const r of ropes) bx += r.chain.x[3 * r.weightNode] / ropes.length;
+        const dx = (towX + bx) / 2 + TOW_VIEW_X - TOW_MID0 - controls.target.x;
+        camera.position.x += dx; controls.target.x += dx;
+        sun.position.x += dx; sun.target.position.x += dx; sun.target.updateMatrixWorld();
+        // over 0.25 s: the GPU positions are read back a frame or two late, unevenly
+        for (const r of ropes) {
+          const x = r.chain.x[3 * r.weightNode];
+          if (!r.bSample) r.bSample = [simT, x];
+          else if (simT - r.bSample[0] >= 0.25) {
+            r.blockVmax = Math.max(r.blockVmax ?? 0, (x - r.bSample[1]) / (simT - r.bSample[0]));
+            r.bSample = [simT, x];
+          }
+        }
+      }      // rebound of each weight after the catch (drop scenes, once let go)
       if (DROPS(scenario) && dropIn < 0) for (const r of ropes) {
         const y = r.chain.x[3 * r.weightNode + 1];
         if (r.chain.peak < 50 || r.chain.brokeAt >= 0) continue;
