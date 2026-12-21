@@ -1561,6 +1561,41 @@ kN (drop scene, 0.5 m) and 23.8 -> 27.4 (redrop #1), under the energy estimate o
 chaotic as before; the shock cord's block now reaches the floor (catch 0.44 -> 0.38 kN).
 gpu-check the same on every line.
 
+### Vertical poles and the pole scene (2026-12-21)
+
+A bar can now stand upright (`vertical: true`): its x, y are then the axis in x and z, z0..z1 its
+extent in y. The bar code works in the bar's frame (Chain.barAxes: in-plane x and V, axis A; on
+the GPU inP / axP / fromP with the flag in bar slot 6), at every place it used xy / z: wrap start
+and arc, node contacts (a block's offset applies along y: across a bar, along a pole), the
+capstan corner and slip direction, and the bend factor. The capstan corner now counts the turn
+round the bar's axis only, not the 3D angle: a steel coil sagging down a pole counted 645 deg for
+525 (q 9.5 against 6.6, it held at 9:1). On the planar capstan test this is the same bit for bit;
+with the small out-of-plane motion of the tests the ratios move by <= 0.1.
+
+tools/pole_test.ts (capstan round a pole, 1.5 turns, mu 0.2, q 6.59, legs over a frictionless
+pulley): 4:1 holds for nylon, polyester and steel; 9:1 slides at 0.7-1.0 m/s^2 against 1.52
+expected, the same shortfall as on a horizontal bar (sliding friction ~1.1 x the static one).
+gpu-check carries it (CPU = GPU).
+
+**A GPU bug it found (since the blocks commit):** the GPU took a weight's block from any node
+with a block-sized radius, written by whichever thread came last. The capstan test hangs a weight
+on each end, so its block (and its contacts and lift) came from either end at random: steel
+2.1:1 held on the GPU (0 mm) and slid on the CPU (869 mm), leg ratios 0.52 against 1.93. The CPU
+now tells the GPU which node (Chain.boxNode, rope word 7); capstan and pole lines agree again.
+
+**The pole scene** ("Direğe dolama"): a 3 m rope tied to a stake on the ground, a 10 cm pole
+(mu 0.25); the hand moves on a level plane 0.5 m up and carries the free end round the pole or
+swings it. The panel shows the turn on the pole, the tensions on the stake side and the hand side
+and e^(mu phi). Scripted run (tools/pole_scene.ts; the demo with ?debug drives the hand in
+simulated time): 2.5 turns then a pull at the hand's 0.6 kN leaves the stake side at 60-90 N for
+all ropes (ratio ~7-10, well inside e^(mu phi)); peaks during the fast pull: nylon 1.4, polyester
+1.5, steel 10.9 kN, shock cord 0.05.
+
+The scene has no weight on the end: a held block with the rope hanging under it pushes the rope
+next to its knot out round the block's edges (the knot sits on the top face, a segment is shorter
+than the way round), and a steel rope swung by a 2 kg end broke next to the knot at 400 kN (also
+with no pole friction at all).
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -1632,6 +1667,13 @@ gpu-check the same on every line.
     +-0.05 kN without decay; the material's small loops are narrow (item 13) and the solver's
     damping is all that takes it out. A small-loop loss (bedded-in ropes lose a few % a cycle)
     would settle them.
+18. Tight coils lock in tension. A rope wound round a pole and pulled fast keeps a section of the
+    coil above both its ends (steel 1.2-1.8 kN against a 0.6 kN hand; friction can hold that, but
+    nothing should have put it there), and once on the GPU a steel coil of ~2 turns pulled at the
+    hand's 8 m/s went to 2.6 MN and broke (the CPU run of the same script held; the coils were not
+    the same, the slack winding is chaotic). Likely the node contacts pushing a stuck run out
+    radially (hoop strain on a stiff rope). Also: the turns lie in one place (no rope-rope
+    contact), and a held weight block with the rope under it (above).
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 

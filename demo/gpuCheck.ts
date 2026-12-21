@@ -330,6 +330,57 @@ for (const [key, ratio] of [['steel_learned', 1.5], ['steel_learned', 2.1], ['ny
 }
 result.capstan = capRes;
 
+// the same round a vertical pole (tools/pole_test.ts): 1.5 turns on a 10 cm pole (mu 0.2,
+// e^(mu phi) 6.59), both legs level to a frictionless pulley and down to 20 kg and 4x (holds) or
+// 9x (slides)
+const poleRes: Record<string, number[]> = {};
+for (const [key, ratio] of [['steel_learned', 4], ['steel_learned', 9], ['nylon_learned', 4], ['nylon_learned', 9]] as const) {
+  const mat = mats.find((m) => m.key === key)!;
+  const N = 201, M2 = 20, LEG = 2, LB = 0.8, Y0 = 6, PHI = 3 * Math.PI;
+  const rr = mat.diameter / 2, Rp = 0.05 + rr + 0.001, Rb = 0.03 + rr + 0.001;
+  const pole = { x: 0, y: 0, r: 0.05, z0: 0, z1: 10, mu: 0.2, vertical: true };
+  const pulley = { x: -LB, y: Y0 - Rb, r: 0.03, z0: -0.5, z1: 0.5, mu: 0 };
+  const P: number[][] = [[-LB - Rb, Y0 - Rb - LEG, Rp], [-LB - Rb, Y0 - Rb, Rp]];
+  for (let a = 1; a <= 8; a++) { const th = Math.PI - Math.PI / 2 * a / 8; P.push([-LB + Rb * Math.cos(th), Y0 - Rb + Rb * Math.sin(th), Rp]); }
+  for (let a = 0; a <= 72; a++) { const th = Math.PI / 2 - PHI * a / 72; P.push([Rp * Math.cos(th), Y0, Rp * Math.sin(th)]); }
+  for (let a = 0; a <= 8; a++) { const th = Math.PI / 2 + Math.PI / 2 * a / 8; P.push([-LB + Rb * Math.cos(th), Y0 - Rb + Rb * Math.sin(th), -Rp]); }
+  P.push([-LB - Rb, Y0 - Rb - LEG, -Rp]);
+  const seg: number[] = [0];
+  for (let j = 1; j < P.length; j++) seg.push(seg[j - 1] + Math.hypot(P[j][0] - P[j - 1][0], P[j][1] - P[j - 1][1], P[j][2] - P[j - 1][2]));
+  const len = seg[seg.length - 1];
+  const at = (t: number) => {
+    let j = 1;
+    while (j < P.length - 1 && seg[j] < t) j++;
+    const u = (t - seg[j - 1]) / (seg[j] - seg[j - 1]);
+    return [0, 1, 2].map((d) => P[j - 1][d] + (P[j][d] - P[j - 1][d]) * u);
+  };
+  const mk = () => {
+    const c = new Chain(mat, Array.from({ length: N }, (_, i) => at(i * len / (N - 1))), 1);
+    c.addBar(pole); c.addBar(pulley); c.drag = 0; c.hang(0, M2); c.hang(N - 1, M2);
+    return c;
+  };
+  const cpu = mk();
+  const g = new ChainGPU(device, gpu, mk(), model.nets[ROPE[key]], { ropes: 1, netKey: ROPE[key], family: model.index.families.indexOf(ROPE[key]) });
+  let y0 = [0, 0];
+  for (let s = 0; s < 300; s++) {
+    if (s < 180) {
+      cpu.hang(N - 1, M2 * (1 + (ratio - 1) * Math.max(0, Math.min(1, (s - 120) / 60))));
+      g.setNode(N - 1, cpu.mass[N - 1], cpu.nodeR[N - 1], false);
+    }
+    if (s === 180) y0 = [cpu.x[3 * (N - 1) + 1], (await g.read()).x[3 * (N - 1) + 1]];
+    cpu.step(1 / 60); g.step(1 / 60);
+  }
+  const r = await g.read();
+  poleRes[`${key}_${ratio}`] = [y0[0] - cpu.x[3 * (N - 1) + 1], y0[1] - r.x[3 * (N - 1) + 1],
+    cpu.tension[N - 2] / cpu.tension[0], r.tension[N - 2] / r.tension[0], cpu.peak, Math.max(...r.tension)];
+  const v = poleRes[`${key}_${ratio}`];
+  log(`${key} pole, weights ${ratio} : 1, 1.5 turns on a 10 cm vertical pole (mu 0.2, holds below 6.59): heavy weight drop in 2 s ` +
+    `CPU ${(v[0] * 1e3).toFixed(1)} mm, GPU ${(v[1] * 1e3).toFixed(1)} mm; leg tension ratio CPU ${v[2].toFixed(2)}, GPU ${v[3].toFixed(2)}; ` +
+    `largest tension CPU ${v[4].toFixed(0)} (peak), GPU ${v[5].toFixed(0)} N (now)`);
+  g.destroy();
+}
+result.pole = poleRes;
+
 // speed: many ropes, one step of 1/60 s with the chain's substeps (24)
 const perf: Record<number, number> = {};
 const nylon = mats.find((m) => m.key === 'nylon_learned')!;

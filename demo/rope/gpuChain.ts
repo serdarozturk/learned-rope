@@ -67,6 +67,7 @@ export class GpuChain {
   hang(i: number, kg: number) {
     this.cpu.hang(i, kg);
     this.gpu.setNode(i, this.cpu.mass[i], this.cpu.nodeR[i], !!this.cpu.pinned[i]);
+    this.gpu.setBox(this.cpu.boxNode);
   }
   grab(i: number) { this.cpu.grab(i); this.gpu.hold(i, this.cpu.heldTarget, true); }
   pin(i: number, on = true) {

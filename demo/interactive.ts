@@ -16,11 +16,12 @@ const N = 81;            // nodes
 const LENGTH = 2.0;      // m
 const BEAM_Y = 3.2;   // high enough that a heavy block on a stretched nylon rope stays off the ground
 
-type Scenario = 'hang' | 'span' | 'bar' | 'free' | 'compare' | 'drop' | 'classic' | 'cut';
+type Scenario = 'hang' | 'span' | 'bar' | 'pole' | 'free' | 'compare' | 'drop' | 'classic' | 'cut';
 const SCENARIOS: [Scenario, string][] = [
   ['hang', 'Asılı ağırlık'],
   ['span', 'İki direk arası'],
   ['bar', 'Çubuk üstünden'],
+  ['pole', 'Direğe dolama'],
   ['free', 'Serbest (yerde)'],
   ['compare', 'Dört ip yan yana'],
   ['drop', 'Düşme (dört ip)'],
@@ -54,6 +55,14 @@ const COMPARE: [string, string][] = [
 // wide; closer, they grew into each other as the weight rose and were pushed apart in one step
 // (a steel rope broke in 10 places at once)
 const COMPARE_DX = 0.8;
+// pole scene: a 3 m rope on the ground, tied to a stake; the hand carries its free end round the
+// pole (or swings it), and the friction on the pole holds the stake
+// side: T_hand / T_stake <= e^(mu phi) (capstan, a bollard). The hand moves on a level plane at
+// POLE_HAND_Y.
+const POLE: import('./rope/chain').Bar = { x: 0, y: 0, r: 0.05, z0: 0, z1: 1.2, mu: 0.25, vertical: true };
+const POLE_LENGTH = 3.0;
+const POLE_STAKE = [-1.0, 0.25];   // x, z
+const POLE_HAND_Y = 0.5;
 
 type AnyChain = Chain | GpuChain;
 interface Rope {
@@ -130,7 +139,11 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   });
   const anchor = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, ANCHOR[1] + 0.1, 16), wood);
   anchor.position.set(ANCHOR[0], (ANCHOR[1] + 0.1) / 2, 0);
-  const props = [beam, gallows, postL, postR, bar, anchor, ...barLegs];
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(POLE.r, POLE.r, POLE.z1, 32), wood);
+  pole.position.set(POLE.x, POLE.z1 / 2, POLE.y);
+  const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 12), wood);
+  stake.position.set(POLE_STAKE[0], 0.15, POLE_STAKE[1]);
+  const props = [beam, gallows, postL, postR, bar, anchor, ...barLegs, pole, stake];
   for (const m of props) m.castShadow = m.receiveShadow = true;
   scene.add(...props);
 
@@ -289,7 +302,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       dropIn = DROP_HOLD;
     } else {
       const mat = ALL.find((m) => m.key === matSel.value)!;
-      const len = scenario === 'bar' ? BAR_LENGTH : LENGTH;
+      const len = scenario === 'bar' ? BAR_LENGTH : scenario === 'pole' ? POLE_LENGTH : LENGTH;
       const dl = len / (N - 1), rr = mat.diameter / 2;
       const overBar = polyline([[ANCHOR[0] + 0.045, ANCHOR[1]], [BAR.x - 0.01, BAR.y + BAR.r + rr],
         [BAR.x + 0.02, BAR.y + BAR.r + rr], [BAR.x + BAR.r + rr + 0.003, BAR.y], [BAR.x + BAR.r + rr + 0.003, -10]]);
@@ -297,6 +310,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       for (let i = 0; i < N; i++) {
         const t = i * dl;
         if (scenario === 'bar') pts.push(overBar(t));
+        else if (scenario === 'pole') pts.push([POLE_STAKE[0] + t, rr + 0.002, POLE_STAKE[1]]);   // on the ground, past the pole
         else if (scenario === 'hang') pts.push([0, BEAM_Y - t, 0]);
         else if (scenario === 'span') {
           // start already sagged (a V with the rope's own length), not straight: a straight start
@@ -307,19 +321,24 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         }
         else pts.push([-LENGTH / 2 + t, mat.diameter / 2 + 0.002, 0]);
       }
-      const weightNode = scenario === 'hang' ? N - 1 : scenario === 'span' ? (N - 1) / 2 : scenario === 'bar' ? N - 1 : -1;
+      // the pole scene has no weight: a held block with the rope hanging under it pushed the
+      // rope next to its knot round its edges, and a steel rope swung by its weighted end broke
+      // there at 400 kN (notes: weights as boxes)
+      const weightNode = scenario === 'span' ? (N - 1) / 2 : scenario === 'free' || scenario === 'pole' ? -1 : N - 1;
       ropes = [makeRope(mat, pts, 0, mat.label, len, weightNode, (c) => {
         if (scenario === 'hang') c.pin(0);
         if (scenario === 'span') { c.pin(0); c.pin(N - 1); }
         if (scenario === 'bar') { c.addBar(BAR); c.pin(0); }
+        if (scenario === 'pole') { c.addBar(POLE); c.pin(0); }
       })];
     }
 
     // camera: framed for the scene when the scene changes (a reset keeps the user's view)
-    if (scenario !== lastScenario && MULTI(scenario) !== MULTI(lastScenario)) {
-      const cmp = MULTI(scenario);
-      camera.position.set(cmp ? 1.4 : 2.2, cmp ? 2.3 : 2.0, cmp ? 6.4 : 4.8);
-      controls.target.set(0, cmp ? 1.8 : 1.5, 0);
+    const view = (s: Scenario) => (s === 'pole' ? 2 : MULTI(s) ? 1 : 0);
+    if (scenario !== lastScenario && view(scenario) !== view(lastScenario)) {
+      const [p, t] = [[[2.2, 2.0, 4.8], [0, 1.5, 0]], [[1.4, 2.3, 6.4], [0, 1.8, 0]], [[1.1, 1.5, 2.0], [-0.25, 0.2, 0]]][view(scenario)];
+      camera.position.set(p[0], p[1], p[2]);
+      controls.target.set(t[0], t[1], t[2]);
       controls.update();
     }
     lastScenario = scenario;
@@ -332,6 +351,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     postL.visible = postR.visible = scenario === 'span';
     bar.visible = anchor.visible = scenario === 'bar';
     barLegs.forEach((m) => (m.visible = scenario === 'bar'));
+    pole.visible = stake.visible = scenario === 'pole';
     kgIn.disabled = ropes[0].weightNode < 0 || scenario === 'cut';   // the cut scene raises it itself
   }
 
@@ -382,11 +402,14 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     chain.grab(best);
     mouseTarget = [...chain.heldTarget];
     const p = new THREE.Vector3(chain.x[3 * best], chain.x[3 * best + 1], chain.x[3 * best + 2]);
-    plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), p);
+    // the pole scene: the hand carries the rope round the pole on a level plane at POLE_HAND_Y
+    if (scenario === 'pole') plane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, POLE_HAND_Y, 0));
+    else plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), p);
     // keep the offset between the pointer and the node (up to 24 px, ~10 cm): the hand must not
     // jump to the pointer when it takes hold
     ray.setFromCamera(ndc, camera);
     grabOffset = ray.ray.intersectPlane(plane, hit) ? [hit.x - p.x, hit.y - p.y, hit.z - p.z] : [0, 0, 0];
+    if (scenario === 'pole') grabOffset[1] = 0;   // the hand lifts the rope to the plane
     el.setPointerCapture(e.pointerId);
   }, { capture: true });
   el.addEventListener('pointermove', (e) => {
@@ -416,7 +439,22 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     chain.heldTarget = [t[0] + d[0] * f, t[1] + d[1] * f, t[2] + d[2] * f];
   }
 
-  let acc = 0;
+  // ?debug: a handle for scripted checks of a scene (the hand driven from the console)
+  if (new URLSearchParams(location.search).has('debug')) {
+    (window as unknown as { __rope: unknown }).__rope = {
+      ropes: () => ropes,
+      grab(i: number, r = 0) { heldRope = ropes[r]; heldRope.chain.grab(i); mouseTarget = [...heldRope.chain.heldTarget]; },
+      target(t: number[]) { mouseTarget = t; },
+      release: () => up(),
+      // a callback each simulated frame, with the simulated time: a script that drives the hand in
+      // real time drifts when the page's frames are throttled (a hidden tab)
+      onStep(f: ((t: number) => void) | null) { stepHook = f; },
+      get time() { return simT; },
+    };
+  }
+
+  let acc = 0, simT = 0;
+  let stepHook: ((t: number) => void) | null = null;
 
   function draw() {
     for (const r of ropes) {
@@ -551,6 +589,38 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     return html;
   }
 
+  // pole scene: the turn of the rope round the pole (node corners in contact, as the friction sees
+  // them, plus the arcs of wrapped segments), the tension on its stake side and its free side, and
+  // the most the friction can hold between them
+  function poleStats(c: AnyChain, mat: RopeMaterial) {
+    const X = c.x, near = (i: number) => Math.hypot(X[3 * i] - POLE.x, X[3 * i + 2] - POLE.y) < POLE.r + c.nodeR[i] + 0.3 * c.radius;
+    // wrapped segments (a segment longer than its arc on the pole): the GPU chain does not read
+    // them back; its segments (3.75 cm) are shorter than the 10 cm pole, so it hardly wraps any
+    const w = c instanceof Chain ? c : { wrapSide: new Float64Array(c.n), wrapBar: new Int32Array(c.n), wrapAng: new Float64Array(c.n) };
+    let phi = 0, k0 = -1, k1 = -1;
+    for (let i = 1; i < c.n - 1; i++) {
+      const on = near(i) || (w.wrapSide[i - 1] !== 0 && w.wrapBar[i - 1] === 0) || (w.wrapSide[i] !== 0 && w.wrapBar[i] === 0);
+      if (!on || c.broken[i - 1] || c.broken[i]) continue;
+      if (k0 < 0) k0 = i;
+      k1 = i;
+      if (w.wrapSide[i - 1] === 0 && w.wrapSide[i] === 0) {
+        const o = 3 * i, ax = X[o] - X[o - 3], az = X[o + 2] - X[o - 1], bx = X[o + 3] - X[o], bz = X[o + 5] - X[o + 2];
+        phi += Math.abs(Math.atan2(ax * bz - az * bx, ax * bx + az * bz));
+      }
+    }
+    for (let k = 0; k < c.n - 1; k++) if (w.wrapSide[k] !== 0 && w.wrapBar[k] === 0 && !c.broken[k]) phi += w.wrapAng[k];
+    let html = `<br>direk: çap ${(200 * POLE.r).toFixed(0)} cm, sürtünme μ ${num(POLE.mu, 2)} · `;
+    if (k0 < 0) return html + 'ip direğe değmiyor. İpin ucunu tutup direğin etrafında dolaştır ya da savur.';
+    // the sides a little off the pole: the corner where the rope leaves it holds friction too
+    const Ta = c.tension[Math.max(k0 - 3, 0)], Tb = c.tension[Math.min(k1 + 3, c.n - 2)], q = Math.exp(POLE.mu * phi);
+    html += `dolama <b>${(phi * 180 / Math.PI).toFixed(0)}°</b> (${num(phi / (2 * Math.PI), 2)} tur)<br>` +
+      `kazık tarafı ${kN(Ta)} kN · uç tarafı ${kN(Tb)} kN` +
+      (Math.min(Ta, Tb) > 2 ? ` · oran <b>${num(Math.max(Ta, Tb) / Math.min(Ta, Tb), 1)}</b>` : '') +
+      ` · sürtünmenin tutabileceği en çok oran e<sup>μφ</sup> = <b>${num(q, 1)}</b>`;
+    void mat;
+    return html;
+  }
+
   function updateStats() {
     kgv.textContent = `${scenario === 'cut' ? kgNow.toFixed(0) : sliderKg()} kg`;
     if (MULTI(scenario)) { stats.innerHTML = compareStats(); return; }
@@ -583,6 +653,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
           `beklenen kopma ≈ ${kN(e * mat.mbl)} kN (düz ip × ${e.toFixed(2)})`;
       }
     }
+    if (scenario === 'pole') html += poleStats(chain, mat);
     if (weightNode >= 0) {
       html += ` · ağırlık ${kgNow.toFixed(0)} kg (${kN(weightN)} kN)`;
       if (chain.x[3 * weightNode + 1] <= chain.nodeR[weightNode] + 1e-3) html += ' · <i>yerde</i>';
@@ -644,7 +715,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         }
         r.chain.obstacles = ob;
       }
-      while (acc >= h) { moveHand(hs); for (const r of ropes) r.chain.step(hs); acc -= h; }      // rebound of each weight after the catch (drop scenes, once let go)
+      while (acc >= h) { stepHook?.(simT); moveHand(hs); for (const r of ropes) r.chain.step(hs); acc -= h; simT += hs; }      // rebound of each weight after the catch (drop scenes, once let go)
       if (DROPS(scenario) && dropIn < 0) for (const r of ropes) {
         const y = r.chain.x[3 * r.weightNode + 1];
         if (r.chain.peak < 50 || r.chain.brokeAt >= 0) continue;

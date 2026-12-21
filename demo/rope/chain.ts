@@ -16,6 +16,12 @@ export const FOLD_GAP = 2;   // rope diameters between the neighbours of a node 
 // s after a break in which the rest of the rope does not break (Chain.breakHold)
 export const BREAK_HOLD = 0.1;
 export const weightSide = (kg: number) => Math.cbrt(kg / 7850);   // steel block side (m)
+/** A round bar: along z (x, y its axis, z0..z1 its extent), or with `vertical` a pole along y
+ *  (then x, y are its axis in x and z, and z0..z1 its extent in y). All bar code works in the
+ *  bar's frame: in-plane coordinates x and V (y or z), axial A (z or y); see barAxes. */
+export interface Bar { x: number; y: number; r: number; z0: number; z1: number; mu: number; vertical?: boolean }
+/** offsets of the bar frame's second in-plane coordinate (V) and its axis (A) in a node's xyz */
+export const barAxes = (b: Bar): [number, number] => (b.vertical ? [2, 1] : [1, 2]);
 const wrapPi = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));   // to [-pi, pi]
 
 /** Stiffness floor of a learned law (N per unit strain): the smallest secant of its first-loading
@@ -119,7 +125,7 @@ export class Chain {
   drag = 0.3;
   radius: number;
   nodeR: Float64Array;        // contact radius per node (rope radius, or the size of a weight)
-  bars: { x: number; y: number; r: number; z0: number; z1: number; mu: number }[] = [];
+  bars: Bar[] = [];
 
   // Segment geometry. A straight segment is its chord. A segment whose chord would cut through a
   // bar is wrapped round it: its length is the shortest path from node k round the bar to node
@@ -284,7 +290,7 @@ export class Chain {
    * the bar with segments too long for its curvature) are wrapped at once, with their rest length
    * taken along the wrapped path: else the path's extra length reads as strain at the first step
    * (5 % for 3.25 cm segments round the 6 cm demo bar, past a steel rope's break strain). */
-  addBar(b: { x: number; y: number; r: number; z0: number; z1: number; mu: number }) {
+  addBar(b: Bar) {
     this.bars.push(b);
     this.p.set(this.x);
     this.wraps();
@@ -397,8 +403,8 @@ export class Chain {
 
   // angle from node k to node k+1 round its bar in the wrap's sense, continued from wrapPhi
   private rawPhi(k: number) {
-    const x = this.x, o = 3 * k, b = this.bars[this.wrapBar[k]];
-    const aP = Math.atan2(x[o + 1] - b.y, x[o] - b.x), aQ = Math.atan2(x[o + 4] - b.y, x[o + 3] - b.x);
+    const x = this.x, o = 3 * k, b = this.bars[this.wrapBar[k]], [V] = barAxes(b);
+    const aP = Math.atan2(x[o + V] - b.y, x[o] - b.x), aQ = Math.atan2(x[o + 3 + V] - b.y, x[o + 3] - b.x);
     const ref = this.wrapPhi[k];
     return ref + wrapPi(this.wrapSide[k] * (aQ - aP) - ref);
   }
@@ -409,8 +415,8 @@ export class Chain {
     const o = 3 * k;
     const s = this.wrapSide[k];
     if (s !== 0) {
-      const b = this.bars[this.wrapBar[k]], R = b.r + this.radius;
-      const px = x[o] - b.x, py = x[o + 1] - b.y, qx = x[o + 3] - b.x, qy = x[o + 4] - b.y;
+      const b = this.bars[this.wrapBar[k]], R = b.r + this.radius, [V, A] = barAxes(b);
+      const px = x[o] - b.x, py = x[o + V] - b.y, qx = x[o + 3] - b.x, qy = x[o + 3 + V] - b.y;
       // the nodes are kept outside the bar by the node contacts; clamp the remainder
       const dP = Math.max(Math.hypot(px, py), R * (1 + 1e-9)), dQ = Math.max(Math.hypot(qx, qy), R * (1 + 1e-9));
       const aP = Math.atan2(py, px), aQ = Math.atan2(qy, qx);
@@ -428,10 +434,10 @@ export class Chain {
         const gP = aP + s * alP, gQ = aQ - s * alQ;
         const ax = -s * Math.sin(gP), ay = s * Math.cos(gP);
         const bx = -s * Math.sin(gQ), by = s * Math.cos(gQ);
-        const Lxy = tP + tQ + R * th, dz = x[o + 5] - x[o + 2], L = Math.hypot(Lxy, dz);
+        const Lxy = tP + tQ + R * th, dz = x[o + 3 + A] - x[o + A], L = Math.hypot(Lxy, dz);
         const f = Lxy / L;
-        nrm[o] = ax * f; nrm[o + 1] = ay * f; nrm[o + 2] = dz / L;
-        nrmB[o] = bx * f; nrmB[o + 1] = by * f; nrmB[o + 2] = dz / L;
+        nrm[o] = ax * f; nrm[o + V] = ay * f; nrm[o + A] = dz / L;
+        nrmB[o] = bx * f; nrmB[o + V] = by * f; nrmB[o + A] = dz / L;
         this.wrapAng[k] = th;
         return L;
       }
@@ -460,17 +466,17 @@ export class Chain {
       }
       const o = 3 * k;
       for (let j = 0; j < this.bars.length; j++) {
-        const b = this.bars[j], R = b.r + this.radius;
-        const zm = 0.5 * (x[o + 2] + x[o + 5]);
+        const b = this.bars[j], R = b.r + this.radius, [V, A] = barAxes(b);
+        const zm = 0.5 * (x[o + A] + x[o + 3 + A]);
         if (zm < b.z0 || zm > b.z1) continue;
-        // chord now: closest point to the axis (xy)
-        const ax = x[o] - b.x, ay = x[o + 1] - b.y, ex = x[o + 3] - x[o], ey = x[o + 4] - x[o + 1];
+        // chord now: closest point to the axis (in the bar's plane)
+        const ax = x[o] - b.x, ay = x[o + V] - b.y, ex = x[o + 3] - x[o], ey = x[o + 3 + V] - x[o + V];
         const ee = ex * ex + ey * ey;
         if (ee < 1e-18) continue;
         const t = -(ax * ex + ay * ey) / ee;
         if (t <= 0 || t >= 1) continue;
         const crossNow = ex * -ay - ey * -ax;   // (Q - P) x (O - P), z
-        const ox = p[o] - b.x, oy = p[o + 1] - b.y, fx = p[o + 3] - p[o], fy = p[o + 4] - p[o + 1];
+        const ox = p[o] - b.x, oy = p[o + V] - b.y, fx = p[o + 3] - p[o], fy = p[o + 3 + V] - p[o + V];
         const crossOld = fx * -oy - fy * -ox;
         const dist = Math.abs(crossNow) / Math.sqrt(ee);
         if (dist >= R && crossNow * crossOld >= 0) continue;
@@ -728,10 +734,13 @@ export class Chain {
       if (!this.broken[i - 1] && !this.broken[i]) {
         const ax = nrmB[o - 3], ay = nrmB[o - 2], az = nrmB[o - 1], bx = nrm[o], by = nrm[o + 1], bz = nrm[o + 2];
         for (let j = 0; j < this.bars.length; j++) {   // the corner of a node resting on a bar
-          const b = this.bars[j];
-          if (b.mu <= 0 || x[o + 2] < b.z0 || x[o + 2] > b.z1) continue;
-          if (Math.hypot(x[o] - b.x, x[o + 1] - b.y) > b.r + nodeR[i] + 0.2 * this.radius) continue;
-          mphi += b.mu * Math.atan2(Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx), ax * bx + ay * by + az * bz);
+          const b = this.bars[j], [V, A] = barAxes(b);
+          if (b.mu <= 0 || x[o + A] < b.z0 || x[o + A] > b.z1) continue;
+          if (Math.hypot(x[o] - b.x, x[o + V] - b.y) > b.r + nodeR[i] + 0.2 * this.radius) continue;
+          // the turn round the bar's axis only: a bend along it (a coil sagging down a pole)
+          // does not press the rope on the bar (it counted 645 deg for a 525 deg steel coil)
+          const [a1, b1] = V === 1 ? [ay, by] : [az, bz];
+          mphi += b.mu * Math.abs(Math.atan2(ax * b1 - a1 * bx, ax * bx + a1 * b1));
           cBar[i] = j;
           break;
         }
@@ -778,9 +787,10 @@ export class Chain {
     const { x, nrm, nrmB, tT } = this, o = 3 * i, j = this.cBar[i];
     let tx: number, ty: number, tz: number, tl: number;
     if (j >= 0) {
-      const b = this.bars[j];
-      tx = -(x[o + 1] - b.y); ty = x[o] - b.x; tz = 0;
-      tl = Math.hypot(tx, ty);
+      const b = this.bars[j], t3 = [0, 0, 0], [V] = barAxes(b);
+      t3[0] = -(x[o + V] - b.y); t3[V] = x[o] - b.x;   // round the bar's axis
+      [tx, ty, tz] = t3;
+      tl = Math.hypot(tx, ty, tz);
     } else {
       tx = nrmB[o - 3] + nrm[o]; ty = nrmB[o - 2] + nrm[o + 1]; tz = nrmB[o - 1] + nrm[o + 2];
       tl = Math.hypot(tx, ty, tz);
@@ -837,13 +847,16 @@ export class Chain {
         if (px > 0 && py > 0 && pz > 0) this.pushOut(o, rx, ry, rz, px, py, pz, mu);
       }
       for (const b of this.bars) {
-        if (x[o + 2] < b.z0 || x[o + 2] > b.z1) continue;
-        const dx = x[o] - b.x, dy = x[o + 1] - bo - b.y, d = Math.hypot(dx, dy) || 1e-9;
+        // in the bar's frame; a block hangs bo under its node (in y: across a bar, along a pole)
+        const [V, A] = barAxes(b);
+        const za = x[o + A] - (A === 1 ? bo : 0);
+        if (za < b.z0 || za > b.z1) continue;
+        const dx = x[o] - b.x, dy = x[o + V] - (V === 1 ? bo : 0) - b.y, d = Math.hypot(dx, dy) || 1e-9;
         const pb = b.r + nodeR[i] - d;
         if (pb <= 0) continue;
         const nx = dx / d, ny = dy / d;
-        x[o] += nx * pb; x[o + 1] += ny * pb;
-        this.friction(o, nx, ny, 0, pb, b.mu);
+        x[o] += nx * pb; x[o + V] += ny * pb;
+        if (V === 1) this.friction(o, nx, ny, 0, pb, b.mu); else this.friction(o, nx, 0, ny, pb, b.mu);
       }
     }
   }
@@ -927,10 +940,10 @@ export class Chain {
       if (this.wrapSide[k] !== 0 && this.wrapAng[k] > 0) { barAt[k] = this.wrapBar[k]; continue; }
       const oi = 3 * k, oj = oi + 3;
       for (let j = 0; j < this.bars.length; j++) {
-        const b = this.bars[j];
-        const zm = 0.5 * (x[oi + 2] + x[oj + 2]);
+        const b = this.bars[j], [V, A] = barAxes(b);
+        const zm = 0.5 * (x[oi + A] + x[oj + A]);
         if (zm < b.z0 || zm > b.z1) continue;
-        const ax = x[oi] - b.x, ay = x[oi + 1] - b.y, ex = x[oj] - x[oi], ey = x[oj + 1] - x[oi + 1];
+        const ax = x[oi] - b.x, ay = x[oi + V] - b.y, ex = x[oj] - x[oi], ey = x[oj + V] - x[oi + V];
         const ee = ex * ex + ey * ey;
         const t = ee > 1e-18 ? Math.min(1, Math.max(0, -(ax * ex + ay * ey) / ee)) : 0;
         if (Math.hypot(ax + t * ex, ay + t * ey) < b.r + 1.5 * this.radius) { barAt[k] = j; break; }

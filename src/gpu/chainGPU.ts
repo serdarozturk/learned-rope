@@ -70,7 +70,7 @@ const NIN = ${NIN}u;
 
 struct Node { x: vec4f, v: vec4f, q: vec4f }   // q: mass, effective mass, contact radius, pinned
 struct Rope {
-  frame: u32, held: i32, tx: f32, ty: f32, tz: f32, S: u32, h: f32, pad0: u32,   // from the CPU
+  frame: u32, held: i32, tx: f32, ty: f32, tz: f32, S: u32, h: f32, boxI: i32,   // from the CPU
   time: f32, s: u32, lastFrame: u32, peak: f32, hx: f32, hy: f32, hz: f32, brokeAt: i32,
   sx: f32, sy: f32, sz: f32, pad1: u32,   // from the CPU: hand position at the frame start
   nOb: u32, pad2: u32, pad3: u32, pad4: u32,   // from the CPU, every frame: other ropes' boxes
@@ -132,8 +132,13 @@ fn qOf(i: u32) -> f32 { return select(sQ[i], 1.0, sQ[i] == 0.0); }
 fn wrapPi(a: f32) -> f32 { return a - 6.2831853 * round(a / 6.2831853); }
 fn barC(b: u32) -> vec2f { let o = ${C.bars}u + 8u * b; return vec2f(C(o), C(o + 1u)); }
 fn barRc(b: u32) -> f32 { return C(${C.bars}u + 8u * b + 2u) + 0.5 * C(${C.diam}u); }   // rope-centre radius
+// the bar's frame (Chain.barAxes): a bar along z works in xy, a vertical pole in xz along y
+fn barV(b: u32) -> bool { return C(${C.bars}u + 8u * b + 6u) > 0.5; }
+fn inP(p: vec3f, b: u32) -> vec2f { return select(p.xy, p.xz, barV(b)); }   // in-plane part
+fn axP(p: vec3f, b: u32) -> f32 { return select(p.z, p.y, barV(b)); }       // axial part
+fn fromP(u: vec2f, a: f32, b: u32) -> vec3f { return select(vec3f(u.x, u.y, a), vec3f(u.x, a, u.y), barV(b)); }
 // node i relative to the axis of bar b (differences first: float32 keeps the displacement)
-fn relBar(i: u32, b: u32) -> vec2f { return (gp(i).xy - barC(b)) + gd(i).xy; }
+fn relBar(i: u32, b: u32) -> vec2f { return (inP(gp(i), b) - barC(b)) + inP(gd(i), b); }
 // slip direction of node i (Chain.slipDir): on a bar its surface tangent, else the rope's
 // direction, towards the higher indices; zero where it has none and (all = false) at nodes not
 // stuck. Only for 1 <= i <= N - 2 when all.
@@ -141,7 +146,7 @@ fn slipT(i: u32, all: bool) -> vec3f {
   if (!all && sQ[i] != 0.0) { return vec3f(0.0); }
   var tg = vec3f(0.0);
   let j = i32(sTb[i]);
-  if (j >= 0) { let rel = relBar(i, u32(j)); tg = vec3f(-rel.y, rel.x, 0.0); }
+  if (j >= 0) { let rel = relBar(i, u32(j)); tg = fromP(vec2f(-rel.y, rel.x), 0.0, u32(j)); }
   else { tg = gnB(i - 1u) + gn(i); if (length(tg) < 1e-6) { return vec3f(0.0); } }
   let tl = length(tg);
   if (tl < 1e-12) { return vec3f(0.0); }
@@ -167,10 +172,10 @@ fn geom(t: u32, s: f32, b: u32, ph0: f32) -> vec2f {
       let tP = sqrt(max(dP * dP - R * R, 0.0)); let tQ = sqrt(max(dQ * dQ - R * R, 0.0));
       let gP = aP + s * alP; let gQ = aQ - s * alQ;
       let lxy = tP + tQ + R * th;
-      let dz = (gp(t + 1u).z - gp(t).z) + (gd(t + 1u).z - gd(t).z);
+      let dz = axP(gp(t + 1u) - gp(t), b) + axP(gd(t + 1u) - gd(t), b);
       let L = sqrt(lxy * lxy + dz * dz); let f = lxy / L;
-      putn(t, vec3f(-s * sin(gP) * f, s * cos(gP) * f, dz / L));
-      putnB(t, vec3f(-s * sin(gQ) * f, s * cos(gQ) * f, dz / L));
+      putn(t, fromP(vec2f(-s * sin(gP) * f, s * cos(gP) * f), dz / L, b));
+      putnB(t, fromP(vec2f(-s * sin(gQ) * f, s * cos(gQ) * f), dz / L, b));
       return vec2f(L, th);
     }
   }
@@ -367,7 +372,10 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       else { me = max(mass, me + (tgt - me) * (1.0 - exp(-h / C(${C.massRelax}u)))); }
       q.y = me; w = 1.0 / me;
     }
-    if (q.z > 0.505 * C(${C.diam}u)) {   // a weight's box (Chain.boxNode)
+    // a weight's box: the node Chain.boxNode names (the CPU sets it). A rule on the node's radius
+    // here picked any of several weights (the capstan test hangs one on each end), whichever
+    // thread wrote last: the box, its contacts and its lift came from either end at random
+    if (i32(t) == ropes[r].boxI) {
       wBoxI = i32(t);
       // below its resting height (it grows with the weight): lifted there without a velocity
       // (Chain.startContacts)
@@ -434,17 +442,18 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       wPhi = rawPhi(t, wSide, wBar, wPhi);
       if (geom(t, wSide, wBar, wPhi).y <= 0.0) { wSide = 0.0; }
     } else {
-      let e = segVec(t).xy; let ee = dot(e, e);
-      let e0 = (gp(t + 1u) - gp(t)).xy;
-      let zm = gp(t).z + gd(t).z + 0.5 * segVec(t).z;
-      for (var b = 0u; b < nBars && ee > 1e-18; b++) {
+      for (var b = 0u; b < nBars; b++) {
         let o = ${C.bars}u + 8u * b;
+        let e = inP(segVec(t), b); let ee = dot(e, e);
+        if (ee <= 1e-18) { continue; }
+        let e0 = inP(gp(t + 1u) - gp(t), b);
+        let zm = axP(gp(t), b) + axP(gd(t), b) + 0.5 * axP(segVec(t), b);
         if (zm < C(o + 3u) || zm > C(o + 4u)) { continue; }
         let a = relBar(t, b);
         let u = -dot(a, e) / ee;
         if (u <= 0.0 || u >= 1.0) { continue; }
         let crossNow = e.x * -a.y - e.y * -a.x;
-        let a0 = gp(t).xy - barC(b);
+        let a0 = inP(gp(t), b) - barC(b);
         let crossOld = e0.x * -a0.y - e0.y * -a0.x;
         if (abs(crossNow) / sqrt(ee) >= barRc(b) && crossNow * crossOld >= 0.0) { continue; }
         let side = select(crossNow, crossOld, crossOld != 0.0);
@@ -474,9 +483,11 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       let xi = gp(t) + gd(t);
       for (var bi = 0u; bi < nBars; bi++) {   // the corner of a node resting on a bar
         let o = ${C.bars}u + 8u * bi;
-        if (C(o + 5u) <= 0.0 || xi.z < C(o + 3u) || xi.z > C(o + 4u)) { continue; }
-        if (length(xi.xy - vec2f(C(o), C(o + 1u))) > C(o + 2u) + q.z + 0.1 * C(${C.diam}u)) { continue; }
-        mphi += C(o + 5u) * atan2(length(cross(a, b)), dot(a, b));
+        if (C(o + 5u) <= 0.0 || axP(xi, bi) < C(o + 3u) || axP(xi, bi) > C(o + 4u)) { continue; }
+        if (length(inP(xi, bi) - vec2f(C(o), C(o + 1u))) > C(o + 2u) + q.z + 0.1 * C(${C.diam}u)) { continue; }
+        // the turn round the bar's axis only (Chain.contacts)
+        let ai = inP(a, bi); let bb = inP(b, bi);
+        mphi += C(o + 5u) * abs(atan2(ai.x * bb.y - ai.y * bb.x, dot(ai, bb)));
         sTb[t] = f32(bi);
         break;
       }
@@ -534,13 +545,14 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       if (pen > 0.0) { dd.y += pen; dd = friction(dd, vec3f(0.0, 1.0, 0.0), pen, C(${C.groundMu}u)); }
       for (var b = 0u; b < nBars; b++) {
         let o = ${C.bars}u + 8u * b;
-        let xi = pi + dd;
-        if (xi.z < C(o + 3u) || xi.z > C(o + 4u)) { continue; }
-        let dxy = vec2f(xi.x - C(o), xi.y - bo - C(o + 1u));
+        // in the bar's frame; a block hangs bo under its node (in y: across a bar, along a pole)
+        let xi = pi + dd - vec3f(0.0, bo, 0.0);
+        if (axP(xi, b) < C(o + 3u) || axP(xi, b) > C(o + 4u)) { continue; }
+        let dxy = inP(xi, b) - vec2f(C(o), C(o + 1u));
         let d = max(length(dxy), 1e-9);
         let pb = C(o + 2u) + nr - d;
         if (pb <= 0.0) { continue; }
-        let nn = vec3f(dxy / d, 0.0);
+        let nn = fromP(dxy / d, 0.0, b);
         dd += nn * pb;
         dd = friction(dd, nn, pb, C(o + 5u));
       }
@@ -758,15 +770,15 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       var ba = -1;
       if (sbrk[t] < 0.5 && wSide != 0.0 && sArc[t] > 0.0) { ba = i32(wBar); }
       else if (sbrk[t] < 0.5) {
-        let pi = gp(t) + gd(t); let e = segVec(t);
-        let ee = dot(e.xy, e.xy);
+        let pi = gp(t) + gd(t); let e3 = segVec(t);
         for (var b = 0u; b < nBars; b++) {
           let o = ${C.bars}u + 8u * b;
-          let zm = pi.z + 0.5 * e.z;
+          let e = inP(e3, b); let ee = dot(e, e);
+          let zm = axP(pi, b) + 0.5 * axP(e3, b);
           if (zm < C(o + 3u) || zm > C(o + 4u)) { continue; }
-          let a = pi.xy - vec2f(C(o), C(o + 1u));
-          let u = select(0.0, clamp(-dot(a, e.xy) / ee, 0.0, 1.0), ee > 1e-18);
-          if (length(a + u * e.xy) < C(o + 2u) + 0.75 * C(${C.diam}u)) { ba = i32(b); break; }
+          let a = inP(pi, b) - vec2f(C(o), C(o + 1u));
+          let u = select(0.0, clamp(-dot(a, e) / ee, 0.0, 1.0), ee > 1e-18);
+          if (length(a + u * e) < C(o + 2u) + 0.75 * C(${C.diam}u)) { ba = i32(b); break; }
         }
       }
       sBar[t] = ba;
@@ -982,7 +994,7 @@ export class ChainGPU {
     st.values.forEach((v, i) => { c[C.setExp + i] = v; });
     if (cpu.bars.length > 8) throw new Error('chainGPU: at most 8 bars');
     c[C.nBars] = cpu.bars.length;
-    cpu.bars.forEach((b, i) => { c.set([b.x, b.y, b.r, b.z0, b.z1, b.mu], C.bars + 8 * i); });
+    cpu.bars.forEach((b, i) => { c.set([b.x, b.y, b.r, b.z0, b.z1, b.mu, b.vertical ? 1 : 0], C.bars + 8 * i); });
     c[C.diam] = mat.diameter; c[C.weibullM] = mat.weibullM;
     if (mat.bendEff) {
       if (mat.bendEff.length !== BEND_N) throw new Error(`chainGPU: bendEff needs ${BEND_N} values`);
@@ -1039,7 +1051,7 @@ export class ChainGPU {
     device.queue.writeBuffer(this.bufs.cst, 0, c);
     this.ropeCtrl = new ArrayBuffer(R * ROPE_WORDS * 4);
     const ri = new Int32Array(this.ropeCtrl);
-    for (let r = 0; r < R; r++) ri[r * ROPE_WORDS + 1] = -1;   // nobody holds the rope
+    for (let r = 0; r < R; r++) { ri[r * ROPE_WORDS + 1] = -1; ri[r * ROPE_WORDS + 7] = cpu.boxNode; }   // nobody holds the rope; the box
     device.queue.writeBuffer(this.bufs.ropes, 0, this.ropeCtrl);
 
     const mod = (code: string) => {
@@ -1088,6 +1100,12 @@ export class ChainGPU {
   setNode(i: number, mass: number, radius: number, pinned: boolean) {
     const q = new Float32Array([mass, mass, radius, pinned ? 1 : 0]);
     for (let r = 0; r < this.ropes; r++) this.device.queue.writeBuffer(this.bufs.nodes, ((r * this.nodes + i) * NODE_FLOATS + 8) * 4, q);
+  }
+
+  /** The node a weight's box hangs on in every rope (Chain.boxNode, -1: none), from the next step. */
+  setBox(i: number) {
+    const ri = new Int32Array(this.ropeCtrl);
+    for (let r = 0; r < this.ropes; r++) ri[r * ROPE_WORDS + 7] = i;
   }
 
   /** Puts the nodes of every rope at x (3 per node), at rest, and starts the rope peaks again;
