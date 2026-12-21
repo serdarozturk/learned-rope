@@ -540,6 +540,32 @@ loss 21 / 17 / 17 % from the internal dissipation, 30 / 22 / 22 % from the loop 
 - For the dataset: use the shock cord up to ~170 % strain; leave out lock-up and break until
   the two load readings agree.
 
+### Shock cord past sheath lock, iterations with float64 (2026-12-21)
+
+`scripts/shockcord_converge.py`: 8 mm, 0.25 m, one 4-iteration pull to 120 %, then 4 / 8 / 16 / 32
+iterations from that state. Loads are means over a ±1.2 % strain window, clamp / five sections, N.
+The 32-iteration pull was still running (183 %, nothing broken) when this was written.
+
+| Iterations | 160 % | 170 % | 175 % | 180 % | 182 % | First break at | First breaks, mm from the protected end |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 4 | 79 / 77 | 94 / 89 | 148 / 144 | 313 / 235 | 414 / 277 | 215 % | 34-72 (free length) |
+| 8 | 78 / 77 | 94 / 88 | 148 / 145 | 314 / 248 | 416 / 299 | 187 % | 0-2 |
+| 16 | 78 / 76 | 96 / 88 | 147 / 147 | 289 / 272 | 411 / 321 | 185 % | 1-2 |
+| 32 | 78 / 76 | 97 / 88 | 149 / 147 | 308 / 266 | - | - | - |
+
+- **Converged at 4 iterations up to 175 %**: all four runs within ~3 %. The usable range is 175 %,
+  not 140 %.
+- **Past 175 % the clamp-section gap is (at least partly) convergence.** At 182 % the sections read
+  33 / 28 / 22 % under the clamp at 4 / 8 / 16 iterations. A static rope carries one load.
+- **The break is not measured.** At 8 and 16 iterations the first 12 fibers all break within
+  ~4 mm of the edge of the protected ends (`grip_len` 3 cm): the test's termination fails, not the
+  cord. That the two agree (185-187 %, clamp peaks 1.03 / 1.00 kN, near Robline's 1.11) says
+  nothing about the free length. The clamp peaks are also single-frame spikes: the sections peak
+  at 0.45 / 0.53 kN. At 4 iterations it breaks in the free length, but there the lock-up is not
+  converged.
+- To measure it: a longer specimen with longer protected ends, so that the strain raised by the
+  clamp has died out where fibers may break. Not run yet.
+
 ### Several bars: same-direction and reverse bends (2026-12-16)
 
 `rope_sim/pins.py`, `scripts/multibar.py`: any number of fixed pins along a planar path of
@@ -1671,7 +1697,9 @@ instead of breaking.
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
    the sheath locks, clamp and section loads disagree after that and the break load is
    30-100 % above Robline; usable below that (sections "Shock cord closed with a known gap"
-   and "Training data").
+   and "Training data"). 2026-12-21: the reference is converged to 175 % at 4 iterations, the
+   dataset stops at 140 %; the break at 8 and 16 iterations is a failure at the test's
+   termination ("Shock cord past sheath lock, iterations with float64").
 2. Steel bend curve: too strong at D/d 1, dip at D/d 4 (5-seed sweep above). Needs 1x7
    strand data at small D/d, or a study of the wrap-to-lay ratio.
 3. Polyester core/cover load split (~80/20 in the model) not validated; it decides what a

@@ -20,7 +20,8 @@ import numpy as np
 import warp as wp
 
 from rope_sim.products import shockcord
-from rope_sim.tensile import run_tensile
+from rope_sim.solver import SimConfig
+from rope_sim.tensile import QS_CFG, run_tensile
 
 ROOT = Path(__file__).resolve().parents[2]
 DIR = ROOT / "ml" / "data" / "shockcord_converge"
@@ -28,6 +29,7 @@ LENGTH, D_MM, WARM_STRAIN = 0.25, 8, 1.2
 # Robline break for 8 mm (notes "Shock cord past sheath lock")
 ROBLINE_KN = 1.11
 PROBE = (1.4, 1.6, 1.8, 2.0, 2.2)
+WINDOWS = (1.6, 1.7, 1.75, 1.8, 1.82)
 
 
 def warm():
@@ -65,7 +67,29 @@ def report():
                         if str(p) in r["probes"] else "-" for p in PROBE)
         print(f"| {r['iterations']} | {r['peak_sections_kN']:.2f} | {r['peak_clamp_kN']:.2f} | "
               f"{r['strain_at_peak']:.2f} | {pr} |")
-    print(f"Robline 8 mm break: {ROBLINE_KN} kN")
+    print(f"Robline 8 mm break: {ROBLINE_KN} kN\n")
+    # Where it broke: a break at the edge of the protected ends is the test's termination, not
+    # the cord. And the two load readings (a static rope carries one load), averaged over a
+    # strain window, since the clamp reading of single frames is noisy past lock.
+    print("| iterations | strain at first break | first breaks, mm from the protected end | "
+          + " | ".join(f"clamp / sections N at {p}" for p in WINDOWS) + " |")
+    for p in sorted(DIR.glob("it*.npz"), key=lambda p: int(p.stem[2:]) if p.stem[2:].isdigit() else -1):
+        if not p.stem[2:].isdigit():
+            continue
+        z = np.load(p)
+        zr = 0.5 * (z["sim__x_rest"][z["sim__p0"], 2] + z["sim__x_rest"][z["sim__p1"], 2])
+        dist = np.minimum(zr, LENGTH - zr) - SimConfig.clamp_len - QS_CFG["grip_len"]
+        b = np.where(z["sim__broken"] != 0)[0]
+        b = b[np.argsort(z["sim__break_time"][b])][:6]
+        s, nb = z["rec__strain"], z["rec__n_broken"]
+        first = f"{s[np.argmax(nb > 0)]:.2f}" if len(b) else f"none by {s[-1]:.2f}"
+        cells = []
+        for q in WINDOWS:
+            w = np.abs(s - q) < 0.012
+            cells.append(f"{z['rec__force'][w].mean():.0f} / {z['rec__section_force_avg'][w].mean():.0f}"
+                         if s[-1] > q + 0.012 else "-")
+        print(f"| {p.stem[2:]} | {first} | {', '.join(f'{1e3 * d:.0f}' for d in dist[b]) or '-'} | "
+              + " | ".join(cells) + " |")
 
 
 def main():
