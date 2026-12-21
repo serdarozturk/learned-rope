@@ -1624,6 +1624,17 @@ substep (0.7 ms) with the hand at 0.6 kN. The break rule (3 substeps) never coun
 the peak shown (Chain.peak, the GPU rope peak) now takes min(this substep, the last) as well.
 Steel at 1.25 turns still holds 25 kN for two substeps (item 18).
 
+**Held in the middle and wound close round the pole, a rope broke at MN** (demo; scripted with
+tools/pole_scene.ts PS_GRAB=40, the hand 6 cm or less from the axis: polyester 1-2 turns and
+steel 2 turns broke at 0.2-10 MN). A segment buckled to 0.3 mm next to the pole: its two nodes
+nearly coincide, so the start-of-wrap test saw its chord "cross" the axis, and the sense from the
+old chord gave an angle of 2 pi - 0.005 between them, a wrap of almost a full turn (10.8 x the
+segment's length). The solver then pulled the nodes apart round the pole. A chord that sweeps over
+the axis within a substep starts a wrap of at most a little over half a turn, so a start beyond
+1.5 pi is now no wrap (CPU and GPU). Afterwards no break in 24 middle-grab runs (four ropes, 1.5 /
+2.5 turns, grab at nodes 20 / 40 / 60, hand 5.5 cm from the axis) or in 14 more at 4 and 6 cm;
+the demo (GPU) held as well.
+
 The demo's pole panel measures the turn from the chords seen from above (the GPU chain does not
 read the wrap state back; it showed 0.4 turns for a coil of 1.2), as tools/pole_scene.ts does.
 

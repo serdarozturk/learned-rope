@@ -1,4 +1,4 @@
-﻿// The demo's pole scene on the CPU chain: a 3 m rope on the ground, tied to a stake; the hand
+// The demo's pole scene on the CPU chain: a 3 m rope on the ground, tied to a stake; the hand
 // (8 m/s at most) takes its free end, carries it round the pole at radius RH for TURNS turns at
 // 0.5 m height, then pulls it away from the pole. Prints, every 0.25 s, the largest tension (and
 // its segment), the peak, the turn on the pole and the tensions on its two sides, and the hand
@@ -8,7 +8,8 @@
 //   on the free end, default none), PS_HAND (hand speed, m/s), PS_MU (pole friction), PS_T1
 //   (grab time, s; default 1.5), PS_RELEASE (let go this many s after the pull starts),
 //   PS_DUMP=t,... (every segment's tension at these times; w wrapped, s stuck, l sliding),
-//   PS_SEED (the segments' strength draw)
+//   PS_SEED (the segments' strength draw), PS_GRAB (the node the hand takes; default the end),
+//   PS_WRAP=i0,i1 (with PS_TRACE: nodes i0..i1 round the pole and their segments' wrap state)
 import { readFile } from 'node:fs/promises';
 import { type Bar, Chain } from '../demo/rope/chain';
 import { loadLearnedMaterials } from '../demo/rope/learned';
@@ -25,6 +26,7 @@ const KG = Number(process.env.PS_KG ?? 0), HAND_SPEED = Number(process.env.PS_HA
 const SEED = Number(process.env.PS_SEED ?? 1);
 const RELEASE = process.env.PS_RELEASE ? Number(process.env.PS_RELEASE) : -1;   // s after the pull starts
 const N = 81, LEN = 3.0, h = 1 / 60, HY = 0.5, STAKE = [-1.0, 0.25];
+const GRAB = Number(process.env.PS_GRAB ?? N - 1);   // the node the hand takes
 const POLE: Bar = { x: 0, y: 0, r: 0.05, z0: 0, z1: 1.2, mu: Number(process.env.PS_MU ?? 0.25), vertical: true };
 
 for (const mat of learned.filter((m) => m.key.includes(only))) {
@@ -55,7 +57,7 @@ for (const mat of learned.filter((m) => m.key.includes(only))) {
       c.release();
     }
     if (KG > 0 && kg < KG) { kg = Math.min(KG, kg + Math.max(5, KG) * h * 0.5); c.hang(N - 1, kg); }
-    if (t >= T1 && t < T2 && c.held < 0) { c.grab(N - 1); x0 = c.x[3 * (N - 1)]; z0 = c.x[3 * (N - 1) + 2]; mouse = [...c.heldTarget]; }
+    if (t >= T1 && t < T2 && c.held < 0) { c.grab(GRAB); x0 = c.x[3 * GRAB]; z0 = c.x[3 * GRAB + 2]; mouse = [...c.heldTarget]; }
     if (c.held >= 0 && (RELEASE < 0 || t < T2 + RELEASE)) {
       if (t < T2) {
         const u = Math.min((t - T1) / (T2 - T1 - 1), 1), tt = t - T1;
@@ -75,6 +77,15 @@ for (const mat of learned.filter((m) => m.key.includes(only))) {
     if (process.env.PS_DUMP && process.env.PS_DUMP.split(',').some((d) => Math.abs(Number(d) - t) < h / 2)) {
       const cc = c as any;
       console.log(`  DUMP t ${t.toFixed(2)} T: ${Array.from(c.tension as Float64Array).map((T, k) => `${k}:${T.toFixed(0)}${cc.wrapSide[k] ? 'w' : ''}${cc.cState[k] === 2 ? 's' : cc.cState[k] ? 'l' : ''}`).join(' ')}`);
+    }
+    if (process.env.PS_WRAP && trace && t >= trace[0] && t <= trace[1]) {
+      const cc = c as any, [i0, i1] = process.env.PS_WRAP.split(',').map(Number), parts: string[] = [];
+      for (let i = i0; i <= i1; i++) {
+        const o = 3 * i;
+        parts.push(`${i}: r ${Math.hypot(c.x[o], c.x[o + 2]).toFixed(4)} a ${Math.atan2(c.x[o + 2], c.x[o]).toFixed(2)} y ${c.x[o + 1].toFixed(3)}` +
+          (i < i1 ? ` | s${i} w ${cc.wrapSide[i]} phi ${cc.wrapPhi[i].toFixed(2)} th ${cc.wrapAng[i].toFixed(2)} L ${(c.segLen[i] / c.L0[i]).toFixed(3)}` : ''));
+      }
+      console.log(`  W t ${t.toFixed(3)} held ${c.held} ${parts.join(' || ')}`);
     }
     if (trace && t >= trace[0] && t <= trace[1]) {
       let T = 0, k0 = 0;

@@ -486,6 +486,11 @@ export class Chain {
         this.wrapPhi[k] = 0;
         const phi0 = this.rawPhi(k);
         this.wrapPhi[k] = phi0 - 2 * Math.PI * Math.floor(phi0 / (2 * Math.PI));
+        // A chord that sweeps over the axis starts a wrap of at most a little over half a turn.
+        // Near a full turn means the nodes almost coincide (a segment buckled to 0.3 mm next to
+        // a pole "crossed" it): that wrap read 10x the segment's length, the solver pulled its
+        // nodes apart round the pole and a steel rope held in the middle broke at MN.
+        if (this.wrapPhi[k] > 1.5 * Math.PI) { wrapSide[k] = 0; continue; }
         this.geom(k);
         if (this.wrapAng[k] <= 0) wrapSide[k] = 0; else break;
       }

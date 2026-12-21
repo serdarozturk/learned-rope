@@ -461,6 +461,8 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
         wSide = select(1.0, -1.0, side < 0.0); wBar = b;
         let ph = rawPhi(t, wSide, b, 0.0);
         wPhi = ph - 6.2831853 * floor(ph / 6.2831853);
+        // near a full turn: the nodes almost coincide, no wrap (Chain.wraps)
+        if (wPhi > 4.712389) { wSide = 0.0; continue; }
         if (geom(t, wSide, b, wPhi).y <= 0.0) { wSide = 0.0; } else { break; }
       }
     }
