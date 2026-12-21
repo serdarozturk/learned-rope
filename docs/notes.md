@@ -544,19 +544,20 @@ loss 21 / 17 / 17 % from the internal dissipation, 30 / 22 / 22 % from the loop 
 
 `scripts/shockcord_converge.py`: 8 mm, 0.25 m, one 4-iteration pull to 120 %, then 4 / 8 / 16 / 32
 iterations from that state. Loads are means over a ±1.2 % strain window, clamp / five sections, N.
-The 32-iteration pull was still running (183 %, nothing broken) when this was written.
+The 32-iteration pull was stopped at 185 % (nothing broken yet): its break would most likely be at
+the termination too, see below. Its checkpoint is kept.
 
 | Iterations | 160 % | 170 % | 175 % | 180 % | 182 % | First break at | First breaks, mm from the protected end |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 4 | 79 / 77 | 94 / 89 | 148 / 144 | 313 / 235 | 414 / 277 | 215 % | 34-72 (free length) |
 | 8 | 78 / 77 | 94 / 88 | 148 / 145 | 314 / 248 | 416 / 299 | 187 % | 0-2 |
 | 16 | 78 / 76 | 96 / 88 | 147 / 147 | 289 / 272 | 411 / 321 | 185 % | 1-2 |
-| 32 | 78 / 76 | 97 / 88 | 149 / 147 | 308 / 266 | - | - | - |
+| 32 | 78 / 76 | 97 / 88 | 149 / 147 | 308 / 266 | 375 / 325 | none by 185 % | - |
 
 - **Converged at 4 iterations up to 175 %**: all four runs within ~3 %. The usable range is 175 %,
   not 140 %.
 - **Past 175 % the clamp-section gap is (at least partly) convergence.** At 182 % the sections read
-  33 / 28 / 22 % under the clamp at 4 / 8 / 16 iterations. A static rope carries one load.
+  33 / 28 / 22 / 13 % under the clamp at 4 / 8 / 16 / 32 iterations. A static rope carries one load.
 - **The break is not measured.** At 8 and 16 iterations the first 12 fibers all break within
   ~4 mm of the edge of the protected ends (`grip_len` 3 cm): the test's termination fails, not the
   cord. That the two agree (185-187 %, clamp peaks 1.03 / 1.00 kN, near Robline's 1.11) says
