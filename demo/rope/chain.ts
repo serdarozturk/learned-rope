@@ -277,6 +277,15 @@ export class Chain {
     this.nodeR[i] = Math.max(this.radius, kg > 0 ? weightSide(kg) / 2 : 0);
     this.updateMasses();
   }
+  /** Puts the nodes at `points`, at rest (a weight lifted back for another drop). The segments
+   *  keep their loading history (set, last reversal, rate); the peak starts again. */
+  place(points: number[][]) {
+    for (let i = 0; i < this.n; i++) for (let a = 0; a < 3; a++) {
+      this.x[3 * i + a] = this.p[3 * i + a] = points[i][a];
+      this.v[3 * i + a] = 0;
+    }
+    this.peak = 0;
+  }
   grab(i: number) {
     this.held = i; this.heldTarget = [this.x[3 * i], this.x[3 * i + 1], this.x[3 * i + 2]];
     this.handFrom = [...this.heldTarget]; this.handF = 0;

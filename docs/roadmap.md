@@ -176,13 +176,19 @@ scale with the full fiber simulation.
 3. Phase 2b: validate each extension against published data (targets with sources in
    [literature.md](literature.md)).
 4. Phase 2c: decide the items in "Decisions" and generate the dataset
-   (homogenised to coarse segments, many seeds and parameters). Recorder, load programs
-   and case list done and tried on 28 cases (`ml/scripts/dataset.py`, notes.md); the full
-   set is next.
+   (homogenised to coarse segments, many seeds and parameters). Done: four ropes, the
+   full set plus near-break cycles (`ml/scripts/dataset.py`, notes.md).
 5. Phase 3: train the material model (PyTorch), export weights to the browser format.
+   Done: model v13, frozen 2026-12-19 (nylon v11, polyester v12, steel and shock cord v13);
+   remaining gaps are listed as known limits in notes.md ("Open items").
 6. Phase 4: WebGPU rod solver with the learned material; interactive scenarios
    (grab, drag, hang weights, throw at a pole, bungee, towing, cut fibers) and a
    side-by-side comparison with the classical model.
+   Done (2026-12-21): the chain on the GPU, the same as the CPU chain; grab and drag, hanging
+   weights, two posts, bars with friction and bend loss, the four-rope compare and drop scenes,
+   and the classic / learned scene with repeated drops. Still open: cut fibers in the chain,
+   throw at a pole (contact with bars in any direction), towing, and bungee (blocked by the
+   shock cord gap, open item 1).
 7. Phase 5 (later, after phase 4; added 2026-12-13): **nets and knotted structures** (e.g. a
    fishing net). The rope material model is reused for every mesh bar. New parts:
    - a learned knot model from fiber-level simulations of single knots and net joints

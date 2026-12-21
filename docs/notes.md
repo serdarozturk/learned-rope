@@ -1438,6 +1438,43 @@ weight and whether the rope held.
   the shock cord stretches until the weight reaches the floor (0.48 kN), past the ~140 % strain
   where the model's known gap starts (item 1); the panel says so. 60 fps, worst frame 23 ms.
 
+### Classic and learned side by side (2026-12-21)
+
+Scene "Klasik / öğrenilmiş (düşme)": the picked rope twice in the drop set-up, the classic
+rope-level law (`demo/rope/materials.ts`: a curve fitted to the same product, set a fixed
+fraction of the peak strain, no bending stiffness or rate) on the left, the learned one on the
+right. "Tekrar bırak" lifts the weights back to the start shape and drops them again with the
+history kept (`Chain.place`, `ChainGPU.place`; the GPU rope's peak restarts and a readback in
+flight is dropped); it works in the four-rope drop scene too. The table gives the peak of this
+drop, the earlier peaks and the rebound of the weight. `tools/redrop.ts` gives the same on the
+CPU chain with unbreakable segments (81 kg, 0.5 m on 1 m, 240 Hz, peaks of drops 1-4, kN):
+
+| rope | classic | learned |
+| --- | --- | --- |
+| nylon | 5.84, 7.39, 8.05, 8.35 | 5.88, 8.06, 9.21, 10.12 |
+| polyester | 7.87, 8.93, 9.27, 9.35 | 8.49, 10.19, 10.32, 10.37 |
+| steel | 21.4, 22.7, 23.9, 25.0 | 23.8, 30.4, 28.6, 27.9 |
+| shock cord | 2.47, then 2.05 | 0.47 (weight on the floor, item 1) |
+
+- The first catch is the same within ~1 % for nylon (both fitted to the same product); the
+  learned rope rebounds less (28 against 35 cm: the first loading loses more energy).
+- On later drops the learned rope stiffens more (nylon +72 % by the fourth drop, classic +43 %);
+  the classic law reloads on one straight line from the set. No measurement of repeated drops on
+  these products was found, so which rise is right is not checked; climbing ropes (UIAA multi
+  drop) show the impact force rising over successive drops.
+- Steel: before the drop the classic rope hangs as a 6 cm hairpin (no bending stiffness), the
+  learned one opens the loop to 25-35 cm (`loopshape` check, CPU, 0.8 s hold). The classic steel
+  rope keeps gaining set (1.2 to 4.5 % over four drops, elastic-plastic with a 3 % slope), the
+  learned one stays at ~0.6 %.
+- Shock cord: the classic law has a hand-made sheath lock past 150 % (it catches at 2.47 kN), the
+  learned one has the known gap past ~140 % (item 1). The panel says so.
+- In the demo (learned on the GPU, classic on the CPU): nylon 5.85 / 5.90 kN, rebound 35 / 28 cm,
+  as the tool; with the real strengths the classic nylon broke on the second drop at 7.20 kN,
+  the learned one on the third at 8.24 kN (the weakest of 80 segments: Weibull draws). At 81 kg
+  and 0.5 m polyester breaks on the first drop with both laws and steel is at its strength;
+  0.25 m or a lighter weight shows more drops. No console errors; the control row now wraps in
+  a narrow window (the button was off screen).
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while

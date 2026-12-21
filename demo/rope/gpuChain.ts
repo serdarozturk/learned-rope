@@ -80,12 +80,22 @@ export class GpuChain {
   }
   release() { this.cpu.release(); this.gpu.hold(-1); }
   ropeLength() { return this.cpu.ropeLength(); }
+  /** Puts the nodes at `points`, at rest, keeping the loading history (Chain.place). */
+  place(points: number[][]) {
+    this.cpu.place(points);
+    this.gpu.place(this.cpu.x);
+    this.peak = 0;
+    this.gen++;   // a readback in flight still has the old state
+  }
+  private gen = 0;
 
   step(dt: number) {
     this.gpu.step(dt);
     if (this.pending) return;
     this.pending = true;
+    const gen = this.gen;
     this.gpu.read().then((r) => {
+      if (gen !== this.gen) { this.pending = false; return; }
       this.cpu.x.set(r.x);
       this.cpu.tension.set(r.tension);
       this.cpu.bendFactor.set(r.bend);

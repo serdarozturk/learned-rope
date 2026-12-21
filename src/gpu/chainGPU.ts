@@ -993,6 +993,19 @@ export class ChainGPU {
     for (let r = 0; r < this.ropes; r++) this.device.queue.writeBuffer(this.bufs.nodes, ((r * this.nodes + i) * NODE_FLOATS + 8) * 4, q);
   }
 
+  /** Puts the nodes of every rope at x (3 per node), at rest, and starts the rope peaks again;
+   *  the segments keep their loading history (as Chain.place). */
+  place(x: ArrayLike<number>) {
+    const q = new Float32Array(8), zero = new Float32Array(1);
+    for (let r = 0; r < this.ropes; r++) {
+      for (let i = 0; i < this.nodes; i++) {
+        q[0] = x[3 * i]; q[1] = x[3 * i + 1]; q[2] = x[3 * i + 2];
+        this.device.queue.writeBuffer(this.bufs.nodes, (r * this.nodes + i) * NODE_FLOATS * 4, q);
+      }
+      this.device.queue.writeBuffer(this.bufs.ropes, (r * ROPE_WORDS + 11) * 4, zero);
+    }
+  }
+
   /** Advances all ropes by dt (this.substeps substeps): one submission. */
   step(dt: number) {
     const R = this.ropes, S = this.substeps, h = dt / S;
