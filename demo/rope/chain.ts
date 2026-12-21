@@ -286,6 +286,19 @@ export class Chain {
     }
     this.peak = 0;
   }
+  /** Cuts a share c of the fibres of segment k (load-weighted, see RopeMaterial.cutEff): its
+   *  strength drops to the cut section's break load. One segment is on average stronger than
+   *  the whole rope by (m)^(1/M) (weakest link), scaled back as for a bar, so the expected
+   *  break at the cut is cutEff(c) x MBL. The axial stiffness is left as it is (one segment of
+   *  the rope; at the cut the model gives 3-15 % less force at the same strain). */
+  cutSegment(k: number, c: number) {
+    const eff = this.mat.cutEff ? this.mat.cutEff(c) : 1;
+    const m = this.n - 1;
+    this.strength[k] *= eff * Math.pow(1 / m, 1 / this.mat.weibullM);
+    this.cutAt = k; this.cutFrac = c;
+    return eff;
+  }
+  cutAt = -1; cutFrac = 0;
   grab(i: number) {
     this.held = i; this.heldTarget = [this.x[3 * i], this.x[3 * i + 1], this.x[3 * i + 2]];
     this.handFrom = [...this.heldTarget]; this.handF = 0;

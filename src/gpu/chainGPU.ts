@@ -1006,6 +1006,12 @@ export class ChainGPU {
     }
   }
 
+  /** Strength (N) of segment k in every rope (a cut). */
+  setStrength(k: number, s: number) {
+    const q = new Float32Array([s]);
+    for (let r = 0; r < this.ropes; r++) this.device.queue.writeBuffer(this.bufs.segs, ((r * this.segments + k) * SEG_FLOATS + 16) * 4, q);
+  }
+
   /** Advances all ropes by dt (this.substeps substeps): one submission. */
   step(dt: number) {
     const R = this.ropes, S = this.substeps, h = dt / S;

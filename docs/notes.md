@@ -1475,6 +1475,36 @@ CPU chain with unbreakable segments (81 kg, 0.5 m on 1 m, 240 Hz, peaks of drops
   0.25 m or a lighter weight shows more drops. No console errors; the control row now wraps in
   a narrow window (the button was off screen).
 
+### Cut ropes in the chain (2026-12-21)
+
+Scene "Kesik ip (yük artar)": the picked rope twice on the beam, the right one cut in the middle
+(one segment, `Chain.cutSegment`), the weight raised from zero to 1.3 x MBL in 14 s until both
+break. The cuts offered are those of the fibre-level cut tests ("Cut tests at the QS speed"),
+by their load-weighted fraction c (`CUTS` in `demo/rope/materials.ts`). The shock cord has no
+cut cases and gets no cut.
+
+- **Break load of the cut section from the model** (`cutTable` in `demo/rope/learned.ts`): first
+  loading of a slab with cut = brk = near2 = near8 = near32 = c (the slab at the cut); it breaks
+  where the utilisation network's largest fibre utilisation reaches its value at the intact break
+  (where the force reaches the MBL). Model / fibre test: steel 1 / 2 / 3 outer wires 0.87 / 0.75 /
+  0.57 against 0.84 / 0.70 / 0.53; nylon three yarns of a strand 0.78 against 0.73, a whole strand
+  0.62 against 0.68, one yarn 0.93 against 1.03 (the test's cut yarn recovers within ~10 cm, so
+  the section is not the weakest place; the model says 0.93); polyester one / two cover strands
+  0.95 / 0.91 against 0.99 / 0.98, a core yarn 0.83 against 0.90 (the model's known 4-6 % at cuts,
+  caveat). So the model is within ~7 %, high for steel and low for polyester.
+- The classic laws take the uncut share of the fibres (1 - c); the scene says which rule is used.
+- **In the chain:** the cut segment's strength is multiplied by cutEff(c) and by the weakest-link
+  size factor (1 / m)^(1/M), as the bar loss: one segment is on average stronger than the rope.
+  Only the strength changes; the model gives the cut section 3-15 % less force at the same strain,
+  which on one segment of 80 does not show. `tools/cut_scene.ts` (CPU, 6 strength draws, the
+  demo's ramp): the cut rope breaks at the expected load within 1-4 %, at the cut in 5-6 of 6 (3
+  of 6 for one polyester cover strand, 0.95, where the rest of the rope competes); intact ropes at
+  0.965 MBL (0.73-1.13). Demo (GPU): steel two outer wires 17.47 kN at the cut (expected 17.29),
+  intact 22.29; polyester core yarn 7.56 (7.45), intact 8.67; classic nylon, a strand cut, 5.59
+  (5.55), intact 8.01.
+- The table is built on first use (bisection, ~0.1 s per rope): built at load it took the
+  learned materials from 2.7 s to 7.5 s.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while

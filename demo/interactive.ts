@@ -6,7 +6,7 @@ import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Chain, G, weightSide } from './rope/chain';
-import { MATERIALS, RopeMaterial, bendEfficiency } from './rope/materials';
+import { CUTS, MATERIALS, RopeMaterial, bendEfficiency } from './rope/materials';
 import { loadLearnedMaterials } from './rope/learned';
 import { GpuChain, initGpu } from './rope/gpuChain';
 import { RopeMesh, lookOf } from './rope/ropeMesh';
@@ -16,7 +16,7 @@ const N = 81;            // nodes
 const LENGTH = 2.0;      // m
 const BEAM_Y = 3.2;   // high enough that a heavy block on a stretched nylon rope stays off the ground
 
-type Scenario = 'hang' | 'span' | 'bar' | 'free' | 'compare' | 'drop' | 'classic';
+type Scenario = 'hang' | 'span' | 'bar' | 'free' | 'compare' | 'drop' | 'classic' | 'cut';
 const SCENARIOS: [Scenario, string][] = [
   ['hang', 'Asılı ağırlık'],
   ['span', 'İki direk arası'],
@@ -25,9 +25,14 @@ const SCENARIOS: [Scenario, string][] = [
   ['compare', 'Dört ip yan yana'],
   ['drop', 'Düşme (dört ip)'],
   ['classic', 'Klasik / öğrenilmiş (düşme)'],
+  ['cut', 'Kesik ip (yük artar)'],
 ];
 // scenes with several ropes; scenes that drop a weight
-const MULTI = (s: Scenario) => s === 'compare' || s === 'drop' || s === 'classic';
+const MULTI = (s: Scenario) => s === 'compare' || s === 'drop' || s === 'classic' || s === 'cut';
+// the cut scene: an intact rope and the same rope cut in the middle, the weight rising until both
+// break (to 1.3 x MBL in CUT_RAMP s: slow against the bounce of the weight, ~1 s)
+const CUT_SEG = (N - 1) / 2;
+const CUT_RAMP = 14;   // s
 const DROPS = (s: Scenario) => s === 'drop' || s === 'classic';
 // the classic / learned scene: the same rope with both models, side by side
 const CLASSIC_DX = 0.9;
@@ -54,6 +59,8 @@ interface Rope {
   // drop scenes: start shape, peaks of the earlier drops, and the rebound of this one (lowest
   // point of the catch, then the highest point after it)
   start?: number[][]; peaks: number[]; yLow: number; yUp: number; low: boolean;
+  // cut scene: the load (N) when the rope broke, and the expected break load of the cut
+  breakN?: number; cutEff?: number;
 }
 
 export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLElement) {
@@ -140,7 +147,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   scene.add(grabMark);
 
   ui.innerHTML = `
-    <div class="row"><select id="mat"></select><select id="scn"></select><select id="barD"></select><select id="fall"></select><button id="reset">Sıfırla</button><button id="redrop" title="ağırlığı aynı yere kaldırıp yeniden bırak; ip yükleme geçmişini korur">Tekrar bırak</button></div>
+    <div class="row"><select id="mat"></select><select id="scn"></select><select id="barD"></select><select id="fall"></select><select id="cutSel"></select><button id="reset">Sıfırla</button><button id="redrop" title="ağırlığı aynı yere kaldırıp yeniden bırak; ip yükleme geçmişini korur">Tekrar bırak</button></div>
     <div class="row"><label id="gpuRow" title="öğrenilmiş malzemeler ekran kartında"><input id="gpu" type="checkbox" checked> GPU</label>
       <label title="ipi gerilim / yerel dayanım oranına göre renklendir"><input id="heat" type="checkbox"> gerilim rengi</label></div>
     <div class="row"><span style="width:62px">Ağırlık</span>
@@ -168,6 +175,19 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const fallSel = ui.querySelector<HTMLSelectElement>('#fall')!;
   for (const [d, l] of DROP_FALLS) fallSel.add(new Option(l, String(d)));
   const redropBtn = ui.querySelector<HTMLButtonElement>('#redrop')!;
+  const cutSel = ui.querySelector<HTMLSelectElement>('#cutSel')!;
+  // the cuts the fibre-level tests have for the picked rope
+  function fillCuts() {
+    const list = CUTS[matSel.value.replace(/_learned$/, '')] ?? [];
+    const keep = cutSel.selectedIndex;
+    cutSel.innerHTML = '';
+    for (const [i, o] of list.entries()) cutSel.add(new Option(`kesik: ${o.label}`, String(i)));
+    if (keep >= 0 && keep < list.length) cutSel.selectedIndex = keep;
+  }
+  // a mark on the cut
+  const cutMark = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshStandardMaterial({ color: 0xff7a30, emissive: 0x662200 }));
+  cutMark.visible = false;
+  scene.add(cutMark);
   const heatIn = ui.querySelector<HTMLInputElement>('#heat')!;
   const legend = ui.querySelector<HTMLDivElement>('#legend')!;
   heatIn.onchange = () => {
@@ -221,11 +241,13 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     for (const p of pool) { p.mesh.mesh.visible = false; p.weight.visible = false; }
     scenario = scnSel.value as Scenario;
     if (DROPS(scenario) && !DROPS(lastScenario)) kgIn.value = '18';   // 81 kg, a person
-    matSel.style.display = MULTI(scenario) && scenario !== 'classic' ? 'none' : '';
+    matSel.style.display = MULTI(scenario) && scenario !== 'classic' && scenario !== 'cut' ? 'none' : '';
     BAR.r = Number(barSel.value) / 2;
     bar.scale.set(BAR.r / 0.03, 1, BAR.r / 0.03);
     barSel.style.display = scenario === 'bar' ? '' : 'none';
     fallSel.style.display = redropBtn.style.display = DROPS(scenario) ? '' : 'none';
+    fillCuts();
+    cutSel.style.display = scenario === 'cut' && cutSel.options.length ? '' : 'none';
     kgNow = 0;
     dropIn = -1;
 
@@ -244,6 +266,17 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         return makeDropRope(mat, (j - (COMPARE.length - 1) / 2) * COMPARE_DX, j, name);
       });
       dropIn = DROP_HOLD;
+    } else if (scenario === 'cut') {
+      // the picked rope twice, the right one cut in the middle; the weight rises from zero
+      const mat = ALL.find((m) => m.key === matSel.value)!;
+      const cut = CUTS[mat.key.replace(/_learned$/, '')]?.[Number(cutSel.value)];
+      ropes = ['sağlam', 'kesik'].map((name, j) => {
+        const x0 = (j - 0.5) * CLASSIC_DX;
+        const pts = Array.from({ length: N }, (_, i) => [x0, BEAM_Y - i * LENGTH / (N - 1), 0]);
+        const r = makeRope(mat, pts, j, name, LENGTH, N - 1, (c) => c.pin(0));
+        if (j === 1 && cut && mat.cutEff) r.cutEff = r.chain.cutSegment(CUT_SEG, cut.c);
+        return r;
+      });
     } else if (scenario === 'classic') {
       // the picked rope with the classic law (left) and the learned one (right)
       kgNow = sliderKg();
@@ -290,13 +323,13 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
 
     const onBeam = scenario === 'hang' || MULTI(scenario);
     beam.visible = gallows.visible = onBeam;
-    const beamW = scenario === 'classic' ? 2 * CLASSIC_DX + 0.3 : MULTI(scenario) ? COMPARE.length * COMPARE_DX + 0.3 : 1.2;
+    const beamW = scenario === 'classic' || scenario === 'cut' ? 2 * CLASSIC_DX + 0.3 : MULTI(scenario) ? COMPARE.length * COMPARE_DX + 0.3 : 1.2;
     beam.scale.x = beamW;
     gallows.position.x = -beamW / 2;
     postL.visible = postR.visible = scenario === 'span';
     bar.visible = anchor.visible = scenario === 'bar';
     barLegs.forEach((m) => (m.visible = scenario === 'bar'));
-    kgIn.disabled = ropes[0].weightNode < 0;
+    kgIn.disabled = ropes[0].weightNode < 0 || scenario === 'cut';   // the cut scene raises it itself
   }
 
   // point at arclength t along a polyline (2D, z = 0)
@@ -314,7 +347,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     };
   }
 
-  matSel.onchange = scnSel.onchange = gpuIn.onchange = barSel.onchange = fallSel.onchange = () => build();
+  matSel.onchange = scnSel.onchange = gpuIn.onchange = barSel.onchange = fallSel.onchange = cutSel.onchange = () => build();
   // the drop scenes start again with the new weight
   kgIn.onchange = () => { if (DROPS(scenario)) build(); };
   ui.querySelector<HTMLButtonElement>('#reset')!.onclick = () => build();
@@ -397,6 +430,14 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         r.weight.position.set(x[3 * i], x[3 * i + 1], x[3 * i + 2]);
       }
     }
+    // the cut: a mark round the cut segment while it holds
+    const cr = scenario === 'cut' ? ropes.find((r) => r.chain.cutAt >= 0) : undefined;
+    cutMark.visible = !!cr && !cr.chain.broken[cr.chain.cutAt];
+    if (cr && cutMark.visible) {
+      const k = cr.chain.cutAt, x = cr.chain.x;
+      cutMark.position.set((x[3 * k] + x[3 * k + 3]) / 2, (x[3 * k + 1] + x[3 * k + 4]) / 2, (x[3 * k + 2] + x[3 * k + 5]) / 2);
+      cutMark.scale.setScalar(cr.visR * 1.8);
+    }
     const h = heldRope?.chain;
     grabMark.visible = !!h && h.held >= 0;
     if (h && grabMark.visible) grabMark.position.set(h.x[3 * h.held], h.x[3 * h.held + 1], h.x[3 * h.held + 2]);
@@ -442,8 +483,35 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     return html;
   }
 
+  // cut scene: the load on each rope and where it broke, against the expected break loads
+  function cutStats() {
+    const mat = ropes[0].mat, base = mat.key.replace(/_learned$/, '');
+    const cut = CUTS[base]?.[Number(cutSel.value)];
+    if (!cut || !mat.cutEff) {
+      return `<b>${mat.label}</b> · bu ip için lif simülasyonunda kesik deneyi yok (kordonun kesik durumları üretilmedi); iki ip de sağlam.`;
+    }
+    const W = kgNow * G;
+    let html = `<b>${mat.label}</b> · sağdaki ip ortadan kesik: <b>${cut.label}</b> (yükün %${(100 * cut.c).toFixed(0)}'ini taşıyan lifler) · ` +
+      `ağırlık <b>${kgNow.toFixed(0)} kg</b> (${kN(W)} kN), kendiliğinden artıyor`;
+    html += '<table style="width:100%;border-collapse:collapse;margin-top:4px"><tr style="color:#aaa"><td></td><td>beklenen kopma</td>' +
+      '<td>koptu</td><td>nerede</td></tr>';
+    for (const r of ropes) {
+      const c = r.chain, e = r.cutEff ?? 1;
+      const where = c.brokeAt < 0 ? '' : c.brokeAt === c.cutAt ? '<b>kesikten</b>' : `segment ${c.brokeAt}`;
+      html += `<tr><td><b>${r.name}</b></td><td>${kN(e * mat.mbl)}` + (r.cutEff ? ` <span style="color:#999">(×${e.toFixed(2)})</span>` : '') +
+        `</td><td>${r.breakN ? `<span style="color:#f77"><b>${kN(r.breakN)}</b></span>` : ''}</td><td>${where}</td></tr>`;
+    }
+    html += `</table><span style="color:#999">kN · Beklenen kopma: sağlam ip için kopma yükü (MBL), kesik ip için MBL × kesik ` +
+      `bölümün dayanım oranı (kaynak: ${mat.cutLabel}). Lif simülasyonunun kesik deneyinde bu oran <b>${cut.ref.toFixed(2)}</b>. ` +
+      'Gerçek kopma, segmentlerin rastgele dayanımı yüzünden beklenenden birkaç yüzde sapar; sağlam ip en zayıf yerinden kopar.' +
+      (mat.branch ? '' : ' Klasik model kesiği basit kuralla hesaplar: kalan lifler yükü aynı dayanımla taşır (malzemeyi "öğrenilmiş" seçip karşılaştır).') +
+      ' Kesik bölümün esnekliği değişmiyor, yalnızca dayanımı.</span>';
+    return html;
+  }
+
   function compareStats() {
     if (scenario === 'classic') return classicStats();
+    if (scenario === 'cut') return cutStats();
     const weightN = kgNow * G;
     const drop = scenario === 'drop';
     let html = drop
@@ -481,7 +549,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   }
 
   function updateStats() {
-    kgv.textContent = `${sliderKg()} kg`;
+    kgv.textContent = `${scenario === 'cut' ? kgNow.toFixed(0) : sliderKg()} kg`;
     if (MULTI(scenario)) { stats.innerHTML = compareStats(); return; }
     const { chain, mat, weightNode } = ropes[0];
     const [Tmax, kmax] = maxTension(chain);
@@ -547,7 +615,15 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         dropIn -= dt;
         if (dropIn < 0) for (const r of ropes) r.chain.pin(r.weightNode, false);
       }
-      if (!DROPS(scenario) && Math.abs(target - kgNow) > 0.01) {
+      if (scenario === 'cut') {
+        // raise the weight until both ropes broke (or 1.3 x MBL); note the load at each break
+        for (const r of ropes) if (r.chain.brokeAt >= 0 && r.breakN === undefined) r.breakN = kgNow * G;
+        const top = 1.3 * ropes[0].mat.mbl / G;
+        if (ropes.some((r) => r.chain.brokeAt < 0) && kgNow < top) {
+          kgNow = Math.min(top, kgNow + top / CUT_RAMP * dt);
+          for (const r of ropes) r.chain.hang(r.weightNode, kgNow);
+        }
+      } else if (!DROPS(scenario) && Math.abs(target - kgNow) > 0.01) {
         kgNow += Math.sign(target - kgNow) * Math.min(Math.abs(target - kgNow), Math.max(5, target, kgNow) * dt * 0.5);
         for (const r of ropes) if (r.weightNode >= 0) r.chain.hang(r.weightNode, kgNow);
       }

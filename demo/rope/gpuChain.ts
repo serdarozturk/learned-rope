@@ -80,6 +80,14 @@ export class GpuChain {
   }
   release() { this.cpu.release(); this.gpu.hold(-1); }
   ropeLength() { return this.cpu.ropeLength(); }
+  /** Cuts a share c of the fibres of segment k (Chain.cutSegment). */
+  cutSegment(k: number, c: number) {
+    const eff = this.cpu.cutSegment(k, c);
+    this.gpu.setStrength(k, this.cpu.strength[k]);
+    return eff;
+  }
+  get cutAt() { return this.cpu.cutAt; }
+  get cutFrac() { return this.cpu.cutFrac; }
   /** Puts the nodes at `points`, at rest, keeping the loading history (Chain.place). */
   place(points: number[][]) {
     this.cpu.place(points);

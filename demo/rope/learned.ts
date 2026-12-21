@@ -203,6 +203,60 @@ function learned(base: RopeMaterial, net: RopeNet): RopeMaterial {
     caveat: CAVEATS[ROPE[base.key]],
     time: TIME_EFFECTS[base.key],
     bendM: base.key === 'shockcord' ? linearBend(CORD_EI, d) : bendTable(net),
+    // the shock cord has no cut data (its cut cases were not generated)
+    cutEff: base.key === 'shockcord' ? undefined : cutTable(net),
+    cutLabel: 'öğrenilmiş model',
+  };
+}
+
+// Break load of a cut section from the utilisation network: first loading of a slab with a share
+// c of its fibres cut (cut = brk = near2 = near8 = near32 = c, the slab at the cut), broken where
+// the largest fibre utilisation reaches the level it has at the intact break (where the force
+// reaches the break load); the force there over the break load. Against the fibre-level cut
+// tests (docs/notes.md, "Cut ropes in the chain"): steel 0.87 / 0.75 / 0.57 for 1 / 2 / 3 outer
+// wires (0.84 / 0.70 / 0.53), nylon 0.78 / 0.62 for three yarns / a strand (0.73 / 0.68),
+// polyester 0.83 for a core yarn (0.90). Tabulated for c 0 .. 0.5 on first use (only the cut
+// scene needs it): a coarse scan of the strain and a bisection, ~0.1 s per rope.
+const CUT_N = 20, CUT_MAX = 0.5;
+function cutTable(net: RopeNet) {
+  let f: ((c: number) => number) | null = null;
+  return (c: number) => (f ??= buildCutTable(net))(c);
+}
+function buildCutTable(net: RopeNet) {
+  const { ref, mbl, eps_train_max: eTop } = net.info;
+  const x = new Float64Array(3), ctx = new Float64Array(net.nCtx), dg = new Float64Array(3), u = new Float64Array(2);
+  const col = (n: string) => net.index.context.findIndex((c) => c.name === n);
+  const iL = col('eps_lay'), iEm = col('eps_max'), iEr = col('eps_rev'), iDir = col('dir'), iSet = col('set');
+  const iDam = ['cut', 'brk', 'near2', 'near8', 'near32'].map(col);
+  const ev = (e: number, c: number) => {
+    x.fill(0); ctx.fill(0); x[0] = e / ref;
+    ctx[iL] = e / ref; ctx[iEm] = e / ref; ctx[iEr] = 0; ctx[iDir] = 1; ctx[iSet] = net.setFromMax(e) / ref;
+    for (const i of iDam) ctx[i] = c;   // these columns have scale 1
+    net.setInput(x, ctx); net.energyGrad(dg); net.util(u);
+    return [dg[0] * mbl, u[0]];
+  };
+  // first strain where test(e) holds: scan in STEPS, then bisect the bracket
+  const STEPS = 40;
+  const first = (test: (e: number) => boolean) => {
+    let lo = 0, hi = -1;
+    for (let i = 1; i <= STEPS; i++) { const e = eTop * i / STEPS; if (test(e)) { hi = e; break; } lo = e; }
+    if (hi < 0) return -1;
+    for (let it = 0; it < 12; it++) { const mid = (lo + hi) / 2; if (test(mid)) hi = mid; else lo = mid; }
+    return hi;
+  };
+  const eB = first((e) => ev(e, 0)[0] >= mbl);
+  const uB = ev(eB > 0 ? eB : eTop, 0)[1];
+  const tab: number[] = [1];
+  for (let j = 1; j <= CUT_N; j++) {
+    const c = CUT_MAX * j / CUT_N;
+    const e = first((s) => ev(s, c)[1] >= uB);
+    const r = e > 0 ? ev(e, c)[0] / mbl : 0;
+    tab.push(Math.min(tab[j - 1], Math.max(r, 0)));   // more cut, not stronger
+  }
+  return (c: number) => {
+    const v = Math.min(Math.max(c, 0) / CUT_MAX, 1) * CUT_N;
+    const i = Math.min(Math.floor(v), CUT_N - 1), f = v - i;
+    return tab[i] + (tab[i + 1] - tab[i]) * f;
   };
 }
 

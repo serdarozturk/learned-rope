@@ -35,7 +35,25 @@ export interface RopeMaterial {
   // bending moment (N m) against curvature x diameter, free bend at zero tension, first loading
   // (learned model): M[i] at kd = kdMax (i / (M.length - 1))^2; see bendMoment
   bendM?: { kdMax: number; M: number[] };
+  // break load of a section with a share c of the fibres cut (load-weighted, as the fibre-level
+  // cut tests), over the intact break load; undefined: no cut data
+  cutEff?: (c: number) => number;
+  cutLabel?: string;   // where cutEff comes from (shown in the panel)
 }
+
+// Cuts offered per rope (load-weighted fraction, from the fibre-level cut tests, docs/notes.md
+// "Cut tests at the QS speed": its residual against it)
+export const CUTS: Record<string, { c: number; label: string; ref: number }[]> = {
+  nylon: [{ c: 0.049, label: '1 iplik (21\'de 1)', ref: 1.025 }, { c: 0.15, label: 'bir kolun 3 ipliği', ref: 0.731 },
+    { c: 0.334, label: 'bütün bir kol (3\'te 1)', ref: 0.675 }],
+  polyester: [{ c: 0.022, label: '1 kılıf demeti (8\'de 1)', ref: 0.991 }, { c: 0.044, label: '2 kılıf demeti', ref: 0.977 },
+    { c: 0.125, label: '1 çekirdek ipliği (7\'de 1)', ref: 0.899 }],
+  steel: [{ c: 0.143, label: '1 dış tel', ref: 0.835 }, { c: 0.285, label: '2 komşu dış tel', ref: 0.702 },
+    { c: 0.428, label: '3 komşu dış tel', ref: 0.528 }],
+};
+
+// classic rule for a cut: the uncut share of the fibres carries the load at the same strength
+const netShare = (c: number) => Math.max(0, 1 - c);
 
 /** Bending moment (N m) at curvature x diameter kd from a bendM table: interpolated, past its end
  *  continued at the last secant stiffness. */
@@ -86,6 +104,7 @@ export const MATERIALS: RopeMaterial[] = [
     // fiber sim, 0.4 -> 20 % MBL: ~9.5 % first range, ~5.6 % residual right after unloading
     setStrain: (em) => 0.55 * em,
     bendEff: BEND_NYLON,
+    cutEff: netShare, cutLabel: 'kesilmeyen lif payı',
   },
   {
     // 8 mm polyester 8-plait (Marlow): 8.7 kN, 1.7 % at 10 %, 2.8 % at 20 %, 13 % at break
@@ -93,6 +112,7 @@ export const MATERIALS: RopeMaterial[] = [
     tension: (e) => 8700 * Math.pow(Math.max(e, 0) / 0.13, 1.05),
     setStrain: (em) => 0.3 * em,   // assumed (no cyclic data for polyester yet)
     bendEff: BEND_POLYESTER,
+    cutEff: netShare, cutLabel: 'kesilmeyen lif payı',
   },
   {
     // 5 mm 1x7 steel guy strand (CSA G12 grade 1500): EA ~3.0 MN, yield ~0.9 MBL, ~22 kN
@@ -101,6 +121,7 @@ export const MATERIALS: RopeMaterial[] = [
     // elastic unloading with the initial stiffness: set only after yielding
     setStrain: (em) => Math.max(0, em - steelT(em) / STEEL_EA),
     bendEff: BEND_STEEL,
+    cutEff: netShare, cutLabel: 'kesilmeyen lif payı',
   },
   {
     // 8 mm shock cord (Marlow 48-70 N at 100 %, sim 54 N); the braided cover locks up past
