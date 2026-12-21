@@ -13,6 +13,8 @@ import { creepStep, RATE_T_MIN, rateFactorStep, stiffnessFactor } from '../../sr
 
 export const G = 9.81;
 export const FOLD_GAP = 2;   // rope diameters between the neighbours of a node (Chain.foldStop)
+// s after a break in which the rest of the rope does not break (Chain.breakHold)
+export const BREAK_HOLD = 0.1;
 export const weightSide = (kg: number) => Math.cbrt(kg / 7850);   // steel block side (m)
 const wrapPi = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));   // to [-pi, pi]
 
@@ -86,6 +88,28 @@ export class Chain {
   substeps = 24;
   iterations = 3;
   groundFriction = 0.6;
+  boxNode = -1;               // the node a weight's box hangs on (Chain.hang), -1: none
+  boxClear: Uint8Array;       // per node: has been above the box (Chain.ground)
+  // The side a break goes to. The release of the stored strain energy along the rope (the recoil
+  // of the two pieces) is the chain's own physics. Sideways a line has nothing: a rope hanging
+  // straight down falls straight down after a break, and its pieces stand on the weight as
+  // perfect columns, unstable (the knot is a pin) but with nothing to tip them. In a real rope
+  // the fibres on one side of the section go first, and the ends part to that side; which side
+  // is not known to a line, so it is set per segment (golden angle along the rope,
+  // reproducible), and the size is only a seed: equal and opposite impulses on the two ends
+  // (momentum kept), each moving a rope node by breakSeed (m/s). The rest (recoil, fall,
+  // bending, contacts) is the chain's.
+  breakSeed = 0.05;
+  private kickNext: number[] = [];
+  // A real rope relaxes within the transit time of its stress wave after a break, 1-2 ms over
+  // a few metres: it breaks in one place. The chain's node masses are scaled up with the tension
+  // for a stable solve (scaleMasses), and its wave is ~25x slower: a fast-loaded rope (the
+  // four-rope scene's weight rising ~1 t/s) kept loading at its other end for 7-15 ms and broke
+  // there too, two segments in one frame. For BREAK_HOLD after a break nothing else breaks.
+  breakHold = 0;
+  // Other weights' boxes this rope must keep out of (other ropes in the scene), set every frame:
+  // centre x, y, z and half the side, 4 numbers per box.
+  obstacles: number[] = [];
   // Damping (placeholder for the rope hysteresis of the learned model):
   //  * Kelvin-Voigt time constant (s), capped per segment at critical damping, so it mostly
   //    calms the short stretch waves between neighbouring nodes;
@@ -195,6 +219,7 @@ export class Chain {
     for (let k = 0; k < m; k++) this.segLen[k] = this.L0[k];
     this.radius = mat.diameter / 2;
     this.nodeR = new Float64Array(n).fill(this.radius);
+    this.boxClear = new Uint8Array(n);
     // weakest link: segment strengths Weibull(scale s, shape M), scaled so that the expected
     // minimum over the rope is the datasheet break load
     const M = mat.weibullM, rnd = mulberry32(seed);
@@ -275,11 +300,14 @@ export class Chain {
   hang(i: number, kg: number) {
     if (kg > 0) this.extraMass.set(i, kg); else this.extraMass.delete(i);
     this.nodeR[i] = Math.max(this.radius, kg > 0 ? weightSide(kg) / 2 : 0);
+    if (this.nodeR[i] > 1.01 * this.radius) this.boxNode = i;   // same test on the GPU
+    else if (this.boxNode === i) this.boxNode = -1;
     this.updateMasses();
   }
   /** Puts the nodes at `points`, at rest (a weight lifted back for another drop). The segments
    *  keep their loading history (set, last reversal, rate); the peak starts again. */
   place(points: number[][]) {
+    this.boxClear.fill(0);
     for (let i = 0; i < this.n; i++) for (let a = 0; a < 3; a++) {
       this.x[3 * i + a] = this.p[3 * i + a] = points[i][a];
       this.v[3 * i + a] = 0;
@@ -314,6 +342,16 @@ export class Chain {
     for (let s = 0; s < S; s++) {
       this.time += h;
       this.scaleMasses(h);
+      for (const k of this.kickNext) {   // the two ends of a fresh break part sideways
+        const a = 2.3999632 * k, J = this.breakSeed * this.mat.mu * this.L0[k];
+        for (const [i, sg] of [[k, -1], [k + 1, 1]]) {
+          if (w[i] === 0) continue;
+          const dv = sg * J / this.mass[i];
+          v[3 * i] += dv * Math.cos(a); v[3 * i + 2] += dv * Math.sin(a);
+        }
+      }
+      this.kickNext.length = 0;
+      this.startContacts();
       for (let i = 0; i < n; i++) {
         const o = 3 * i;
         p[o] = x[o]; p[o + 1] = x[o + 1]; p[o + 2] = x[o + 2];
@@ -763,20 +801,44 @@ export class Chain {
 
   // Contacts with the ground (y = 0) and with horizontal bars along z. Position-based Coulomb
   // friction: the tangential motion of this substep is cut by mu * penetration depth.
+  // A weight is a steel cube hanging under its node: the knot sits on its top face (the rope's
+  // centre a rope radius above it), so the cube's centre is nodeR (half its side) plus the rope
+  // radius below the node (boxDrop). The rest of the rope stays out of it, pushed out through the
+  // nearest face, so next to the knot the rope can lie flat on the top but not dip into it; and
+  // only once a node has been above the box (boxClear): the slack loop of the drop scenes starts
+  // through and under the box, and a falling box would catch it there and hang on it.
+  boxDrop(i: number) { return i === this.boxNode ? this.nodeR[i] + this.radius : 0; }
   private ground() {
-    const { x, n, w, nodeR } = this;
+    const { x, n, w, nodeR, boxClear } = this;
     const mu = this.groundFriction;
+    const bi = this.boxNode, bR = bi >= 0 ? nodeR[bi] : 0, bE = bR + this.radius;
+    const bx = bi >= 0 ? x[3 * bi] : 0, by = bi >= 0 ? x[3 * bi + 1] - this.boxDrop(bi) : 0, bz = bi >= 0 ? x[3 * bi + 2] : 0;
     for (let i = 0; i < n; i++) {
       const o = 3 * i;
       if (w[i] === 0) continue;
-      const pen = nodeR[i] - x[o + 1];
+      const bo = this.boxDrop(i);
+      const pen = nodeR[i] + bo - x[o + 1];
       if (pen > 0) {
-        x[o + 1] = nodeR[i];
+        x[o + 1] = nodeR[i] + bo;
         this.friction(o, 0, 1, 0, pen, mu);
+      }
+      if (bi >= 0 && i !== bi) {
+        const rx = x[o] - bx, ry = x[o + 1] - by, rz = x[o + 2] - bz;
+        if (ry > bE) boxClear[i] = 1;
+        const px = bE - Math.abs(rx), py = bE - Math.abs(ry), pz = bE - Math.abs(rz);
+        if (boxClear[i] && px > 0 && py > 0 && pz > 0) this.pushOut(o, rx, ry, rz, px, py, pz, mu);
+      }
+      // other ropes' boxes: the rope, and this rope's own box (its extent bR, centre bo below)
+      const ob = this.obstacles, e = i === bi ? bR : this.radius;
+      for (let j = 0; j + 3 < ob.length; j += 4) {
+        const E = ob[j + 3] + e;
+        const rx = x[o] - ob[j], ry = x[o + 1] - bo - ob[j + 1], rz = x[o + 2] - ob[j + 2];
+        const px = E - Math.abs(rx), py = E - Math.abs(ry), pz = E - Math.abs(rz);
+        if (px > 0 && py > 0 && pz > 0) this.pushOut(o, rx, ry, rz, px, py, pz, mu);
       }
       for (const b of this.bars) {
         if (x[o + 2] < b.z0 || x[o + 2] > b.z1) continue;
-        const dx = x[o] - b.x, dy = x[o + 1] - b.y, d = Math.hypot(dx, dy) || 1e-9;
+        const dx = x[o] - b.x, dy = x[o + 1] - bo - b.y, d = Math.hypot(dx, dy) || 1e-9;
         const pb = b.r + nodeR[i] - d;
         if (pb <= 0) continue;
         const nx = dx / d, ny = dy / d;
@@ -784,6 +846,46 @@ export class Chain {
         this.friction(o, nx, ny, 0, pb, b.mu);
       }
     }
+  }
+
+  // Penetration a substep starts with is removed without a velocity, before the prediction: only
+  // what the motion of the substep pushes in is a contact. A weight's box grows with the weight
+  // (hang), and a contact is a position correction: the few mm a frame of a rising weight came
+  // out as ~5-14 m/s in one substep. A weight on the floor bounced up 1.3 m, a shock cord's,
+  // lying there through the ramp, was thrown 36 m and broke the rope at the pin on its way, and
+  // the rope lying on a box's top was flung off it and broke next to the knot.
+  private startContacts() {
+    const { x, w, nodeR, boxClear } = this;
+    const bi = this.boxNode;
+    if (bi < 0 && this.obstacles.length === 0) return;
+    if (bi >= 0 && w[bi] !== 0) x[3 * bi + 1] = Math.max(x[3 * bi + 1], nodeR[bi] + this.boxDrop(bi));
+    const bR = bi >= 0 ? nodeR[bi] : 0, bE = bR + this.radius;
+    const bx = bi >= 0 ? x[3 * bi] : 0, by = bi >= 0 ? x[3 * bi + 1] - this.boxDrop(bi) : 0, bz = bi >= 0 ? x[3 * bi + 2] : 0;
+    const ob = this.obstacles;
+    for (let i = 0; i < this.n; i++) {
+      const o = 3 * i;
+      if (w[i] === 0) continue;
+      if (bi >= 0 && i !== bi && boxClear[i]) {
+        const rx = x[o] - bx, ry = x[o + 1] - by, rz = x[o + 2] - bz;
+        const px = bE - Math.abs(rx), py = bE - Math.abs(ry), pz = bE - Math.abs(rz);
+        if (px > 0 && py > 0 && pz > 0) this.pushOut(o, rx, ry, rz, px, py, pz, 0, false);
+      }
+      const bo = this.boxDrop(i), e = i === bi ? bR : this.radius;
+      for (let j = 0; j + 3 < ob.length; j += 4) {
+        const E = ob[j + 3] + e;
+        const rx = x[o] - ob[j], ry = x[o + 1] - bo - ob[j + 1], rz = x[o + 2] - ob[j + 2];
+        const px = E - Math.abs(rx), py = E - Math.abs(ry), pz = E - Math.abs(rz);
+        if (px > 0 && py > 0 && pz > 0) this.pushOut(o, rx, ry, rz, px, py, pz, 0, false);
+      }
+    }
+  }
+
+  // out of a box through the face it is least deep behind (r: from the box centre, p: depths)
+  private pushOut(o: number, rx: number, ry: number, rz: number, px: number, py: number, pz: number, mu: number, fr = true) {
+    const x = this.x;
+    if (px < py && px <= pz) { const s = rx >= 0 ? 1 : -1; x[o] += s * px; if (fr) this.friction(o, s, 0, 0, px, mu); }
+    else if (pz < py) { const s = rz >= 0 ? 1 : -1; x[o + 2] += s * pz; if (fr) this.friction(o, 0, 0, s, pz, mu); }
+    else { const s = ry >= 0 ? 1 : -1; x[o + 1] += s * py; if (fr) this.friction(o, 0, s, 0, py, mu); }
   }
 
   private friction(o: number, nx: number, ny: number, nz: number, pen: number, mu: number) {
@@ -887,6 +989,7 @@ export class Chain {
   // the loading history, and then no further than the solver's force supports.
   private updateTension(h: number) {
     const m = this.n - 1;
+    let due = 0, dueK = -1;   // the most overloaded segment due to break
     for (let k = 0; k < m; k++) {
       if (this.broken[k]) { this.tension[k] = 0; continue; }
       const T = Math.max(0, -this.lam[k] / (h * h));
@@ -952,11 +1055,21 @@ export class Chain {
       // break after the overload has lasted a few substeps (~2 ms): single-substep spikes
       // from the discrete snap-back of an already broken rope are filtered out
       this.over[k] = T > this.strength[k] * this.bendFactor[k] ? this.over[k] + 1 : 0;
-      if (this.over[k] >= 3) {
-        this.broken[k] = 1;
-        if (this.brokeAt < 0) this.brokeAt = k;
+      if (this.over[k] >= 3 && this.breakHold <= 0) {
+        const r = T / (this.strength[k] * this.bendFactor[k]);
+        if (r > due) { due = r; dueK = k; }
       }
     }
+    // Of several segments due at once only the most overloaded breaks: the break relieves the
+    // rope, so the others' overload counts start again. A fast load (the four-rope scene's
+    // weight rising ~1 t/s) took two segments over their strength together, and both went in
+    // the same step, below the tension they were rated for.
+    if (dueK >= 0) {
+      this.broken[dueK] = 1; this.kickNext.push(dueK);
+      if (this.brokeAt < 0) this.brokeAt = dueK;
+      this.over.fill(0);
+      this.breakHold = BREAK_HOLD;
+    } else this.breakHold = Math.max(0, this.breakHold - h);
   }
 
   ropeLength() {

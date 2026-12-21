@@ -50,7 +50,10 @@ const DROP_SLOW = 4;
 const COMPARE: [string, string][] = [
   ['nylon_learned', 'naylon'], ['polyester_learned', 'polyester'], ['steel_learned', 'çelik'], ['shockcord_learned', 'kordon'],
 ];
-const COMPARE_DX = 0.55;   // m between the ropes
+// m between the ropes: the blocks keep out of each other, and the heaviest (2500 kg) is 0.68 m
+// wide; closer, they grew into each other as the weight rose and were pushed apart in one step
+// (a steel rope broke in 10 places at once)
+const COMPARE_DX = 0.8;
 
 type AnyChain = Chain | GpuChain;
 interface Rope {
@@ -427,7 +430,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       if (r.weight.visible) {
         const s = weightSide(kgNow), x = chain.x, i = r.weightNode;
         r.weight.scale.set(s, s, s);
-        r.weight.position.set(x[3 * i], x[3 * i + 1], x[3 * i + 2]);
+        r.weight.position.set(x[3 * i], x[3 * i + 1] - chain.boxDrop(i), x[3 * i + 2]);   // hangs under the knot
       }
     }
     // the cut: a mark round the cut segment while it holds
@@ -630,8 +633,18 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       acc = Math.min(acc + dt, 0.1);
       const h = 1 / 60;
       const hs = DROPS(scenario) ? h / DROP_SLOW : h;   // simulated time per frame
-      while (acc >= h) { moveHand(hs); for (const r of ropes) r.chain.step(hs); acc -= h; }
-      // rebound of each weight after the catch (drop scenes, once let go)
+      // each rope keeps out of the other ropes' boxes (where they are at the frame start; on the
+      // GPU the read-back positions, a frame or two old)
+      if (ropes.length > 1) for (const r of ropes) {
+        const ob: number[] = [];
+        for (const o of ropes) {
+          if (o === r || o.weightNode < 0 || kgNow <= 0.05) continue;
+          const x = o.chain.x, i = o.weightNode;
+          ob.push(x[3 * i], x[3 * i + 1] - o.chain.boxDrop(i), x[3 * i + 2], o.chain.nodeR[i]);
+        }
+        r.chain.obstacles = ob;
+      }
+      while (acc >= h) { moveHand(hs); for (const r of ropes) r.chain.step(hs); acc -= h; }      // rebound of each weight after the catch (drop scenes, once let go)
       if (DROPS(scenario) && dropIn < 0) for (const r of ropes) {
         const y = r.chain.x[3 * r.weightNode + 1];
         if (r.chain.peak < 50 || r.chain.brokeAt >= 0) continue;

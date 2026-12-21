@@ -17,7 +17,7 @@
 // when the segment unloads or comes within half a band of it (the CPU builds it on first use),
 // so the first substep of an unloading leg can use the previous table; unloading points past the
 // trained strain continue with the smallest slope (0.5 break load per reference strain).
-import { type Chain, FOLD_GAP, stiffnessFloor } from '../../demo/rope/chain';
+import { BREAK_HOLD, type Chain, FOLD_GAP, stiffnessFloor } from '../../demo/rope/chain';
 import { RATE_DECAY_TAU, RATE_T_MIN } from '../material/timeEffects';
 import type { RopeNet } from '../material/ropeNet';
 import { NET_OUT, RopeNetGPU } from './ropeNetGPU';
@@ -25,7 +25,8 @@ import { NET_OUT, RopeNetGPU } from './ropeNetGPU';
 export const CHAIN_MAX_NODES = 256;
 const SEG_FLOATS = 36 + 66;
 const NODE_FLOATS = 12;
-const ROPE_WORDS = 20;
+const MAX_OB = 4;   // other ropes' boxes a rope keeps out of
+const ROPE_WORDS = 28 + 4 * MAX_OB;
 const NF = 48, NU = 16, NIN = 23;
 
 // constant slots (uniform array of 256 floats)
@@ -35,8 +36,9 @@ const C = {
   creepStrain: 16, timeOn: 17, g: 18, nBars: 19, family: 20, nNodes: 21, setNT: 22, sMax: 23,
   setStep: 24, setN: 25, nRopes: 26, handK: 27, handMax: 28, diam: 29, weibullM: 30, bendOn: 31,
   setTab: 32, setExp: 100, bars: 164, bendTab: 232,
-  bmOn: 239, bmKdMax: 240, bmEI0: 241, bmSweeps: 242, bmTab: 243,
+  bmOn: 239, bmKdMax: 240, bmEI0: 241, bmSweeps: 242, bmTab: 243, breakJ: 256,
 } as const;
+const N_CONST = 288;   // floats in the constants uniform (72 vec4)
 const BEND_N = 7;   // bend efficiencies at D/d = 1, 2, 4, ..., 64 (RopeMaterial.bendEff)
 const BM_N = 13;    // bending moment table (RopeMaterial.bendM)
 
@@ -55,7 +57,7 @@ struct Seg {
                                                 // angle between the nodes, arc
   tab: array<f32, 66>,   // [0, 49) first loading, [49, 66) unloading
 }
-@group(0) @binding(5) var<uniform> cst: array<vec4f, 64>;
+@group(0) @binding(5) var<uniform> cst: array<vec4f, ${N_CONST / 4}>;
 fn C(i: u32) -> f32 { return cst[i / 4u][i % 4u]; }
 `;
 
@@ -71,6 +73,9 @@ struct Rope {
   frame: u32, held: i32, tx: f32, ty: f32, tz: f32, S: u32, h: f32, pad0: u32,   // from the CPU
   time: f32, s: u32, lastFrame: u32, peak: f32, hx: f32, hy: f32, hz: f32, brokeAt: i32,
   sx: f32, sy: f32, sz: f32, pad1: u32,   // from the CPU: hand position at the frame start
+  nOb: u32, pad2: u32, pad3: u32, pad4: u32,   // from the CPU, every frame: other ropes' boxes
+  ob: array<vec4f, ${MAX_OB}>,                 // (Chain.obstacles): centre, half the side
+  hold: f32, pad5: u32, pad6: u32, pad7: u32,  // s until the rope may break again (Chain.breakHold)
 }
 struct Items { count: atomic<u32>, valid: atomic<u32>, p1: u32, p2: u32, info: array<vec4u> }
 
@@ -106,6 +111,9 @@ var<workgroup> sTb: array<f32, 256>;    // the bar a node rests on, -1: none
 var<workgroup> flag: u32;
 var<workgroup> wTime: f32;
 var<workgroup> wS: u32;
+var<workgroup> wBoxI: i32;      // the node a weight hangs on (-1: none), as Chain.boxNode
+var<workgroup> wBox: vec4f;     // that box's centre this iteration, half its side
+var<workgroup> wMaxR: atomic<u32>;   // largest overload ratio of the segments due to break (bits)
 
 fn gd(i: u32) -> vec3f { return vec3f(sd[3u * i], sd[3u * i + 1u], sd[3u * i + 2u]); }
 fn gp(i: u32) -> vec3f { return vec3f(sp[3u * i], sp[3u * i + 1u], sp[3u * i + 2u]); }
@@ -277,6 +285,20 @@ fn friction(d: vec3f, nrm: vec3f, pen: f32, mu: f32) -> vec3f {
   return d - tg * min(1.0, mu * pen / dt);
 }
 
+// out of a box through the face the node is least deep behind (Chain.pushOut); rel: from the
+// box centre, pe: depths behind the faces
+fn pushBox(d: vec3f, rel: vec3f, pe: vec3f) -> vec3f {
+  let s = boxOut(rel, pe);
+  let pp = length(s);
+  return friction(d + s, s / pp, pp, C(${C.groundMu}u));
+}
+// the shift out of a box through the face it is least deep behind (Chain.pushOut)
+fn boxOut(rel: vec3f, pe: vec3f) -> vec3f {
+  if (pe.x < pe.y && pe.x <= pe.z) { return vec3f(select(-1.0, 1.0, rel.x >= 0.0) * pe.x, 0.0, 0.0); }
+  if (pe.z < pe.y) { return vec3f(0.0, 0.0, select(-1.0, 1.0, rel.z >= 0.0) * pe.z); }
+  return vec3f(0.0, select(-1.0, 1.0, rel.y >= 0.0) * pe.y, 0.0);
+}
+
 // bending moment at curvature x diameter kd (materials.ts bendMoment)
 fn bendMom(kd: f32) -> f32 {
   let n = ${BM_N - 1}.0; let kdMax = C(${C.bmKdMax}u);
@@ -309,6 +331,8 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     rp.time += rp.h;
     ropes[r].lastFrame = rp.lastFrame; ropes[r].s = rp.s; ropes[r].time = rp.time;
     wTime = rp.time; wS = rp.s;
+    wBoxI = -1;
+    atomicStore(&wMaxR, 0u);
   }
   let h = ropes[r].h; let S = ropes[r].S; let held = ropes[r].held;
   let tgtPos = vec3f(ropes[r].tx, ropes[r].ty, ropes[r].tz);
@@ -319,6 +343,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     anchor(gk);
     sT[t] = segs[gk].tension / segs[gk].L0;
     sbrk[t] = segs[gk].broken;
+    if (sbrk[t] > 1.5) { segs[gk].broken = 1.0; }   // broke last substep: its ends get the kick now
   }
   workgroupBarrier();
   let time = wTime; let s = wS;
@@ -326,9 +351,10 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
   // ---- mass scaling and prediction ----
   var x = vec3f(0.0); var v = vec3f(0.0); var q = vec4f(0.0); var w = 0.0;
   var vPrev = vec3f(0.0); var cst = 0.0;   // last substep's velocity, friction state (v.w)
+  var clr = 0.0;                           // has been above the weight's box (x.w)
   if (isNode) {
     let nd = nodes[gi];
-    x = nd.x.xyz; v = nd.v.xyz; q = nd.q;
+    x = nd.x.xyz; v = nd.v.xyz; q = nd.q; clr = nd.x.w;
     vPrev = v; cst = nd.v.w;
     let mass = q.x;
     if (q.w > 0.5) { w = 0.0; q.y = mass; }
@@ -341,7 +367,24 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       else { me = max(mass, me + (tgt - me) * (1.0 - exp(-h / C(${C.massRelax}u)))); }
       q.y = me; w = 1.0 / me;
     }
+    if (q.z > 0.505 * C(${C.diam}u)) {   // a weight's box (Chain.boxNode)
+      wBoxI = i32(t);
+      // below its resting height (it grows with the weight): lifted there without a velocity
+      // (Chain.startContacts)
+      if (w > 0.0) { x.y = max(x.y, 2.0 * q.z + 0.5 * C(${C.diam}u)); }
+      wBox = vec4f(x - vec3f(0.0, q.z + 0.5 * C(${C.diam}u), 0.0), q.z);
+    }
     putp(t, x);
+    // the two ends of a segment that has just broken part sideways (Chain.breakSeed)
+    // (equal and opposite impulses breakSeed x mu x L0, golden angle along the rope)
+    if (w > 0.0 && t < m && sbrk[t] > 1.5) {   // upper end of segment t
+      let a = 2.3999632 * f32(t);
+      v -= C(${C.breakJ}u) * segs[gk].L0 / q.x * vec3f(cos(a), 0.0, sin(a));
+    }
+    if (w > 0.0 && t > 0u && sbrk[max(t, 1u) - 1u] > 1.5) {   // lower end of segment t - 1
+      let a = 2.3999632 * f32(t - 1u);
+      v += C(${C.breakJ}u) * segs[gk - 1u].L0 / q.x * vec3f(cos(a), 0.0, sin(a));
+    }
     var d = vec3f(0.0);
     if (w > 0.0) {
       v.y -= C(${C.g}u) * h * mass * w;
@@ -358,6 +401,27 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     }
     putd(t, d);
     sw[t] = w;
+  }
+  workgroupBarrier();
+  // a node that starts the substep inside a box is moved out of it without a velocity: the start
+  // position moves, the predicted displacement stays (Chain.startContacts)
+  if (isNode && w > 0.0 && (wBoxI >= 0 || ropes[r].nOb > 0u)) {
+    var xs = gp(t);
+    let isBox = i32(t) == wBoxI;
+    if (wBoxI >= 0 && !isBox && clr > 0.5) {
+      let rel = xs - wBox.xyz;
+      let pe = vec3f(wBox.w + 0.5 * C(${C.diam}u)) - abs(rel);
+      if (pe.x > 0.0 && pe.y > 0.0 && pe.z > 0.0) { xs += boxOut(rel, pe); }
+    }
+    let bo = select(0.0, q.z + 0.5 * C(${C.diam}u), isBox);
+    let e = select(0.5 * C(${C.diam}u), q.z, isBox);
+    for (var j = 0u; j < ropes[r].nOb; j++) {
+      let ob = ropes[r].ob[j];
+      let rel = xs - vec3f(0.0, bo, 0.0) - ob.xyz;
+      let pe = vec3f(ob.w + e) - abs(rel);
+      if (pe.x > 0.0 && pe.y > 0.0 && pe.z > 0.0) { xs += boxOut(rel, pe); }
+    }
+    putp(t, xs);
   }
   workgroupBarrier();
 
@@ -457,21 +521,45 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
   let sweeps = u32(C(${C.bmSweeps}u));
   let iters = u32(C(${C.iterations}u));
   for (var it = 0u; it < iters; it++) {
-    if (it > 0u && isNode && w > 0.0) {   // ground and bars
+    if (it > 0u) {   // the weight's box where it is at the start of the contact pass (Chain.ground)
+      // centre (Chain.boxDrop: half the side and the rope radius under the knot), half the side
+      if (i32(t) == wBoxI) { wBox = vec4f(gp(t) + gd(t) - vec3f(0.0, q.z + 0.5 * C(${C.diam}u), 0.0), q.z); }
+      workgroupBarrier();
+    }
+    if (it > 0u && isNode && w > 0.0) {   // ground, bars, the weight's box
       var dd = gd(t); let pi = gp(t); let nr = q.z;
-      let pen = nr - (pi.y + dd.y);
+      let isBox = i32(t) == wBoxI;
+      let bo = select(0.0, nr + 0.5 * C(${C.diam}u), isBox);   // a box hangs under its node (Chain.boxDrop)
+      let pen = nr + bo - (pi.y + dd.y);
       if (pen > 0.0) { dd.y += pen; dd = friction(dd, vec3f(0.0, 1.0, 0.0), pen, C(${C.groundMu}u)); }
       for (var b = 0u; b < nBars; b++) {
         let o = ${C.bars}u + 8u * b;
         let xi = pi + dd;
         if (xi.z < C(o + 3u) || xi.z > C(o + 4u)) { continue; }
-        let dxy = vec2f(xi.x - C(o), xi.y - C(o + 1u));
+        let dxy = vec2f(xi.x - C(o), xi.y - bo - C(o + 1u));
         let d = max(length(dxy), 1e-9);
         let pb = C(o + 2u) + nr - d;
         if (pb <= 0.0) { continue; }
         let nn = vec3f(dxy / d, 0.0);
         dd += nn * pb;
         dd = friction(dd, nn, pb, C(o + 5u));
+      }
+      // the rope stays out of the box, pushed out through its nearest face, once it has been
+      // above it (Chain.boxClear)
+      if (wBoxI >= 0 && !isBox) {
+        let rel = pi + dd - wBox.xyz;
+        let bE = wBox.w + 0.5 * C(${C.diam}u);
+        if (rel.y > bE) { clr = 1.0; }
+        let pe = vec3f(bE) - abs(rel);
+        if (clr > 0.5 && pe.x > 0.0 && pe.y > 0.0 && pe.z > 0.0) { dd = pushBox(dd, rel, pe); }
+      }
+      // other ropes' boxes (Chain.obstacles): the rope, and this rope's own box
+      let e = select(0.5 * C(${C.diam}u), nr, isBox);
+      for (var j = 0u; j < ropes[r].nOb; j++) {
+        let ob = ropes[r].ob[j];
+        let rel = pi + dd - vec3f(0.0, bo, 0.0) - ob.xyz;
+        let pe = vec3f(ob.w + e) - abs(rel);
+        if (pe.x > 0.0 && pe.y > 0.0 && pe.z > 0.0) { dd = pushBox(dd, rel, pe); }
       }
       putd(t, dd);
     }
@@ -642,7 +730,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
   if (isNode) {
     let dd = gd(t);
     v = dd / h * exp(-C(${C.drag}u) * h);
-    nodes[gi].x = vec4f(gp(t) + dd, 0.0);
+    nodes[gi].x = vec4f(gp(t) + dd, clr);
     nodes[gi].v = vec4f(v, cst);
     nodes[gi].q = q;
   }
@@ -699,6 +787,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
   }
 
   // ---- tension, loading history, rate, creep, breaks, table requests ----
+  var cand = 0.0;   // overload ratio of a segment due to break
   if (isSeg) {
     var sg = segs[gk];
     var T = 0.0;
@@ -750,11 +839,12 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
           }
         }
       }
-      // breaks after ~3 substeps of overload
+      // breaks after ~3 substeps of overload; of several due at once only the most overloaded
+      // (Chain.updateTension), decided after the barrier below
       sg.bend = bf;
       sg.wAng = sArc[t];
       sg.over = select(0.0, sg.over + 1.0, T > sg.strength * bf);
-      if (sg.over >= 3.0) { sg.broken = 1.0; }
+      if (sg.over >= 3.0 && ropes[r].hold <= 0.0) { cand = T / (sg.strength * bf); atomicMax(&wMaxR, bitcast<u32>(cand)); }
 
       // tables for the new history
       let qk = C(${C.q}u); let band = C(${C.band}u);
@@ -797,7 +887,14 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     sT[t] = T;
   }
   workgroupBarrier();
+  // the break: the most overloaded segment goes (2: just broke, its ends part next substep); the
+  // rope is relieved, so the others' overload counts start again
+  let mr = atomicLoad(&wMaxR);
+  if (isSeg && mr > 0u) {
+    if (cand > 0.0 && bitcast<u32>(cand) == mr) { segs[gk].broken = 2.0; } else { segs[gk].over = 0.0; }
+  }
   if (t == 0u) {
+    ropes[r].hold = select(max(0.0, ropes[r].hold - h), ${BREAK_HOLD.toFixed(4)}, mr > 0u);
     var pk = ropes[r].peak;
     for (var k = 0u; k < m; k++) { pk = max(pk, sT[k]); }
     ropes[r].peak = pk;
@@ -866,12 +963,12 @@ export class ChainGPU {
     const mat = cpu.mat, info = cpuNet.info;
 
     // constants
-    const c = new Float32Array(256);
+    const c = new Float32Array(N_CONST);
     const ref = info.ref, eTop = info.eps_train_max;
     c[C.mbl] = info.mbl; c[C.ref] = ref; c[C.eTop] = eTop; c[C.band] = 2e-3 * ref; c[C.q] = 64 / ref;
     c[C.kMin] = 0.5 * info.mbl / ref; c[C.tol] = mat.reversalTol ?? 2e-4;
     c[C.tau] = cpu.tau; c[C.drag] = cpu.drag; c[C.massScale] = cpu.massScale; c[C.massRelax] = cpu.massRelax;
-    c[C.groundMu] = cpu.groundFriction; c[C.iterations] = cpu.iterations;
+    c[C.groundMu] = cpu.groundFriction; c[C.iterations] = cpu.iterations; c[C.breakJ] = cpu.breakSeed * mat.mu;
     const te = mat.time;
     c[C.timeOn] = te ? 1 : 0;
     if (te) { c[C.rateSlope] = te.rateSlope; c[C.rateMax] = te.rateMax; c[C.creepLoad] = te.creepLoad; c[C.creepStrain] = te.creepStrain; }
@@ -935,7 +1032,7 @@ export class ChainGPU {
     this.bufs = {
       nodes: mk(nodeData.byteLength), segs: mk(segData.byteLength), ropes: mk(R * ROPE_WORDS * 4),
       items: mk(16 + this.cap * 16), netIn: mk(this.cap * NIN * 4), netOut: mk(this.cap * NET_OUT * 4),
-      args: mk(32, storage | GPUBufferUsage.INDIRECT), cst: mk(1024, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC),
+      args: mk(32, storage | GPUBufferUsage.INDIRECT), cst: mk(4 * N_CONST, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC),
     };
     device.queue.writeBuffer(this.bufs.nodes, 0, nodeData);
     device.queue.writeBuffer(this.bufs.segs, 0, segData);
@@ -1006,6 +1103,17 @@ export class ChainGPU {
     }
   }
 
+  /** Other ropes' boxes every rope keeps out of (Chain.obstacles: centre, half side; at most
+   *  MAX_OB), sent with the next step. */
+  setObstacles(ob: number[]) {
+    const f = new Float32Array(this.ropeCtrl), u = new Uint32Array(this.ropeCtrl);
+    const n = Math.min(MAX_OB, Math.floor(ob.length / 4));
+    for (let r = 0; r < this.ropes; r++) {
+      u[r * ROPE_WORDS + 20] = n;
+      for (let j = 0; j < 4 * n; j++) f[r * ROPE_WORDS + 24 + j] = ob[j];
+    }
+  }
+
   /** Strength (N) of segment k in every rope (a cut). */
   setStrength(k: number, s: number) {
     const q = new Float32Array([s]);
@@ -1023,6 +1131,7 @@ export class ChainGPU {
     for (let r = 0; r < R; r++) {
       this.device.queue.writeBuffer(this.bufs.ropes, r * ROPE_WORDS * 4, this.ropeCtrl, r * ROPE_WORDS * 4, 32);
       this.device.queue.writeBuffer(this.bufs.ropes, (r * ROPE_WORDS + 16) * 4, this.ropeCtrl, (r * ROPE_WORDS + 16) * 4, 16);
+      this.device.queue.writeBuffer(this.bufs.ropes, (r * ROPE_WORDS + 20) * 4, this.ropeCtrl, (r * ROPE_WORDS + 20) * 4, (4 + 4 * MAX_OB) * 4);
       f.copyWithin(r * ROPE_WORDS + 16, r * ROPE_WORDS + 2, r * ROPE_WORDS + 5);
     }
     const enc = this.device.createCommandEncoder();

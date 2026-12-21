@@ -1505,6 +1505,62 @@ cut cases and gets no cut.
 - The table is built on first use (bisection, ~0.1 s per rope): built at load it took the
   learned materials from 2.7 s to 7.5 s.
 
+### Weights as boxes, and the side a break goes to (2026-12-21)
+
+After a break in the cut scene the lower piece fell into its own steel block and stood on it
+straight up. Two causes:
+
+- **The box was drawn, not simulated.** The weight's node only had a ground contact of half the
+  block's side; the rope went through the block. Now the block hangs under its node (the knot a
+  rope radius above its top face, drawn there too: Chain.boxDrop), and the rope keeps out of it,
+  pushed out through the nearest face with the ground friction. A first version let the two
+  nodes next to the knot into the block; they dipped in while the third was pushed up, a kink
+  that took the steel span's settle peak from 6.90 to 11.99 kN (now 6.42). The slack loop of the
+  drop scenes starts through and under the block; a falling block caught it there and hung on
+  it (steel 166 MN). So a node meets its own block only once it has been above it (boxClear; on
+  the GPU in the node's x.w). Other ropes' blocks are obstacles too (Chain.obstacles), for the
+  rope and for its own block; set every frame from where they are at its start, on the GPU from
+  the read-back, a frame or two old. Ropes still do not touch each other.
+- **A line has no side.** At a break the stored strain energy goes along the rope (the recoil of
+  the two pieces), and that is the chain's own physics. A rope hanging straight down then falls
+  straight down, and its piece stands on the block as a perfect column: unstable (the knot is a
+  pin) with nothing to tip it. In a real rope the fibres on one side of the section go first and
+  the ends part to that side. Which side is not known to a line, so it is set per segment (golden
+  angle along the rope, reproducible), and its size is only a seed: equal and opposite impulses
+  on the two ends (momentum kept), each moving a rope node by 0.05 m/s. A first version gave both
+  ends 0.5 m/s in the same arbitrary way; it was replaced as it was a made-up motion, not a seed.
+- Break loads unchanged (cut scene, GPU: steel two wires 17.47 kN, intact 22.30; four-rope drop
+  nylon 5.90, polyester 8.21). gpu-check: CPU and GPU the same on every line.
+
+**A rope that broke in several places at once** ("like glass", steel in the four-rope scene).
+Logging every break (2500 kg ramp, CPU and GPU, six seeds) found four causes, none physical:
+
+- **Blocks grown into each other.** At 0.55 m apart the 1.8 t blocks (0.62 m) overlapped; the
+  push-out of the neighbour's block moved a whole stretch of the rope in one step and steel broke
+  at segments 70-79 together. The ropes are 0.8 m apart now (the 2.5 t block is 0.68 m).
+- **A growing block kicks.** A block grows with its weight, and a contact is a position
+  correction: on the floor the few mm a frame came out as ~5 m/s in one substep. A landed block
+  bounced 1.3 m; the shock cord's, lying there through the ramp, was thrown 36 m and broke the
+  cord at the pin on its way (segment 0 of nylon and polyester too, at 327 kN). The rope lying
+  on a block's top was flung off at ~14 m/s and broke next to the knot. Now a substep's starting
+  penetration (block below its resting height; a node inside a block) is removed without a
+  velocity (Chain.startContacts, on the GPU before the wraps): only motion pushes into contact.
+- **Two segments due in one substep** both went. Now only the most overloaded breaks, and the
+  others' overload counts start again.
+- **The scaled wave.** The node masses are scaled up with the tension (scaleMasses), so after a
+  break the unloading crosses the rope in 7-15 ms instead of 1-2 ms; a fast-loaded nylon kept
+  loading at its other end and broke there too, 3 % above the first (3 of 6 seeds). For 0.1 s
+  after a break nothing else in the rope breaks (BREAK_HOLD).
+
+After: one break per rope in all six seeds and in the preview (CPU and GPU), landed blocks stay
+at their resting height (0.69 m at 2.5 t). Regression against the commit before the blocks:
+drop, bar, lift, cantilever, oscillation and cut scene the same; steel span settle peak 6.90 ->
+6.42 kN; capstan steel 2.5:1 no longer breaks when its weight lands, nylon 1.5:1 ratios steadier
+(1.13-1.78 against 1.13-1.82); the steel catch of a slack loop onto the block peaks 31.7 -> 34.7
+kN (drop scene, 0.5 m) and 23.8 -> 27.4 (redrop #1), under the energy estimate of 37.6 and as
+chaotic as before; the shock cord's block now reaches the floor (catch 0.44 -> 0.38 kN).
+gpu-check the same on every line.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
