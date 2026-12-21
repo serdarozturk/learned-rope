@@ -589,26 +589,21 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     return html;
   }
 
-  // pole scene: the turn of the rope round the pole (node corners in contact, as the friction sees
-  // them, plus the arcs of wrapped segments), the tension on its stake side and its free side, and
-  // the most the friction can hold between them
+  // pole scene: the turn of the rope round the pole, the tension on its stake side and its free
+  // side, and the most the friction can hold between them
   function poleStats(c: AnyChain, mat: RopeMaterial) {
+    // the turn round the pole: the turn of the rope's chords (seen from above) at the nodes on it.
+    // A wrapped segment's arc is in it too (its chord cuts the pole), so this needs no wrap state,
+    // which the GPU chain does not read back (it showed 0.4 turns for a coil of 1.2)
     const X = c.x, near = (i: number) => Math.hypot(X[3 * i] - POLE.x, X[3 * i + 2] - POLE.y) < POLE.r + c.nodeR[i] + 0.3 * c.radius;
-    // wrapped segments (a segment longer than its arc on the pole): the GPU chain does not read
-    // them back; its segments (3.75 cm) are shorter than the 10 cm pole, so it hardly wraps any
-    const w = c instanceof Chain ? c : { wrapSide: new Float64Array(c.n), wrapBar: new Int32Array(c.n), wrapAng: new Float64Array(c.n) };
     let phi = 0, k0 = -1, k1 = -1;
     for (let i = 1; i < c.n - 1; i++) {
-      const on = near(i) || (w.wrapSide[i - 1] !== 0 && w.wrapBar[i - 1] === 0) || (w.wrapSide[i] !== 0 && w.wrapBar[i] === 0);
-      if (!on || c.broken[i - 1] || c.broken[i]) continue;
+      if (!near(i) || c.broken[i - 1] || c.broken[i]) continue;
       if (k0 < 0) k0 = i;
       k1 = i;
-      if (w.wrapSide[i - 1] === 0 && w.wrapSide[i] === 0) {
-        const o = 3 * i, ax = X[o] - X[o - 3], az = X[o + 2] - X[o - 1], bx = X[o + 3] - X[o], bz = X[o + 5] - X[o + 2];
-        phi += Math.abs(Math.atan2(ax * bz - az * bx, ax * bx + az * bz));
-      }
+      const o = 3 * i, ax = X[o] - X[o - 3], az = X[o + 2] - X[o - 1], bx = X[o + 3] - X[o], bz = X[o + 5] - X[o + 2];
+      phi += Math.abs(Math.atan2(ax * bz - az * bx, ax * bx + az * bz));
     }
-    for (let k = 0; k < c.n - 1; k++) if (w.wrapSide[k] !== 0 && w.wrapBar[k] === 0 && !c.broken[k]) phi += w.wrapAng[k];
     let html = `<br>direk: çap ${(200 * POLE.r).toFixed(0)} cm, sürtünme μ ${num(POLE.mu, 2)} · `;
     if (k0 < 0) return html + 'ip direğe değmiyor. İpin ucunu tutup direğin etrafında dolaştır ya da savur.';
     // the sides a little off the pole: the corner where the rope leaves it holds friction too

@@ -683,9 +683,17 @@ export class Chain {
         r[k] = (r[k] - a[k] * r[k - 1]) / den;
       }
       for (let k = m - 2; k >= 0; k--) r[k] -= c[k] * r[k + 1];
+      // Rows not stretched are released first: a stretched row can come out pushing only through
+      // a pushing neighbour, and once released it never came back (two wrapped segments on a
+      // pole, one 13 % short, the other 12 % long and left slack for several substeps; it then
+      // snapped back, flung its nodes at 15 m/s and a polyester coil read 4.3 kN at rest)
       let changed = false;
-      for (let k = 0; k < m; k++) {
-        if (active[k] && (lam[k] + r[k] > cap[k] || (this.pushOnly[k] && lam[k] + r[k] < 0))) { active[k] = 0; changed = true; }
+      for (let pri = 0; pri < 2 && !changed; pri++) {
+        for (let k = 0; k < m; k++) {
+          if (!active[k] || !(lam[k] + r[k] > cap[k] || (this.pushOnly[k] && lam[k] + r[k] < 0))) continue;
+          if (pri === 0 && lens[k] / L0[k] - 1 - this.epsSet[k] - this.creep[k] > 0) continue;
+          active[k] = 0; changed = true;
+        }
       }
       if (!changed) break;
     }
@@ -776,6 +784,19 @@ export class Chain {
       for (let i = i0; i < i1; i++) {
         cState[i] = st;
         if (st !== 2) cQ[i] = Math.exp(cMphi[i] * st);
+      }
+      // A stuck run also holds inside: its tightest segment may exceed its outer tensions only by
+      // the friction on either side of it, else that side slides towards it. The outer check alone
+      // let a coil keep a segment stretched between two stuck nodes (steel round a pole: 13.4 kN
+      // inside, 0.6 and 0.9 kN outside, a friction ratio of 1.1)
+      if (st === 2 && i1 - i0 >= 2) {
+        let km = i0, Tm = tension[i0];
+        for (let k = i0 + 1; k < i1 - 1; k++) if (tension[k] > Tm) { Tm = tension[k]; km = k; }
+        let mL = 0, mR = 0;
+        for (let i = i0; i <= km; i++) mL += cMphi[i];
+        for (let i = km + 1; i < i1; i++) mR += cMphi[i];
+        if (Tm > Math.exp(mL) * Ta * (1 + 1e-9) + 1e-9) for (let i = i0; i <= km; i++) { cState[i] = 1; cQ[i] = Math.exp(cMphi[i]); }
+        if (Tm > Math.exp(mR) * Tb * (1 + 1e-9) + 1e-9) for (let i = km + 1; i < i1; i++) { cState[i] = -1; cQ[i] = Math.exp(-cMphi[i]); }
       }
       i0 = i1 - 1;
     }
@@ -1062,9 +1083,14 @@ export class Chain {
         this.rateFactor[k] = rateFactorStep(this.rateFactor[k], stiffnessFactor(te, this.rate[k]), h);
         this.creep[k] = creepStep(te, this.creep[k], T / this.mat.mbl, Math.max(eps, 0), h);
       }
+      // The peak counts a tension held for two substeps. A segment between two nodes stuck on a
+      // pole moves almost only through its own stretch, so a coil pulled hard read, for one
+      // substep (0.7 ms), up to 114 kN on a steel rope pulled by a 0.6 kN hand; the break rule
+      // (below) never counted such a spike and the peak shown no longer does either.
+      const Ts = Math.min(T, this.tension[k]);
       this.tension[k] = T;
-      if (T > this.peak) this.peak = T;
-      if (this.brokeAt < 0 && T > this.peakBeforeBreak) this.peakBeforeBreak = T;
+      if (Ts > this.peak) this.peak = Ts;
+      if (this.brokeAt < 0 && Ts > this.peakBeforeBreak) this.peakBeforeBreak = Ts;
       // break after the overload has lasted a few substeps (~2 ms): single-substep spikes
       // from the discrete snap-back of an already broken rope are filtered out
       this.over[k] = T > this.strength[k] * this.bendFactor[k] ? this.over[k] + 1 : 0;

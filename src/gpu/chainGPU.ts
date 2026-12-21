@@ -109,6 +109,7 @@ var<workgroup> sQ: array<f32, 256>;     // capstan friction (Chain.contacts): te
                                         // sliding node, 1: none, 0: the node is stuck
 var<workgroup> sTb: array<f32, 256>;    // the bar a node rests on, -1: none
 var<workgroup> flag: u32;
+var<workgroup> flagS: u32;   // a row that is not stretched wants out (active-set priority)
 var<workgroup> wTime: f32;
 var<workgroup> wS: u32;
 var<workgroup> wBoxI: i32;      // the node a weight hangs on (-1: none), as Chain.boxNode
@@ -518,6 +519,16 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
         if (Tb > qq * Ta * (1.0 + 1e-6) + 1e-6) { st = 1.0; }
         else if (Ta > qq * Tb * (1.0 + 1e-6) + 1e-6) { st = -1.0; }
       } else if (uu * st <= 0.0) { st = 2.0; }
+      // a stuck run holds inside too: its tightest segment may exceed the outer tensions only by
+      // the friction on either side of it, else that side slides towards it (Chain.contacts)
+      if (st == 2.0 && i1 - i0 >= 2u) {
+        var km = i0; var Tm = segs[r * m + i0].tension;
+        for (var k = i0 + 1u; k + 1u < i1; k++) { let Tk = segs[r * m + k].tension; if (Tk > Tm) { Tm = Tk; km = k; } }
+        var mL = 0.0; var mR = 0.0;
+        for (var i = i0; i < i1; i++) { if (i <= km) { mL += sCP[i]; } else { mR += sCP[i]; } }
+        if (t <= km && Tm > exp(mL) * Ta * (1.0 + 1e-6) + 1e-6) { st = 1.0; }
+        if (t > km && Tm > exp(mR) * Tb * (1.0 + 1e-6) + 1e-6) { st = -1.0; }
+      }
       cst = st;
       sQ[t] = select(exp(mphi * st), 0.0, st == 2.0);
     } else { cst = 0.0; }
@@ -637,7 +648,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     workgroupBarrier();
 
     // rows: B, R, gamma; normals
-    var act = false; var Bk = 1.0; var Rk = 0.0; var pushO = false;
+    var act = false; var Bk = 1.0; var Rk = 0.0; var pushO = false; var dSeg = 0.0;
     var capL = 0.0;   // largest pushing multiplier: Euler load of the segment; past it the row is
                       // released (Chain.solve)
     if (isSeg) {
@@ -646,6 +657,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       let L0 = segs[gk].L0;
       if (bmOn) { capL = 9.8696044 * C(${C.bmEI0}u) * h * h / (L0 * L0); }
       let d = len / L0 - 1.0 - es;
+      dSeg = d;
       let brk = sbrk[t] > 0.5;
       act = !brk && (d > -1e-3 || lam < 0.0 || bmOn);
       // a shortened segment pushes only, back towards its start length + unbuckleSpeed h
@@ -693,7 +705,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
           sC[t] = select(0.0, (1.0 + gam) / sqrt(qOf(t + 1u)) * sCP[t], t + 1u < m);
         } else { sB[t] = 1.0; sR[t] = -lam; sA[t] = 0.0; sC[t] = 0.0; }
       }
-      if (t == 0u) { flag = 0u; }
+      if (t == 0u) { flag = 0u; flagS = 0u; }
       workgroupBarrier();
       // parallel cyclic reduction
       for (var st = 1u; st < m; st *= 2u) {
@@ -713,10 +725,16 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
         if (isSeg) { sA[t] = a; sB[t] = bb; sC[t] = c; sR[t] = rr; }
         workgroupBarrier();
       }
+      // rows not stretched are released first (Chain.solve: a stretched row pushes only through
+      // a pushing neighbour, and a released row never comes back)
+      var out = false;
       if (isSeg) {
         sol = sR[t] / sB[t];
-        if (act && (lam + sol > capL || (pushO && lam + sol < 0.0))) { act = false; flag = 1u; }
+        out = act && (lam + sol > capL || (pushO && lam + sol < 0.0));
+        if (out && dSeg <= 0.0) { flagS = 1u; }
       }
+      let anyS = workgroupUniformLoad(&flagS);
+      if (out && (dSeg <= 0.0 || anyS == 0u)) { act = false; flag = 1u; }
       let changed = workgroupUniformLoad(&flag);
       if (changed == 0u) { break; }
     }
@@ -894,9 +912,10 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
         }
       }
     }
+    // the peak counts a tension held two substeps (Chain.updateTension)
+    sT[t] = min(T, sg.tension);
     sg.tension = T;
     segs[gk] = sg;
-    sT[t] = T;
   }
   workgroupBarrier();
   // the break: the most overloaded segment goes (2: just broke, its ends part next substep); the

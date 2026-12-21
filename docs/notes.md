@@ -1596,6 +1596,37 @@ next to its knot out round the block's edges (the knot sits on the top face, a s
 than the way round), and a steel rope swung by a 2 kg end broke next to the knot at 400 kN (also
 with no pole friction at all).
 
+### Letting go of a coil; locked coils (2026-12-21)
+
+**Polyester broke when a taut coil was let go** (demo, 2 turns pulled tight then released; not
+every time). Scripted, 2.5 turns: after the release one wrapped segment read 4.3 kN with both
+neighbours at 0 and its nodes left at 15 m/s. The solve's active-set loop releases rows that
+would push past their cap (a rope only pulls); it released, through the coupling with a pushing
+neighbour, a row that was itself 12 % long next to one 13 % short, and nothing took it back. Now a
+pass releases the rows that are not stretched first and a stretched row only when no other row
+is due (CPU solve; GPU: flagS, the same order). Polyester 2.5 turns: peak 4.26 -> 1.58 kN, nothing
+after the release; in the demo (GPU) 2 turns let go at 1.5 s held at 1.4 kN, nylon 1.0 kN.
+
+**A stuck coil holds inside too.** The capstan check of a stuck run compared only its outer
+tensions; a section inside it could stay far above both (steel: 13.4 kN between stuck nodes with
+0.6 / 0.9 kN outside, node ratio 1.1). Now the tightest segment of a stuck run may exceed each
+outer tension only by the friction between them, else that side slides towards it (contacts();
+the GPU run code the same). Peaks while a coil is pulled at the hand's 8 m/s (CPU, kN, 1.25 / 1.5
+/ 1.75 / 2 / 2.5 turns; before -> after, the latter with the two-substep peak below): nylon 0.6 / 1.2 / 2.3 / 1.5 / 1.3 -> 0.7 / 0.8 / 0.9 /
+1.0 / 0.9; polyester 1.7 / 3.9 / 2.9 / 2.5 / 1.6 -> 1.0 / 1.0 / 1.2 / 1.3 / 1.3; steel 13.4 / 4.3 /
+10.1 / 5.8 / 10.9 -> 25.0 / 1.7 / 1.6 / 4.1 / 2.9. No run broke, in a 12-run steel sweep (grab
+times 0.7-1.9 s) or in the demo (GPU and CPU). Tried and dropped: letting a stuck node slide
+between iterations when its rows differ past its ratio (steel 1.5 turns 68 kN).
+
+**Peaks count a tension held two substeps.** A wrapped segment between two stuck nodes moves
+almost only through its own stretch: pulled hard, steel at 1.25 turns read 114 kN for one
+substep (0.7 ms) with the hand at 0.6 kN. The break rule (3 substeps) never counted such a spike;
+the peak shown (Chain.peak, the GPU rope peak) now takes min(this substep, the last) as well.
+Steel at 1.25 turns still holds 25 kN for two substeps (item 18).
+
+The demo's pole panel measures the turn from the chords seen from above (the GPU chain does not
+read the wrap state back; it showed 0.4 turns for a coil of 1.2), as tools/pole_scene.ts does.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while
@@ -1667,13 +1698,12 @@ with no pole friction at all).
     +-0.05 kN without decay; the material's small loops are narrow (item 13) and the solver's
     damping is all that takes it out. A small-loop loss (bedded-in ropes lose a few % a cycle)
     would settle them.
-18. Tight coils lock in tension. A rope wound round a pole and pulled fast keeps a section of the
-    coil above both its ends (steel 1.2-1.8 kN against a 0.6 kN hand; friction can hold that, but
-    nothing should have put it there), and once on the GPU a steel coil of ~2 turns pulled at the
-    hand's 8 m/s went to 2.6 MN and broke (the CPU run of the same script held; the coils were not
-    the same, the slack winding is chaotic). Likely the node contacts pushing a stuck run out
-    radially (hoop strain on a stiff rope). Also: the turns lie in one place (no rope-rope
-    contact), and a held weight block with the rope under it (above).
+18. Steel coils pulled fast: the lock-in and the release break are fixed ("Letting go of a coil;
+    locked coils"), no run breaks. Open: short spikes where a wrapped segment sits between two
+    stuck nodes (it moves almost only by its own stretch): steel at 1.25 turns 25 kN for two
+    substeps, 114 kN for one (below the 3-substep break rule). Part of the 2-8 kN snatch peaks is
+    the mass scaling (~2.5x the wave force v sqrt(EA rho)). Also: the turns lie in one place (no
+    rope-rope contact), and a held weight block with the rope under it (above).
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 
