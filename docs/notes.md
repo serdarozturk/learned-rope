@@ -2351,3 +2351,27 @@ Known limits:
 - No creep / rate dependence, no temperature or wet strength loss.
 - Broken pieces keep rubbing (pull-out friction), so force stays at a few % of peak.
 - Mass scaling makes these runs quasi-static only. Dynamic scenarios need real masses.
+
+## Close-up and slow motion at a break (2026-12-22)
+
+`demo/closeup.ts`, used by the rope scenes and the bungee. A second camera draws the segment nearest
+to breaking (largest tension / (strength x bend factor), `weakest()` in `demo/rope/chain.ts`) into a
+canvas in the top right corner, with that ratio as a bar. When a rope breaks it stays on the break,
+then goes with one of the torn ends. Both the close-up and the slow motion can be switched off.
+
+- **Slow motion is simulated, not replayed.** The physics step gets finer with the speed (24
+  substeps per frame as before). Rope scenes: x8 from 96.5 % of the local strength (55 % in the
+  drop and tow scenes, where the snatch passes the rest in a few ms), x60 from 99.3 % and for 0.7 s
+  on the screen after the break, then x24. The drop scenes are x4 already and stay at x24 on top.
+  At most 4 s of waiting near a break, so a rope that hangs just below it does not stay slow.
+- **Bungee.** The worker runs seconds ahead, so the break is known before it is shown: x16 from
+  0.08 s before it. The worker's steps are 16 times finer there; frames now carry their own times
+  and the playback interpolates between uneven ones.
+- **Same results with it on and off** (GPU, default weights; each run has its own strength draw):
+  drop peaks nylon 5.90 / 5.90, polyester 8.49 / 8.69, steel 24.6 / 24.3 kN; tow nylon 4.99 / 5.11,
+  polyester 6.88 / 6.80, steel 23.5 / 23.5 kN. In tow the steel rope held in one run and broke in the
+  other: its peak is at its break load, so the draw decides.
+  Bungee: held 180 kg / 20 cords and 90 / 10, broke 200 / 20, 180 / 17 and 120 / 10, as before.
+- **Picture only:** the torn strands (count, length, opening) are drawn, not simulated; the chain has
+  no strands. Each torn end is drawn half a segment past its last node, so the ends meet at the
+  moment of the break. The rope is drawn at 2x its radius in the close-up too.

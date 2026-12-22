@@ -79,6 +79,17 @@ function patternTextures(look: RopeLook) {
   return { map, bump };
 }
 
+const E = [0, 0, 0];
+/** Where the piece before (side 0) or after (side 1) the broken segment k ends: half a segment past
+ *  its last node, as long as the segment next to it is now, so the two ends meet at the moment of
+ *  the break. Without a whole segment there: at the node (returns false). */
+export function tornEnd(x: ArrayLike<number>, k: number, side: number, n: number, broken: ArrayLike<number>, out: number[]) {
+  const e = 3 * (k + side), i = side ? k + 2 : k - 1;
+  const whole = i >= 0 && i < n && !broken[side ? k + 1 : k - 1];
+  for (let d = 0; d < 3; d++) out[d] = x[e + d] + (whole ? 0.5 * (x[e + d] - x[3 * i + d]) : 0);
+  return whole;
+}
+
 export class RopeMesh {
   readonly mesh: THREE.Mesh;
   private readonly geo = new THREE.BufferGeometry();
@@ -152,9 +163,9 @@ export class RopeMesh {
       for (let j = 0; j < S; j++) {
         const r = 1 + k * S + j, t = j / S, u = u0 + t * L;
         if (broken[k]) {
-          // end of the piece at node k (j = 0), a flat cap there (j = 1), the next piece's cap at k + 1
-          const i = j <= 1 ? k : k + 1;
-          setRing(r, node(i, 0), node(i, 1), node(i, 2), j === 0 && k > 0 && !broken[k - 1] ? visR : 0, u, k);
+          // each piece ends in the middle of the broken segment (tornEnd): a ring and a flat cap
+          const i = j <= 1 ? 0 : 1, whole = tornEnd(x, k, i, n, broken, E);
+          setRing(r, E[0], E[1], E[2], whole && (j === 0 || j === 3) ? visR : 0, u0 + (whole ? 0.5 : i) * L, whole ? k - 1 + 2 * i : k);
           continue;
         }
         // uniform Catmull-Rom; a missing or broken neighbour is mirrored

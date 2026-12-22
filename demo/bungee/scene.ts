@@ -7,6 +7,7 @@
 // steps (frames.ts): the camera travels with the jumper at up to 20 m/s, where any unevenness of
 // the simulated motion against the camera's shows as judder.
 import * as THREE from 'three/webgpu';
+import { Closeup, Fray } from '../closeup';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { G } from '../rope/chain';
 import type { RopeMaterial } from '../rope/materials';
@@ -14,7 +15,7 @@ import { LOOKS, RopeMesh } from '../rope/ropeMesh';
 import { BUNGEE, cordsFor } from '../rope/bungeeShape';
 import { SUN, loadValley } from './valley';
 import { Jumper } from './jumper';
-import { FRAME_HZ, Jump } from './frames';
+import { Jump } from './frames';
 import { Splash } from './splash';
 import type { FromWorker, ToWorker } from './worker';
 
@@ -27,6 +28,9 @@ const BUNDLES = [100, 75, 50, 40, 30, 25, 20, 15, 10];
 const HOLDS = 9, BREAKS = 10;
 const cordsToBreak = (kg: number) => Math.floor(kg / 10.5);
 const EXPOSURE = 0.62;
+
+// slow motion round a break: 1 / speed, and s of the jump before and after it
+const SLOW = 16, BEFORE = 0.07, AFTER = 0.11;
 
 export interface Bungee { enter(): void; leave(): void; render(dt: number): void; resize(): void }
 
@@ -63,12 +67,16 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   const cord = new RopeMesh(BUNGEE.nodes - 1, 4, 16);
   scene.add(cord.mesh);
   cord.mesh.receiveShadow = false;
+  const fray = new Fray(), closeup = new Closeup();
+  scene.add(fray.group);
   const splash = new Splash();
   scene.add(splash.group);
 
   ui.innerHTML = `
     <div class="row"><select id="bv"></select><button id="bj"><b>Atla</b></button>
       <label title="zamanı dörtte bir hızda oynatır; fizik adımı da aynı oranda incelir"><input id="bs" type="checkbox"> ağır çekim ×4</label></div>
+    <div class="row"><label title="sağ üstte kordonun kopmaya en yakın noktası"><input id="bz" type="checkbox" checked> yakın çekim</label>
+      <label title="kopma anında zaman 16 kat yavaşlar; fizik adımı da orada incelir"><input id="bx" type="checkbox" checked> kopmada ağır çekim</label></div>
     <div class="row"><span style="width:62px">Atlayan</span>
       <input id="bk" type="range" min="${KG[0]}" max="${KG[1]}" value="75" style="flex:1"><span id="bkv" style="width:50px;text-align:right"></span></div>
     <div class="row"><span style="width:62px">Demet</span><select id="bb" style="flex:1"></select></div>
@@ -77,7 +85,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     <canvas id="bc" width="640" height="300" style="margin-top:6px"></canvas>
     <div style="font-size:11px;color:#999;margin-top:6px" id="bn"></div>`;
   const $ = <T extends HTMLElement>(id: string) => ui.querySelector<T>('#' + id)!;
-  const viewSel = $<HTMLSelectElement>('bv'), kgIn = $<HTMLInputElement>('bk'), slowIn = $<HTMLInputElement>('bs'), bunSel = $<HTMLSelectElement>('bb');
+  const viewSel = $<HTMLSelectElement>('bv'), kgIn = $<HTMLInputElement>('bk'), slowIn = $<HTMLInputElement>('bs'), closeIn = $<HTMLInputElement>('bz'), breakIn = $<HTMLInputElement>('bx'), bunSel = $<HTMLSelectElement>('bb');
   bunSel.add(new Option('', 'auto'));
   bunSel.add(new Option('', 'break'));
   for (const n of BUNDLES) bunSel.add(new Option(`${n} kordon`, String(n)));
@@ -98,7 +106,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   let hist: number[] = [];         // t, height of the head, load (g) at 20 Hz
   const ring = new THREE.Vector3(), prev = new THREE.Vector3(), vel = new THREE.Vector3();
   const look = new THREE.Vector3(), focus = new THREE.Vector3();
-  let force = 0, cut = true;       // cut: the camera jumps to its view in the next frame
+  let force = 0, moved = 0, slowBy = 1, cut = true;       // cut: the camera jumps to its view in the next frame
 
   const chosen = (w: number) => (bunSel.value === 'auto' ? cordsFor(w) : bunSel.value === 'break' ? cordsToBreak(w) : Number(bunSel.value));
   function restart() {
@@ -109,6 +117,8 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     // bundle radius: round cords packed at ~0.8
     visR = 0.5 * mat.diameter * Math.sqrt(cords / 0.8);
     cord.setLook(LOOKS.bundle, 1);
+    fray.setLook(LOOKS.bundle);
+    closeup.show(false);
     cord.mesh.castShadow = true;
     jumper.setWeight(kg);
   }
@@ -134,7 +144,8 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
 
   /** Shows the jump `s` seconds further on. */
   function play(s: number) {
-    const h = jump.advance(s * FRAME_HZ);
+    const h = jump.advance(s);
+    moved = h;
     if (jump.at - sent > 20) { sent = jump.at; send({ type: 'played', id: jump.id, frame: Math.floor(sent) }); }
     if (h <= 0) return;
     readJump();
@@ -268,11 +279,24 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
       if (t - jump.wet < 0.05) splash.group.position.set(jumper.head.x, 0, jumper.head.z);
       splash.update(t - jump.wet, kg / 75);
     } else splash.update(-1, 1);
-    // rubber keeps its volume: a stretched bundle is thinner
-    cord.update(x, L0, jump.broken, visR, undefined, (k) => {
-      const o = 3 * k, l = Math.hypot(x[o + 3] - x[o], x[o + 4] - x[o + 1], x[o + 5] - x[o + 2]);
-      return 1 / Math.sqrt(Math.max(l / L0[k], 1));
-    });
+    fray.update(x, jump.brokeAt, jump.n, visR * thin(Math.max(jump.brokeAt - 1, 0)), moved, jump.broken);
+    cord.update(x, L0, jump.broken, visR, undefined, thin);
+  }
+  /** Rubber keeps its volume: a stretched bundle is thinner. */
+  function thin(k: number) {
+    const x = jump.x, o = 3 * k, l = Math.hypot(x[o + 3] - x[o], x[o + 4] - x[o + 1], x[o + 5] - x[o + 2]);
+    return 1 / Math.sqrt(Math.max(l / L0[k], 1));
+  }
+
+  /** The close-up: from the moment the cord pulls, on the segment nearest to breaking (the one that
+   *  will break, when the worker has already got there). */
+  function drawCloseup(dt: number) {
+    const broke = jump.brokeAt >= 0;
+    closeup.show(active && closeIn.checked && (broke ? jump.wet < 0 || t < jump.wet + 0.6 : jump.ratio > (closeup.on ? 0.04 : 0.1)));
+    if (!closeup.on) return;
+    const k = broke ? jump.brokeAt : jump.breakK >= 0 ? jump.breakK : jump.weak;
+    closeup.aim(broke ? 'b' : jump.breakK >= 0 ? 'k' : 'w', jump, k, broke ? 0.75 * visR : visR * thin(k), camera.position, jump.ratio, broke, `${cords} kordonluk demet`, slowBy * (slowIn.checked ? 4 : 1), dt);
+    closeup.render(renderer, scene);
   }
 
   $('bn').innerHTML = `Kordon: yan yana 8 mm kordonlar, boyu ${BUNGEE.length} m. Paralel kordonlar yükü eşit paylaşır; biri, ağırlığın kendi payıyla ` +
@@ -293,7 +317,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   const old = { exposure: 1 };
   if (new URLSearchParams(location.search).has('debug')) {
     (window as unknown as { __bungee: unknown }).__bungee = {
-      get jump() { return jump; }, orbit, jumper, camera, scene, valley, sun, renderer, get t() { return t; }, ui,
+      get jump() { return jump; }, get slow() { return slowBy; }, closeup, orbit, jumper, camera, scene, valley, sun, renderer, get t() { return t; }, ui,
       // runs the jump ahead without drawing (for pictures of a set moment)
       async skip(to: number) {
         frozen = true;
@@ -318,15 +342,21 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
       if (!active) return;
       active = false;
       renderer.toneMappingExposure = old.exposure;
+      closeup.show(false);
       orbit.enabled = false;
     },
     render(dt: number) {
       if (!begun && jump.ready) begin();
-      if (begun && !frozen) play(Math.min(dt, 0.1) / (slowIn.checked ? 4 : 1));
+      moved = 0;
+      // slower towards the break and back again after it
+      const near = breakIn.checked ? ease((t - (jump.breakT - BEFORE - 0.05)) / 0.05) * (1 - ease((t - (jump.breakT + AFTER)) / 0.08)) : 0;
+      slowBy = SLOW ** near;
+      if (begun && !frozen) play(Math.min(dt, 0.1) / (slowIn.checked ? 4 : 1) / slowBy);
       moveCamera(dt);
       draw();
       panel();
       renderer.render(scene, camera);
+      drawCloseup(dt);
     },
     resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); },
   };

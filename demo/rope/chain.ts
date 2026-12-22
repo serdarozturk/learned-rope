@@ -1122,3 +1122,13 @@ export class Chain {
     return L;
   }
 }
+
+/** The segment nearest to breaking: [segment, tension over local strength]. */
+export function weakest(c: { n: number; tension: ArrayLike<number>; strength: ArrayLike<number>; bendFactor: ArrayLike<number>; broken: ArrayLike<number> }): [number, number] {
+  let k0 = 0, q0 = 0;
+  for (let k = 0; k < c.n - 1; k++) {
+    const q = c.broken[k] ? 0 : c.tension[k] / (c.strength[k] * c.bendFactor[k]);
+    if (q > q0) { q0 = q; k0 = k; }
+  }
+  return [k0, q0];
+}

@@ -5,13 +5,14 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Chain, G, weightSide } from './rope/chain';
+import { Chain, G, weakest, weightSide } from './rope/chain';
 import { CUTS, MATERIALS, RopeMaterial, bendEfficiency } from './rope/materials';
 import { loadLearnedMaterials } from './rope/learned';
 import { GpuChain, initGpu } from './rope/gpuChain';
 import { RopeMesh, lookOf } from './rope/ropeMesh';
 import { dropShape } from './rope/dropShape';
 import { HITCH_Y, towShape } from './rope/towShape';
+import { Closeup, Fray } from './closeup';
 import { createBungee, type Bungee } from './bungee/scene';
 
 const N = 81;            // nodes
@@ -83,9 +84,18 @@ const TOW_SPEEDS: [number, string][] = [[2, 'araç 2 m/s'], [1, 'araç 1 m/s'], 
 const TOW_MID0 = TOW_X0 - TOW_LENGTH / 2, TOW_VIEW_X = TOW_MID0 - 1.3;
 const TOW_ROPES = [['nylon_learned', 'naylon'], ['polyester_learned', 'polyester'], ['steel_learned', 'çelik']] as const;
 
+// Slow motion round a break. The simulation itself runs in finer steps then (it is not a replay), so
+// the ends' recoil, over in some 20 ms, is there to be seen. It starts when a rope comes near its
+// local strength; a snatch passes that point within a few ms, so those scenes start earlier.
+// (1 / speed; the drop scenes are 4 times slower already, and far finer steps than theirs at 24 would
+// drown in the GPU's single precision)
+const SLOW_NEAR = 8, SLOW_BREAK = 24, SLOW_FIRST = (s: Scenario) => (DROPS(s) ? 24 : 60);
+const NEAR = (s: Scenario) => (DROPS(s) || s === 'tow' ? 0.55 : 0.965);
+const NEAR_MAX = 4, BREAK_SHOW = 2.6;    // s on the screen
+
 type AnyChain = Chain | GpuChain;
 interface Rope {
-  chain: AnyChain; mat: RopeMaterial; mesh: RopeMesh; weight: THREE.Mesh; weightNode: number;
+  chain: AnyChain; mat: RopeMaterial; fray: Fray; mesh: RopeMesh; weight: THREE.Mesh; weightNode: number;
   visR: number; len: number; name: string;
   // drop scenes: start shape, peaks of the earlier drops, and the rebound of this one (lowest
   // point of the catch, then the highest point after it)
@@ -195,8 +205,9 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     const weight = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), weightMat);
     weight.castShadow = weight.receiveShadow = true;
     mesh.mesh.visible = weight.visible = false;
-    scene.add(mesh.mesh, weight);
-    return { mesh, weight };
+    const fray = new Fray();
+    scene.add(mesh.mesh, weight, fray.group);
+    return { mesh, weight, fray };
   });
   const grabMark = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12),
     new THREE.MeshBasicMaterial({ color: 0xe0b060 }));
@@ -207,7 +218,9 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     <div class="row" id="ctl"><select id="mat"></select><select id="scn"></select><select id="barD"></select><select id="fall"></select><select id="cutSel"></select><select id="speed"></select><button id="reset">Sıfırla</button><button id="redrop" title="ağırlığı aynı yere kaldırıp yeniden bırak; ip yükleme geçmişini korur">Tekrar bırak</button></div>
     <div id="bungee" style="display:none"></div><div id="std">
     <div class="row"><label id="gpuRow" title="öğrenilmiş malzemeler ekran kartında"><input id="gpu" type="checkbox" checked> GPU</label>
-      <label title="ipi gerilim / yerel dayanım oranına göre renklendir"><input id="heat" type="checkbox"> gerilim rengi</label></div>
+      <label title="ipi gerilim / yerel dayanım oranına göre renklendir"><input id="heat" type="checkbox"> gerilim rengi</label>
+      <label title="sağ üstte kopmaya en yakın nokta"><input id="close" type="checkbox" checked> yakın çekim</label>
+      <label title="kopma yaklaşınca ve kopunca zaman yavaşlar, fizik adımı incelir"><input id="slowmo" type="checkbox" checked> kopmada ağır çekim</label></div>
     <div class="row"><span style="width:62px">Ağırlık</span>
       <input id="kg" type="range" min="0" max="100" value="30" style="flex:1"><span id="kgv" style="width:70px;text-align:right"></span></div>
     <div class="row" id="stats" style="display:block;line-height:1.5"></div>
@@ -248,6 +261,41 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const cutMark = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshStandardMaterial({ color: 0xff7a30, emissive: 0x662200 }));
   cutMark.visible = false;
   scene.add(cutMark);
+  // the close-up and the slow motion (pick() below)
+  const closeup = new Closeup();
+  const closeIn = ui.querySelector<HTMLInputElement>('#close')!, slowIn = ui.querySelector<HTMLInputElement>('#slowmo')!;
+  let near = 0, slowBy = 1;                         // s spent near a break; 1 / speed now
+  let broke: Rope | null = null, brokeFor = 0;      // the rope that broke last, s on the screen since
+  const known = new Set<Rope>();                    // broken ropes already shown
+  let risk = 0, riskRope: Rope | null = null, riskSeg = 0;
+  /** The point nearest to breaking over all ropes, and the speed the scene runs at. */
+  function pick(dt: number) {
+    risk = 0; riskRope = null;
+    for (const r of ropes) {
+      if (r.chain.brokeAt >= 0) { if (!known.has(r)) { known.add(r); broke = r; brokeFor = 0; } continue; }
+      const [k, q] = weakest(r.chain);
+      if (q > risk) { risk = q; riskRope = r; riskSeg = k; }
+    }
+    if (broke) { brokeFor += dt; if (brokeFor > BREAK_SHOW + 1.5 && riskRope && risk > 0.1) broke = null; }
+    const at = NEAR(scenario);
+    if (risk < 0.8 * at) near = 0; else if (risk > at && !broke) near += dt;
+    const to = !slowIn.checked ? 1 : broke && brokeFor < BREAK_SHOW ? (brokeFor < 0.7 ? SLOW_FIRST(scenario) : SLOW_BREAK)
+      : risk > at && near < NEAR_MAX ? (risk > 0.993 ? SLOW_FIRST(scenario) : SLOW_NEAR) : 1;
+    // down at once, back up over half a second
+    slowBy = to >= slowBy ? to : Math.max(to, slowBy * Math.exp(-dt / 0.2));
+  }
+  function drawCloseup(dt: number) {
+    const r = broke ?? riskRope;
+    closeup.show(closeIn.checked && !!r && (!!broke || risk > (closeup.on ? 0.08 : 0.12)));
+    if (!closeup.on || !r) return;
+    const k = broke ? r.chain.brokeAt : riskSeg, i = ropes.indexOf(r);
+    const total = slowBy * (DROPS(scenario) ? DROP_SLOW : 1);
+    closeup.aim(`${i}:${broke ? 'b' : ''}${known.size}`, r.chain, k, r.visR, camera.position, risk, !!broke, r.name, total, dt);
+    const mark = cutMark.visible;
+    cutMark.visible = false;
+    closeup.render(renderer, scene);
+    cutMark.visible = mark;
+  }
   const heatIn = ui.querySelector<HTMLInputElement>('#heat')!;
   const legend = ui.querySelector<HTMLDivElement>('#legend')!;
   heatIn.onchange = () => {
@@ -267,11 +315,12 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     const cpu = new Chain(mat, pts, seed++);
     setup(cpu);
     const chain = gpuCtx && gpuIn.checked && mat.branch ? new GpuChain(gpuCtx, cpu) : cpu;
-    const { mesh, weight } = pool[slot];
+    const { mesh, weight, fray } = pool[slot];
     const visR = Math.max(mat.diameter, 0.006);   // drawn at 2x the real radius so thin ropes stay visible
     mesh.setLook(lookOf(mat.key), visR / (mat.diameter / 2));
     mesh.mesh.visible = true;
-    return { chain, mat, mesh, weight, weightNode, visR, len, name, peaks: [], yLow: Infinity, yUp: -Infinity, low: false };
+    fray.setLook(lookOf(mat.key));
+    return { chain, mat, fray, mesh, weight, weightNode, visR, len, name, peaks: [], yLow: Infinity, yUp: -Infinity, low: false };
   }
 
   // a drop rope: hanging in the slack start shape at x0, the weight held until dropIn runs out
@@ -319,7 +368,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
 
   function build() {
     for (const r of ropes) if (r.chain instanceof GpuChain) r.chain.destroy();
-    for (const p of pool) { p.mesh.mesh.visible = false; p.weight.visible = false; }
+    for (const p of pool) { p.mesh.mesh.visible = false; p.weight.visible = false; p.fray.group.visible = false; }
+    closeup.show(false); near = 0; slowBy = 1; broke = null; brokeFor = 0; known.clear();
     scenario = scnSel.value as Scenario;
     showBungee(scenario === 'bungee');
     if (scenario === 'bungee') { ropes = []; heldRope = null; grabMark.visible = false; return; }
@@ -543,6 +593,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       // real time drifts when the page's frames are throttled (a hidden tab)
       onStep(f: ((t: number) => void) | null) { stepHook = f; },
       get time() { return simT; },
+      get slow() { return slowBy; },
+      closeup,
     };
   }
 
@@ -557,7 +609,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     for (const r of ropes) if (r.chain.held >= 0) r.chain.heldTarget = [towX, HITCH_Y, r.lane ?? 0];
   }
 
-  let acc = 0, simT = 0;
+  let acc = 0, simT = 0, frameSim = 0;   // frameSim: simulated time of this frame
   let stepHook: ((t: number) => void) | null = null;
 
   function draw() {
@@ -568,6 +620,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         const q = Math.min(chain.tension[k] / (chain.strength[k] * chain.bendFactor[k]), 1);
         out.setHSL((223 - 223 * q) / 360, 0.85, 0.35 + 0.25 * q);
       });
+      r.fray.update(chain.x, chain.brokeAt, chain.n, r.visR, frameSim, chain.broken);
       r.weight.visible = r.weightNode >= 0 && kgNow > 0.05;
       if (r.weight.visible) {
         const s = weightSide(kgNow), x = chain.x, i = r.weightNode;
@@ -813,6 +866,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       }
       // weights ramp to the slider value over ~1 s, so adding one is not a sudden drop
       const target = ropes[0].weightNode >= 0 ? sliderKg() : 0;
+      pick(dt);
+      const ds = dt / slowBy;   // loads rise with the scene's time
       if (dropIn >= 0) {
         dropIn -= dt;
         if (dropIn < 0) for (const r of ropes) r.chain.pin(r.weightNode, false);
@@ -822,16 +877,17 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         for (const r of ropes) if (r.chain.brokeAt >= 0 && r.breakN === undefined) r.breakN = kgNow * G;
         const top = 1.3 * ropes[0].mat.mbl / G;
         if (ropes.some((r) => r.chain.brokeAt < 0) && kgNow < top) {
-          kgNow = Math.min(top, kgNow + top / CUT_RAMP * dt);
+          kgNow = Math.min(top, kgNow + top / CUT_RAMP * ds);
           for (const r of ropes) r.chain.hang(r.weightNode, kgNow);
         }
       } else if (!DROPS(scenario) && scenario !== 'tow' && Math.abs(target - kgNow) > 0.01) {
-        kgNow += Math.sign(target - kgNow) * Math.min(Math.abs(target - kgNow), Math.max(5, target, kgNow) * dt * 0.5);
+        kgNow += Math.sign(target - kgNow) * Math.min(Math.abs(target - kgNow), Math.max(5, target, kgNow) * ds * 0.5);
         for (const r of ropes) if (r.weightNode >= 0) r.chain.hang(r.weightNode, kgNow);
       }
       acc = Math.min(acc + dt, 0.1);
       const h = 1 / 60;
-      const hs = DROPS(scenario) ? h / DROP_SLOW : h;   // simulated time per frame
+      const hs = (DROPS(scenario) ? h / DROP_SLOW : h) / slowBy;   // simulated time per frame
+      const t0 = simT;
       // each rope keeps out of the other ropes' boxes (where they are at the frame start; on the
       // GPU the read-back positions, a frame or two old)
       if (ropes.length > 1) for (const r of ropes) {
@@ -873,10 +929,12 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         if (!r.low) { if (y < r.yLow) r.yLow = y; else if (y > r.yLow + 3e-3) r.low = true; }
         else r.yUp = Math.max(r.yUp, y);
       }
+      frameSim = simT - t0;
       draw();
       updateStats();
       controls.update();
       renderer.render(scene, camera);
+      drawCloseup(dt);
     },
     resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); bungee?.resize(); },
   };

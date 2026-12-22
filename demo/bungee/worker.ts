@@ -4,7 +4,8 @@
 // page's own thread that showed as judder just when the cord caught the jumper.
 import { loadLearnedMaterials } from '../rope/learned';
 import { BungeeSim, lockedCord } from '../rope/bungeeSim';
-import { BLOCK, FRAME_HZ, LEAD, stride } from './frames';
+import { weakest } from '../rope/chain';
+import { BLOCK, FRAME_HZ, HEAD, LEAD, stride } from './frames';
 
 export type ToWorker = { type: 'jump'; id: number; kg: number; cords: number; seed: number } | { type: 'played'; id: number; frame: number };
 export type FromWorker = { type: 'ready' } | { type: 'failed' } | { type: 'frames'; id: number; first: number; count: number; data: Float32Array };
@@ -26,12 +27,17 @@ async function run(id: number, kg: number, cords: number, seed: number) {
   if (!m || id !== job) return;
   const sim = new BungeeSim(lockedCord(m), kg, cords, seed), n = sim.chain.n, S = stride(n);
   const last = sim.body.q.slice();
+  // near a break the steps are 16 times finer, for the slow motion there
+  let fine = false, cut = -1;
   const put = (d: Float32Array, o: number) => {
     const c = sim.chain;
     d[o] = sim.t; d[o + 1] = sim.force; d[o + 2] = sim.emax; d[o + 3] = c.brokeAt; d[o + 4] = sim.held ? 1 : 0; d[o + 5] = sim.wet;
-    d.set(c.x, o + 6);
-    d.set(c.broken, o + 6 + 3 * n);
-    const b = o + 6 + 3 * n + n - 1, { x, q } = sim.body;
+    [d[o + 6], d[o + 7]] = weakest(c);
+    if (c.brokeAt >= 0 && cut < 0) cut = sim.t;
+    fine = c.brokeAt < 0 ? d[o + 7] > 0.85 : sim.t < cut + 0.13;
+    d.set(c.x, o + HEAD);
+    d.set(c.broken, o + HEAD + 3 * n);
+    const b = o + HEAD + 3 * n + n - 1, { x, q } = sim.body;
     d[b] = x[0]; d[b + 1] = x[1]; d[b + 2] = x[2];
     sim.body.com(d, b + 3);
     // the same sign as in the frame before, so that the player can blend them
@@ -43,7 +49,7 @@ async function run(id: number, kg: number, cords: number, seed: number) {
   let made = 0;
   while (id === job) {
     const data = new Float32Array(S * BLOCK);
-    for (let i = 0; i < BLOCK; i++, made++) { if (made) sim.step(1 / FRAME_HZ); put(data, i * S); }
+    for (let i = 0; i < BLOCK; i++, made++) { if (made) sim.step(1 / FRAME_HZ / (fine ? 16 : 1)); put(data, i * S); }
     post({ type: 'frames', id, first: made - BLOCK, count: BLOCK, data }, [data.buffer]);
     if (made - played > LEAD) await new Promise<void>((r) => { wake = r; });
     else await new Promise((r) => setTimeout(r, 0));      // lets a new jump's message in

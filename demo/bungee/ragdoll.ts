@@ -112,7 +112,7 @@ export class Ragdoll {
   private effort = 1;                              // fades after the first catch
   wet = false;
 
-  constructor(readonly kg: number, readonly substeps = 32) {
+  constructor(readonly kg: number, readonly substeps = 32 /* per 1/60 s */) {
     const base = Math.min(kg, 75), over = Math.max(kg - 75, 0), girth = Math.sqrt(kg / 75) - 1;
     let sum = 0, extra = 0;
     for (const p of P) { sum += p.m; extra += p.extra; }
@@ -185,7 +185,7 @@ export class Ragdoll {
   /** One step of dt with the cord's force f (N) on the ring; load: that force over the weight. */
   step(dt: number, f: readonly number[], load: number) {
     this.posture(dt, load);
-    const S = this.substeps, h = dt / S;
+    const S = Math.max(6, Math.ceil(this.substeps * dt * 60 - 1e-6)), h = dt / S;
     for (let s = 0; s < S; s++) this.sub(h, f);
   }
 
