@@ -2413,4 +2413,8 @@ cord and the jumper's body out of the bridge.
 - **Start of the page:** the learned laws' set-strain tables are made entry by entry when needed (and
   in idle moments) instead of all at once: about 3 s from page load to the first jump on the
   development machine, 12 s before. Same values, bit for bit.
+- **Speed readout** (`demo/perf.ts`, in the header): pictures per second, solver steps (substeps) per
+  second, where the rope is computed, and on the CPU the time of one chain step (24 substeps). The
+  bungee worker's time includes the jumper's body, and it runs ahead, so a step over 16.7 ms while the
+  cord tightens (19 ms seen) costs no picture. The GPU's own time is not measured.
 

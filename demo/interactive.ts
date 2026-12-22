@@ -16,6 +16,7 @@ import { Closeup, Fray } from './closeup';
 import { createBungee, type Bungee } from './bungee/scene';
 import { LABELS, type Scenario } from './labels';
 import { hashKey, type Nav } from './nav';
+import { perf } from './perf';
 import { chips, kv, loadBar, num, ropePicker, syncChips } from './ui';
 
 const N = 81;            // nodes
@@ -210,7 +211,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     <div class="opt"><span class="dim">Düşüş yüksekliği</span><select id="fall"></select></div>
     <div class="opt"><span class="dim">Kesik</span><select id="cutSel" style="width:100%;margin:4px 0 10px"></select></div>
     <div class="opt"><span class="dim">Araç hızı</span><select id="speed"></select></div>
-    <div id="bungee" style="display:none"></div><div id="std">
+    <div id="bungeeUi" style="display:none"></div><div id="std">
     <div class="slide" id="kgRow"><div><span class="dim" id="kgl">Ağırlık</span><b id="kgv"></b></div><input id="kg" type="range" min="0" max="100" value="30" aria-label="Ağırlık"></div>
     <div class="act"><button id="redrop" class="go" type="button" title="ağırlığı aynı yere kaldırıp yeniden bırak; ip yükleme geçmişini korur">Tekrar bırak</button><button id="reset" type="button">Baştan başlat</button></div>
     <div id="stats"></div>
@@ -344,7 +345,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   let bungee: Bungee | null = null, bungeeLoading = false;
   const empty = new THREE.Scene();                  // shown while it loads
   empty.background = new THREE.Color(0x0e1a1e);
-  const bungeeUi = ui.querySelector<HTMLDivElement>('#bungee')!, stdUi = ui.querySelector<HTMLDivElement>('#std')!;
+  const bungeeUi = ui.querySelector<HTMLDivElement>('#bungeeUi')!, stdUi = ui.querySelector<HTMLDivElement>('#std')!;
   function showBungee(on: boolean) {
     bungeeUi.style.display = on ? '' : 'none';
     stdUi.style.display = on ? 'none' : '';
@@ -863,7 +864,12 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       while (acc >= h) {
         stepHook?.(simT); moveHand(hs);
         if (scenario === 'tow') driveVehicle(hs);
+        const c0 = performance.now();
         for (const r of ropes) r.chain.step(hs);
+        const gpus = ropes.filter((r) => r.chain instanceof GpuChain).length;
+        perf.steps += ropes[0].chain instanceof GpuChain ? ropes[0].chain.cpu.substeps : ropes[0].chain.substeps;
+        perf.where = gpus === 0 ? 'işlemci' : gpus === ropes.length ? 'ekran kartı' : 'ekran kartı + işlemci';
+        if (gpus === 0) { perf.ms += performance.now() - c0; perf.timed++; }      // the GPU's own time is not seen from here
         acc -= h; simT += hs;
       }
       if (scenario === 'tow') {

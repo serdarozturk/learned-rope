@@ -8,6 +8,7 @@
 // the simulated motion against the camera's shows as judder.
 import * as THREE from 'three/webgpu';
 import { Closeup, Fray } from '../closeup';
+import { perf } from '../perf';
 import { chips, kv, loadBar, num, syncChips } from '../ui';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { G } from '../rope/chain';
@@ -100,9 +101,10 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   worker.onmessage = (ev: MessageEvent<FromWorker>) => {
     const m = ev.data;
     if (m.type === 'failed') failed = true;
-    else if (m.type === 'frames' && m.id === jump.id) jump.add(m.first, m.count, m.data);
+    else if (m.type === 'frames' && m.id === jump.id) { jump.add(m.first, m.count, m.data); substeps = m.substeps; cost += ((m.ms / m.count) - cost) * (cost ? 0.1 : 1); }
   };
   worker.onerror = () => { failed = true; };
+  let substeps = 0, cost = 0;      // the worker's: solver steps per frame, ms per frame (running mean)
   let t = 0;                       // s since the push-off started (the wait before it is negative)
   let low = Infinity, peakF = 0, vMax = 0, tFree = 0, seed = 1, active = false, begun = false;
   let hist: number[] = [];         // t, height of the head, load (g) at 20 Hz
@@ -145,7 +147,8 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
 
   /** Shows the jump `s` seconds further on. */
   function play(s: number) {
-    const h = jump.advance(s);
+    const at = jump.at, h = jump.advance(s);
+    perf.steps += (jump.at - at) * substeps; perf.where = 'işlemci'; perf.ms += cost; perf.timed++;
     moved = h;
     if (jump.at - sent > 20) { sent = jump.at; send({ type: 'played', id: jump.id, frame: Math.floor(sent) }); }
     if (h <= 0) return;

@@ -3,6 +3,7 @@ import { startTensileViewer } from './tensile';
 import { startInteractive } from './interactive';
 import { FIBRE } from './labels';
 import { hashKey, navigation } from './nav';
+import { speedReadout } from './perf';
 
 const hud = document.getElementById('hud')!;
 const panel = document.getElementById('panel')!;
@@ -28,4 +29,5 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
   viewer.resize();
 });
-renderer.setAnimationLoop(() => viewer.render(Math.min(clock.getDelta(), 0.1)));
+const speed = speedReadout(hud.querySelector('.fps')!);
+renderer.setAnimationLoop(() => { viewer.render(Math.min(clock.getDelta(), 0.1)); speed(); });

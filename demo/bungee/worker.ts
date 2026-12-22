@@ -8,7 +8,7 @@ import { weakest } from '../rope/chain';
 import { BLOCK, FRAME_HZ, HEAD, LEAD, stride } from './frames';
 
 export type ToWorker = { type: 'jump'; id: number; kg: number; cords: number; seed: number } | { type: 'played'; id: number; frame: number };
-export type FromWorker = { type: 'ready' } | { type: 'failed' } | { type: 'frames'; id: number; first: number; count: number; data: Float32Array };
+export type FromWorker = { type: 'ready' } | { type: 'failed' } | { type: 'frames'; id: number; first: number; count: number; data: Float32Array; ms: number; substeps: number };
 
 const post = (m: FromWorker, t: Transferable[] = []) => (self as unknown as Worker).postMessage(m, t);
 const mat = loadLearnedMaterials().then((l) => l.find((m) => m.key === 'shockcord_learned'));
@@ -48,9 +48,9 @@ async function run(id: number, kg: number, cords: number, seed: number) {
   };
   let made = 0;
   while (id === job) {
-    const data = new Float32Array(S * BLOCK);
+    const data = new Float32Array(S * BLOCK), t0 = performance.now();
     for (let i = 0; i < BLOCK; i++, made++) { if (made) sim.step(1 / FRAME_HZ / (fine ? 16 : 1)); put(data, i * S); }
-    post({ type: 'frames', id, first: made - BLOCK, count: BLOCK, data }, [data.buffer]);
+    post({ type: 'frames', id, first: made - BLOCK, count: BLOCK, data, ms: performance.now() - t0, substeps: sim.chain.substeps }, [data.buffer]);
     if (made - played > LEAD) await new Promise<void>((r) => { wake = r; });
     else await new Promise((r) => setTimeout(r, 0));      // lets a new jump's message in
   }

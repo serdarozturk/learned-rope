@@ -13,7 +13,7 @@ export const hashKey = () => {
 
 export function navigation(hud: HTMLElement): Nav {
   hud.innerHTML = `<span class="mark">learned-rope</span><nav aria-label="Bölümler">
-    <a href="#bungee">Bungee atlayışı</a><a href="#compare" title="ip modelinin tek tek sınandığı sahneler ve lif seviyesi simülasyon">İp laboratuvarı</a></nav><span class="be"></span>`;
+    <a href="#bungee">Bungee atlayışı</a><a href="#compare" title="ip modelinin tek tek sınandığı sahneler ve lif seviyesi simülasyon">İp laboratuvarı</a></nav><span class="be"></span><span class="fps"></span>`;
   const [jump, lab] = Array.from(hud.querySelectorAll('a'));
   const rail = ropeRail([...LABELS.filter((l) => l.key !== 'bungee'), FIBRE], (key) => { location.hash = key; });
   return {
