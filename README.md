@@ -13,7 +13,7 @@ Sibling project of [three-drape](https://github.com/serdarozturk/three-drape).
 | `ml/` | Python (uv, 3.12): reference simulator on Warp, dataset generation, PyTorch training, weight export |
 | `src/` | TypeScript library: rope solver (WGSL compute) and learned material model inference |
 | `demo/` | Interactive demo (grab, drag, hang weights, tension heatmap, breaking) |
-| `public/` | Exported weights (`.bin`) |
+| `public/` | Learned weights (`model/`), recorded fiber-level pulls (`tensile/`), bungee scene (`bungee/`) |
 | `docs/` | Notes and measurements |
 
 ## Plan
@@ -30,11 +30,19 @@ Sibling project of [three-drape](https://github.com/serdarozturk/three-drape).
 
 ## Run
 
-```bash
-# web demo (open the printed localhost URL in Chrome/Edge on Windows)
-npm install
-npm run dev
+The web demo needs only Node.js (20.19 or newer, or 22.12 or newer) and a browser with WebGPU: a current Chrome
+or Edge, or Safari 26. The learned weights and all scene files are in the repository; Python and an NVIDIA
+card are needed only to run the reference simulator or to train.
 
+```bash
+npm ci
+npm run dev        # then open http://localhost:5173 on the same computer
+```
+
+Browsers offer WebGPU only on `localhost` or over https, so the network address that Vite also prints
+does not work from another device.
+
+```bash
 # python
 cd ml
 uv sync
