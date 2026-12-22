@@ -3,21 +3,27 @@
 // and jumper come from Blender (art/bungee/). A scene of its own: real distances, daylight, its own
 // cameras and panel.
 //
-// The cord runs on the CPU chain: one rope costs ~2 ms a frame, and the camera travels with the
-// jumper at up to 20 m/s, where the GPU chain's read-back (one or two frames late, unevenly) shows
-// as judder.
+// The physics (demo/rope/bungeeSim.ts, the CPU chain) runs ahead in a worker and is shown between its
+// steps (frames.ts): the camera travels with the jumper at up to 20 m/s, where any unevenness of
+// the simulated motion against the camera's shows as judder.
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { Chain, G } from '../rope/chain';
+import { G } from '../rope/chain';
 import type { RopeMaterial } from '../rope/materials';
 import { LOOKS, RopeMesh } from '../rope/ropeMesh';
-import { BUNDLES, BUNGEE, bungeeStart, leapPath, rigBungee } from '../rope/bungeeShape';
+import { BUNGEE, cordsFor } from '../rope/bungeeShape';
 import { SUN, loadValley } from './valley';
 import { Jumper } from './jumper';
+import { FRAME_HZ, Jump } from './frames';
+import { Splash } from './splash';
+import type { FromWorker, ToWorker } from './worker';
 
 type View = 'film' | 'deck' | 'eyes' | 'free';
-const VIEWS: [View, string][] = [['film', 'Takip kamerası'], ['deck', 'Köprüden'], ['eyes', 'Atlayanın gözünden'], ['free', 'Serbest kamera']];
-const KG: [number, number] = [45, 110];
+const VIEWS: [View, string][] = [['film', 'Takip kamerası'], ['deck', 'Köprüden'], ['eyes', 'Kask kamerası'], ['free', 'Serbest kamera']];
+const KG: [number, number] = [45, 200];
+// bundles thinner than the weight asks for, down to where the cord breaks (~11 kg per cord)
+const THIN = [100, 75, 50, 40, 30, 20, 15, 10];
+const BREAK_KG = 11;
 const EXPOSURE = 0.62;
 
 export interface Bungee { enter(): void; leave(): void; render(dt: number): void; resize(): void }
@@ -51,82 +57,119 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   orbit.minDistance = 3; orbit.maxDistance = 90; orbit.enableDamping = true;
 
   // the bundle
+  const L0 = new Float64Array(BUNGEE.nodes - 1).fill(BUNGEE.length / (BUNGEE.nodes - 1));
   const cord = new RopeMesh(BUNGEE.nodes - 1, 4, 16);
   scene.add(cord.mesh);
   cord.mesh.receiveShadow = false;
+  const splash = new Splash();
+  scene.add(splash.group);
 
   ui.innerHTML = `
     <div class="row"><select id="bv"></select><button id="bj"><b>Atla</b></button>
       <label title="zamanı dörtte bir hızda oynatır; fizik adımı da aynı oranda incelir"><input id="bs" type="checkbox"> ağır çekim ×4</label></div>
     <div class="row"><span style="width:62px">Atlayan</span>
       <input id="bk" type="range" min="${KG[0]}" max="${KG[1]}" value="75" style="flex:1"><span id="bkv" style="width:50px;text-align:right"></span></div>
+    <div class="row"><span style="width:62px">Demet</span><select id="bb" style="flex:1"></select></div>
+    <div id="bw" style="font-size:12px;line-height:1.35;margin:2px 0 6px"></div>
     <div id="bst" style="line-height:1.5"></div>
     <canvas id="bc" width="640" height="300" style="margin-top:6px"></canvas>
     <div style="font-size:11px;color:#999;margin-top:6px" id="bn"></div>`;
   const $ = <T extends HTMLElement>(id: string) => ui.querySelector<T>('#' + id)!;
-  const viewSel = $<HTMLSelectElement>('bv'), kgIn = $<HTMLInputElement>('bk'), slowIn = $<HTMLInputElement>('bs');
+  const viewSel = $<HTMLSelectElement>('bv'), kgIn = $<HTMLInputElement>('bk'), slowIn = $<HTMLInputElement>('bs'), bunSel = $<HTMLSelectElement>('bb');
+  bunSel.add(new Option('', 'auto'));
+  for (const n of THIN) bunSel.add(new Option(`${n} kordon`, String(n)));
   for (const [k, l] of VIEWS) viewSel.add(new Option(l, k));
   const plot = $<HTMLCanvasElement>('bc').getContext('2d')!;
 
-  let chain!: Chain, kg = 75, bundle: typeof BUNDLES[number] = BUNDLES[1], visR = 0.03;
+  const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  const send = (m: ToWorker) => worker.postMessage(m);
+  let jump = new Jump(0, BUNGEE.nodes), kg = 75, cords = 50, visR = 0.03, failed = false, sent = 0;
+  worker.onmessage = (ev: MessageEvent<FromWorker>) => {
+    const m = ev.data;
+    if (m.type === 'failed') failed = true;
+    else if (m.type === 'frames' && m.id === jump.id) jump.add(m.first, m.count, m.data);
+  };
+  worker.onerror = () => { failed = true; };
   let t = 0;                       // s since the push-off started (the wait before it is negative)
-  let low = Infinity, peakF = 0, vMax = 0, tFree = 0, seed = 1, acc = 0, active = false;
+  let low = Infinity, peakF = 0, vMax = 0, tFree = 0, seed = 1, active = false, begun = false;
   let hist: number[] = [];         // t, height of the head, load (g) at 20 Hz
   const ring = new THREE.Vector3(), pull = new THREE.Vector3(), prev = new THREE.Vector3(), vel = new THREE.Vector3();
   const look = new THREE.Vector3(), focus = new THREE.Vector3();
   let force = 0, cut = true;       // cut: the camera jumps to its view in the next frame
 
+  const chosen = (w: number) => (bunSel.value === 'auto' ? cordsFor(w) : Number(bunSel.value));
   function restart() {
-    kg = Number(kgIn.value);
-    bundle = BUNDLES.find((b) => kg <= b.maxKg) ?? BUNDLES[BUNDLES.length - 1];
-    chain = new Chain(mat, bungeeStart(), seed++);
-    rigBungee(chain, kg, bundle.cords);
-    chain.grab(chain.n - 1);
-    t = -BUNGEE.hold; low = Infinity; peakF = vMax = tFree = force = 0; acc = 0; hist = [];
-    // bundle radius: n round cords packed at ~0.8
-    visR = 0.5 * mat.diameter * Math.sqrt(bundle.cords / 0.8);
+    kg = Number(kgIn.value); cords = chosen(kg);
+    jump = new Jump(jump.id + 1, BUNGEE.nodes);
+    send({ type: 'jump', id: jump.id, kg, cords, seed: seed++ });
+    begun = false; sent = 0;
+    // bundle radius: round cords packed at ~0.8
+    visR = 0.5 * mat.diameter * Math.sqrt(cords / 0.8);
     cord.setLook(LOOKS.bundle, 1);
     cord.mesh.castShadow = true;
+    jumper.setWeight(kg);
+  }
+
+  /** The new jump's first picture, once the worker has made it. */
+  function begin() {
+    begun = true;
+    low = Infinity; peakF = vMax = tFree = 0; hist = [];
     jumper.reset();
-    readChain(0);
+    jump.advance(0);
+    readJump(0);
     prev.copy(ring); vel.set(0, 0, 0);
     jumper.update(ring, pull, 0, kg, t, 1 / 60);
     focus.copy(jumper.com);
     cut = true;
-    $('bn').innerHTML = `Kordon: yan yana <b>${bundle.cords}</b> adet 8 mm kordon (${bundle.label} demet, en çok ${bundle.maxKg} kg), boyu ${BUNGEE.length} m. ` +
-      'Paralel kordonlar yükü eşit paylaşır; biri, ağırlığın kendi payıyla öğrenilmiş modelle hesaplanır, kuvvet demet sayısıyla çarpılır. ' +
-      'Demet, uzama modelin eğitildiği aralıkta (%140) kalacak biçimde seçilir. Atlayan, kordonun ucunda bir kütledir: hava direnci ve ' +
-      'vücudun esnemesi yok, duruşu görseldir. Bu bir gösterimdir, güvenlik hesabı değildir.';
   }
 
-  function readChain(dt: number) {
-    const e = chain.n - 1, x = chain.x, o = 3 * e;
+  function readJump(dt: number) {
+    const e = jump.n - 1, x = jump.x, o = 3 * e;
     ring.set(x[o], x[o + 1], x[o + 2]);
     pull.set(x[o - 3] - x[o], x[o - 2] - x[o + 1], x[o - 1] - x[o + 2]).normalize();
-    force = chain.tension[e - 1] * bundle.cords;
+    force = jump.force; t = jump.t;
     if (dt > 0) { vel.copy(ring).sub(prev).divideScalar(dt); prev.copy(ring); }
   }
 
-  function step(h: number) {
-    if (chain.held >= 0) {
-      if (t >= BUNGEE.push) chain.release();
-      else chain.heldTarget = leapPath(t + h);
-    }
-    chain.step(h);
-    t += h;
-    readChain(h);
-    jumper.update(ring, pull, chain.held >= 0 ? 0 : force, kg, t, h);
+  /** Shows the jump `s` seconds further on. */
+  function play(s: number) {
+    const h = jump.advance(s * FRAME_HZ);
+    if (jump.at - sent > 20) { sent = jump.at; send({ type: 'played', id: jump.id, frame: Math.floor(sent) }); }
+    if (h <= 0) return;
+    readJump(h);
+    jumper.helmetCam(viewSel.value === 'eyes', h);
+    jumper.update(ring, pull, force, kg, t, h, jump.wet);
     if (t > BUNGEE.push) {
       low = Math.min(low, jumper.head.y);
       peakF = Math.max(peakF, force); vMax = Math.max(vMax, vel.length());
       // (the cord's first tug, right after the leap, is not the catch)
       if (tFree === 0 && t > BUNGEE.push + 0.6 && force > 0.25 * kg * G) tFree = t;
     }
-    if (t < 40 && (hist.length === 0 || t - hist[hist.length - 3] >= 0.05)) hist.push(t, jumper.head.y, chain.held >= 0 ? 1 : force / (kg * G));
+    if (t < 40 && (hist.length === 0 || t - hist[hist.length - 3] >= 0.05)) hist.push(t, jumper.head.y, jump.held ? 1 : force / (kg * G));
+  }
+
+  /** What the chosen weight and bundle will do, before the jump. */
+  function describe() {
+    const w = Number(kgIn.value), n = chosen(w), each = w / n;
+    $('bkv').textContent = `${w} kg`;
+    bunSel.options[0].textContent = `ağırlığa göre (${cordsFor(w)} kordon)`;
+    $('bw').innerHTML = each >= BREAK_KG ? `<span style="color:#f77">Kordon başına ${num(each)} kg: <b>bu demet kopar</b>.</span>`
+      : each > 1.6 ? `<span style="color:#fc6">Kordon başına ${num(each)} kg: ağırlığa göre ince demet. Kopma yaklaşık ${BREAK_KG} kg'da (${Math.ceil(BREAK_KG * n)} kg atlayan).</span>`
+        : `<span style="color:#999">Kordon başına ${num(each)} kg. Kopmayı görmek için demeti incelt: 10 kordon yaklaşık ${BREAK_KG * 10} kg'da kopar.</span>`;
   }
 
   // --- cameras
   const eyeP = new THREE.Vector3(), tgt = new THREE.Vector3(), A = new THREE.Vector3(), B = new THREE.Vector3(), m4 = new THREE.Matrix4();
+  // Smooth following, exact for a target that moves evenly during the frame. The usual
+  // x += (target - x) (1 - exp(-dt / tau)) trails by an amount that depends on dt: at 18 m/s the
+  // film camera shifted 15 cm against the jumper whenever a frame took 33 ms instead of 16.
+  const lastEye = new THREE.Vector3(), lastLook = new THREE.Vector3(), lag = new THREE.Vector3();
+  function follow(x: THREE.Vector3, last: THREE.Vector3, target: THREE.Vector3, dt: number, tau: number) {
+    if (cut || dt <= 0) { if (cut) x.copy(target); last.copy(target); return; }
+    lag.copy(target).sub(last).multiplyScalar(tau / dt);                    // the steady trail
+    x.sub(last).add(lag).multiplyScalar(Math.exp(-dt / tau)).add(target).sub(lag);
+    last.copy(target);
+  }
   function moveCamera(dt: number) {
     const view = viewSel.value as View;
     orbit.enabled = view === 'free';
@@ -134,17 +177,18 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     camera.up.set(0, 1, 0);
     if (view === 'eyes') {
       const { pos, dir, up } = jumper.eye;
-      fov = 78;
+      // an action camera on the helmet: wide, and tilted to where the jumper looks: down past the
+      // platform's edge while standing, along the outstretched arms (to the water) in the air
+      fov = 86;
       camera.position.copy(pos);
-      // a little below straight ahead, where a jumper looks
-      tgt.copy(dir).addScaledVector(up, -0.25).normalize();
+      tgt.copy(dir).addScaledVector(up, -0.35 + 0.80 * ease((t - 0.1) / 0.8) + 0.6 * Math.min(jumper.load, 1.6)).normalize();
       const q = new THREE.Quaternion().setFromRotationMatrix(m4.lookAt(A.set(0, 0, 0), tgt, up));
       if (cut) camera.quaternion.copy(q); else camera.quaternion.slerp(q, 1 - Math.exp(-dt / 0.06));
     } else if (view === 'deck') {
       fov = 52;
       camera.position.set(-0.75, 51.72, 1.12);
       look.copy(jumper.com);
-      focus.lerp(look, cut ? 1 : 1 - Math.exp(-dt / 0.10));
+      follow(focus, lastLook, look, dt, 0.10);
       camera.lookAt(focus);
     } else if (view === 'free') {
       if (cut) { camera.position.set(26, 36, 24); orbit.target.set(2, 34, 0); }
@@ -155,10 +199,10 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
       const s = ease((t - 0.15) / 1.5);
       A.set(4.1, 51.35, 3.5); B.set(13.5, Math.max(5, jumper.com.y * 0.84 + 8.5), 10.5);
       eyeP.copy(A).lerp(B, s);
-      if (cut) camera.position.copy(eyeP); else camera.position.lerp(eyeP, 1 - Math.exp(-dt / 0.22));
+      follow(camera.position, lastEye, eyeP, dt, 0.22);
       // look a little ahead of the fall and keep the cord in the picture
       look.copy(jumper.com); look.y += 0.4 + 2.2 * s;
-      focus.lerp(look, cut ? 1 : 1 - Math.exp(-dt / 0.09));
+      follow(focus, lastLook, look, dt, 0.09);
       camera.lookAt(focus);
       fov = 34 + 8 * s;
     }
@@ -168,8 +212,9 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     camera.setViewOffset(innerWidth, innerHeight, -shift, 0, innerWidth, innerHeight);
     if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   }
-  viewSel.onchange = () => { cut = true; };
-  kgIn.oninput = () => { $('bkv').textContent = `${kgIn.value} kg`; };
+  viewSel.onchange = () => { cut = true; jumper.helmetCam(viewSel.value === 'eyes', 0); };
+  kgIn.oninput = () => { describe(); jumper.setWeight(Number(kgIn.value)); };
+  bunSel.onchange = () => { describe(); restart(); };
   kgIn.onchange = () => restart();
   $<HTMLButtonElement>('bj').onclick = () => restart();
 
@@ -194,47 +239,64 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     const now = performance.now();
     if (now < nextUi) return;
     nextUi = now + 90;
-    const L = chain.ropeLength(), eps = L / BUNGEE.length - 1, taut = chain.held < 0 && force > 0.02 * kg * G;
-    let emax = 0;
-    for (const e of chain.epsMax) emax = Math.max(emax, e);
-    const state = t < 0 ? `<b>${num(-t)} s</b> sonra atlıyor` : t < BUNGEE.push ? 'atlıyor' : tFree === 0 ? '<b>serbest düşüş</b>' : force > kg * G ? '<b>kordon yavaşlatıyor</b>' : vel.y > 0.3 ? 'yukarı fırlıyor' : 'sekiyor';
+    let L = 0;
+    for (let k = 0, x = jump.x; k < jump.n - 1; k++) L += Math.hypot(x[3 * k + 3] - x[3 * k], x[3 * k + 4] - x[3 * k + 1], x[3 * k + 5] - x[3 * k + 2]);
+    const eps = L / BUNGEE.length - 1, taut = force > 0.02 * kg * G, emax = jump.emax, broke = jump.brokeAt >= 0;
+    const state = jump.wet >= 0 ? '<b>suda</b>' : broke ? '<b>kordonsuz düşüyor</b>' : t < 0 ? `<b>${num(-t)} s</b> sonra atlıyor` : t < BUNGEE.push ? 'atlıyor' : tFree === 0 ? '<b>serbest düşüş</b>' : force > kg * G ? '<b>kordon yavaşlatıyor</b>' : vel.y > 0.3 ? 'yukarı fırlıyor' : 'sekiyor';
     const row = (a: string, b: string, c = '') => `<tr><td style="color:#aaa">${a}</td><td><b>${b}</b></td><td style="color:#999">${c}</td></tr>`;
     $('bst').innerHTML = `${state}<table style="width:100%;border-collapse:collapse;margin-top:2px">` +
       row('hız', `${num(vel.length() * 3.6, 0)} km/sa`, `en çok ${num(vMax * 3.6, 0)}`) +
       row('kordon', taut ? `%${num(100 * eps, 0)} uzamış` : 'gevşek', `en çok %${num(100 * emax, 0)}`) +
-      row('çekme kuvveti', `${num(force / 1e3, 2)} kN`, `en çok ${num(peakF / 1e3, 2)} kN`) +
+      row('çekme kuvveti', `${num(force / 1e3, 2)} kN`, `en çok ${num(peakF / 1e3, 2)} kN = ${num(peakF / (kg * G))} g`) +
       row('başın sudan yüksekliği', `${num(jumper.head.y, 1)} m`, Number.isFinite(low) ? `en az ${num(low, 1)} m` : '') + '</table>' +
-      (chain.brokeAt >= 0 ? '<span style="color:#f77"><b>KORDON KOPTU</b></span>' : '') +
-      (mat.trainedStrain && emax > mat.trainedStrain ? '<span style="color:#fc6">⚠ modelin eğitim aralığının dışında, sonuç tahmini</span>' : '');
+      (broke ? '<span style="color:#f77"><b>KORDON KOPTU</b></span> ' : '') +
+      (mat.trainedStrain && emax > mat.trainedStrain + 0.03 ? '<span style="color:#fc6">⚠ uzama modelin eğitim aralığını (%142) geçti: buradan kopmaya kadar eğri elle eklendi</span>' : '');
     plot.clearRect(0, 0, plot.canvas.width, plot.canvas.height);
     strip(32, 108, 1, 0, 53, '#7fb4ff', 'yükseklik (0–40 s)', `${num(jumper.head.y, 0)} m`);
-    strip(180, 108, 2, 0, 3.5, '#ffb066', 'kordonun yükü / ağırlık', `${num(chain.held >= 0 ? 0 : force / (kg * G), 1)} g`, 1);
+    strip(180, 108, 2, 0, peakF > 4.5 * kg * G ? 14 : 4.5, '#ffb066', 'kordonun yükü / ağırlık', `${num(force / (kg * G), 1)} g`, 1);
   }
 
   function draw() {
-    const { L0, epsMax } = chain, x = chain.x;
-    void epsMax;
+    const x = jump.x;
+    if (jump.wet >= 0) {
+      if (t - jump.wet < 0.05) splash.group.position.set(jumper.head.x, 0, jumper.head.z);
+      splash.update(t - jump.wet, kg / 75);
+    } else splash.update(-1, 1);
     // rubber keeps its volume: a stretched bundle is thinner
-    cord.update(x, L0, chain.broken, visR, undefined, (k) => {
+    cord.update(x, L0, jump.broken, visR, undefined, (k) => {
       const o = 3 * k, l = Math.hypot(x[o + 3] - x[o], x[o + 4] - x[o + 1], x[o + 5] - x[o + 2]);
       return 1 / Math.sqrt(Math.max(l / L0[k], 1));
     });
   }
 
-  kgIn.oninput(new Event('input'));
+  $('bn').innerHTML = `Kordon: yan yana 8 mm kordonlar, boyu ${BUNGEE.length} m. Paralel kordonlar yükü eşit paylaşır; biri, ağırlığın kendi payıyla ` +
+    'öğrenilmiş modelle hesaplanır, kuvvet kordon sayısıyla çarpılır. Kordonun tekrarlı döngü kaybı lif simülasyonundan, hava direnci tahmindir. ' +
+    '%142 uzamanın üstü ve kopma öğrenilmedi: lif simülasyonunun eğrisi, sonra üreticinin kopma yükü (1,11 kN). ' +
+    'Vücudun duruşu ve kilosu görseldir. Bu bir gösterimdir, güvenlik hesabı değildir.';
+  describe();
   restart();
+  while (!jump.ready && !failed) await new Promise((r) => setTimeout(r, 20));
+  if (failed) throw new Error('fizik iş parçacığı başlamadı');
+  begin();
 
   // shaders compiled before the scene is shown, not in its first frames
-  moveCamera(0); draw();
+  moveCamera(0); draw(); splash.group.visible = true;
   await renderer.compileAsync(scene, camera);
   cut = true;
 
   const old = { exposure: 1 };
   if (new URLSearchParams(location.search).has('debug')) {
     (window as unknown as { __bungee: unknown }).__bungee = {
-      get chain() { return chain; }, orbit, jumper, camera, scene, valley, sun, renderer, get t() { return t; }, ui,
+      get jump() { return jump; }, orbit, jumper, camera, scene, valley, sun, renderer, get t() { return t; }, ui,
       // runs the jump ahead without drawing (for pictures of a set moment)
-      skip(to: number) { while (t < to) step(1 / 60); },
+      async skip(to: number) {
+        frozen = true;
+        while (!begun || t < to) {
+          if (!begun) { if (jump.ready) begin(); else await new Promise((r) => setTimeout(r, 5)); continue; }
+          if (jump.at + 4 < jump.made) play(1 / 60); else await new Promise((r) => setTimeout(r, 5));
+        }
+        cut = true;
+      },
       camera0() { cut = true; },
       set freeze(on: boolean) { frozen = on; },
     };
@@ -253,9 +315,8 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
       orbit.enabled = false;
     },
     render(dt: number) {
-      const h = 1 / 60, slow = slowIn.checked ? 4 : 1;
-      acc = Math.min(acc + dt, 0.1);
-      while (acc >= h) { if (!frozen) step(h / slow); acc -= h; }
+      if (!begun && jump.ready) begin();
+      if (begun && !frozen) play(Math.min(dt, 0.1) / (slowIn.checked ? 4 : 1));
       moveCamera(dt);
       draw();
       panel();

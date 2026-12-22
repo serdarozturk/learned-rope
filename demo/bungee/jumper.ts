@@ -6,6 +6,7 @@
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BUNGEE } from '../rope/bungeeShape';
+import { addBuild, build } from './body';
 
 const ANKLES = new THREE.Vector3(0, 0.150, -0.020);      // middle between the cuffs, in the model
 const SLING = 0.24;                                      // m from the cuffs to the cord's ring
@@ -13,6 +14,8 @@ const GYR2 = 0.42 ** 2;                                  // m2, radius of gyrati
 const ARM = BUNGEE.com;
 
 const Y = new THREE.Vector3(0, 1, 0);
+// model axes when floating: head along +x, face up
+const FLOAT = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)));
 const clamp01 = (x: number) => Math.min(Math.max(x, 0), 1);
 const ease = (x: number) => { const t = clamp01(x); return t * t * (3 - 2 * t); };
 
@@ -26,7 +29,9 @@ export class Jumper {
   private readonly q = new THREE.Quaternion();           // attitude, model to world
   private readonly q0 = new THREE.Quaternion().setFromAxisAngle(Y, Math.PI / 2);   // faces +x
   private readonly toCuffs = new THREE.Vector3();        // unit, ring to cuffs
-  private load = 0;                                      // smoothed cord force / weight
+  load = 0;                                              // smoothed cord force / weight
+  private readonly meshes: THREE.Mesh[] = [];
+  private reach = 0;                                     // 0..1: arms held out ahead (helmet camera)
   readonly head = new THREE.Vector3();
   readonly com = new THREE.Vector3();
   readonly eye = { pos: new THREE.Vector3(), dir: new THREE.Vector3(), up: new THREE.Vector3() };
@@ -45,8 +50,9 @@ export class Jumper {
       if (b.isBone) {
         this.bones[b.name.replace('.', '')] = { b, q0: b.quaternion.clone(), pr: b.parent!.getWorldQuaternion(new THREE.Quaternion()) };
       }
-      if (m.isMesh) { m.castShadow = m.receiveShadow = true; m.frustumCulled = false; }
+      if (m.isMesh) { m.castShadow = m.receiveShadow = true; m.frustumCulled = false; this.meshes.push(m); }
     });
+    for (const m of this.meshes) addBuild(m, m.matrixWorld);
     const web = new THREE.MeshStandardMaterial({ color: 0xb98a10, roughness: 0.6 });
     for (let i = 0; i < 2; i++) {
       const s = new THREE.Mesh(new THREE.BoxGeometry(0.030, 1, 0.007), web);
@@ -65,6 +71,18 @@ export class Jumper {
     this.load = 0;
   }
 
+  /** The figure's build for a body weight (body.ts). */
+  setWeight(kg: number) {
+    for (const m of this.meshes) if (m.morphTargetInfluences) m.morphTargetInfluences[0] = build(kg);
+  }
+
+  /** Helmet camera: arms held out ahead, into its picture; the head itself is not drawn. */
+  helmetCam(on: boolean, dt: number) {
+    this.reach += ((on ? 1 : 0) - this.reach) * (on && dt === 0 ? 1 : 1 - Math.exp(-dt / 0.25));
+    if (!on) this.reach = 0;
+    for (const m of this.meshes) if (/helmet|lens|frame/i.test(m.name)) m.visible = !on;
+  }
+
   /** Turns a bone by `ang` about a model-space axis (its rest frame carried by its parents). */
   private turn(name: string, ...rot: [THREE.Vector3, number][]) {
     const e = this.bones[name];
@@ -76,7 +94,7 @@ export class Jumper {
 
   /** One frame. ring: the cord's end; pull: unit vector from it along the cord; force: cord force on
    *  the jumper (N); t: s since the push-off started (< 0: standing); dt: simulated time. */
-  update(ring: THREE.Vector3, pull: THREE.Vector3, force: number, kg: number, t: number, dt: number) {
+  update(ring: THREE.Vector3, pull: THREE.Vector3, force: number, kg: number, t: number, dt: number, wet = -1) {
     const g = 9.81, up = new THREE.Vector3();
     const push = BUNGEE.push;
     this.load += (force / (kg * g) - this.load) * (1 - Math.exp(-dt / 0.12));
@@ -94,6 +112,11 @@ export class Jumper {
         lever.copy(up).multiplyScalar(-ARM);
         tq.copy(lever).cross(pull).multiplyScalar(force / (kg * GYR2));
         this.omega.addScaledVector(tq, h).multiplyScalar(Math.exp(-h * (0.12 + 1.5 * Math.min(this.load, 1.5))));
+        if (wet >= 0) {
+          // in the river: turned onto the back, face up, the feet towards the cord's end
+          this.omega.multiplyScalar(Math.exp(-h / 0.25));
+          this.q.slerp(FLOAT, 1 - Math.exp(-h * Math.min(1.6 * Math.max(t - wet - 0.3, 0), 1.6)));
+        }
         const w = this.omega.length();
         if (w > 1e-6) this.q.premultiply(dq.setFromAxisAngle(tq.copy(this.omega).divideScalar(w), w * h));
       }
@@ -118,8 +141,9 @@ export class Jumper {
       const wave = sway + 0.04 * Math.sin(t * 5.3 + s) * free * air;
       const lift = (t < 0 ? 0.05 : 0.12 * air) + 1.10 * pull01 + wave;      // about z: up, to the head
       const back = (-0.20 * free * air + 0.32 * pull01) + 0.35 * crouch;    // about y: forward +
-      this.turn(`upperarm${sd}`, [Y, -s * back], [Z, s * lift]);
-      this.turn(`forearm${sd}`, [Y, -s * (0.16 + 0.10 * free * air + 0.22 * pull01)]);
+      const r = this.reach, mix = (a: number, b: number) => a + (b - a) * r;
+      this.turn(`upperarm${sd}`, [Y, -s * mix(back, 1.36 + 0.5 * wave)], [Z, s * mix(lift, 0.10)], [X, -r * (0.10 + 1.0 * air - 0.30 * pull01 + wave)]);
+      this.turn(`forearm${sd}`, [Y, -s * mix(0.16 + 0.10 * free * air + 0.22 * pull01, 0.1)]);
       this.turn(`hand${sd}`, [Z, s * (0.05 + 0.15 * pull01)], [Y, -s * 0.05]);
       // legs: together in the cuffs, bent for the push, almost straight in the air
       const kneel = 0.75 * crouch + 0.10 * free * air + 0.05;
@@ -157,7 +181,7 @@ export class Jumper {
     const face = hq.multiply(rest);                      // head's turn from the model's rest frame
     this.eye.dir.set(0, 0, 1).applyQuaternion(face);
     this.eye.up.set(0, 1, 0).applyQuaternion(face);
-    this.eye.pos.copy(this.head).addScaledVector(this.eye.up, 0.11).addScaledVector(this.eye.dir, 0.17);
+    this.eye.pos.copy(this.head).addScaledVector(this.eye.up, 0.16).addScaledVector(this.eye.dir, 0.10);
     this.com.copy(cuffs).addScaledVector(up, ARM - 0.1);
   }
 }

@@ -1700,33 +1700,62 @@ is blocked by the shock cord gap (open item 1) had never been measured and was w
 8 mm cord the largest strain is 127 %, below the 142 % the model was trained to.
 
 - **Cord:** a bundle of n parallel 8 mm shock cords. One is simulated with m/n at its end, forces are
-  multiplied by n; that is exact as long as the cords share the load equally. 30, 40 or 55 cords (up
-  to 60, 80, 110 kg), so that no choice of weight leaves the trained range.
-- **Jumper:** a point mass on the cord's end. No air drag, no body compliance. The figure's attitude
-  (a rigid body hung at the ankles, turned by the cord force) and its pose are for the picture and do
-  not act back on the cord.
-- **CPU chain, not GPU:** the camera travels with the jumper at up to 15 m/s, and the GPU chain's
+  multiplied by n; that is exact as long as the cords share the load equally. By default n follows the
+  weight (at most ~1.55 kg per cord), which keeps the strain in the trained range from 45 to 200 kg.
+- **Jumper:** a point mass on the cord's end with a body's air drag. No body compliance. The figure's
+  attitude (a rigid body hung at the ankles, turned by the cord force), pose and build are for the
+  picture and do not act back on the cord.
+- **CPU chain, not GPU:** the camera travels with the jumper at up to 18 m/s, and the GPU chain's
   positions arrive one or two frames late, unevenly. The chain itself was not changed.
+
+**Second version, same day** (`demo/rope/bungeeSim.ts`). The user saw the figure lag in the following
+camera as the cord tightened, and asked whether the bounces are those of a real jump. They were not:
+
+- **Drag.** The chain's general velocity drag (0.3 /s, a stand-in for rope damping) acted on the
+  jumper: 0.5 g at 17 m/s, three to four times real air drag. It is 0 here; the body has quadratic
+  drag, CdA 0.45 m2 at 75 kg (an estimate, not measured on a jump). Without it 80 kg on 40 cords fell
+  to 14.1 m instead of 19.5 m and came back to 36.1 m instead of 29.6 m, so the first version's
+  bundles were too thin for the trained range.
+- **Loss of the later bounces.** Integrated over full cycles, the learned law loses 32 % on the first
+  and 0-1 % on a repeated one; the fibre model loses 17 % on repeated cycles. From the first turning
+  point on, a friction of 9.3 % of the cord force opposes stretching and shortening (17 % a cycle).
+- **Take-off speed.** The hand's path ended inside the last held step, so the body was let go too
+  slowly, and more so with finer steps (sideways reach at the first low point 3.0 / 2.4 / 1.3 m at
+  60 / 120 / 240 Hz). Now set at the release: 3.6 / 3.5 / 3.5 m, and every turning height and time
+  over 24 s agrees within 0.1 m and 0.1 s between the three.
+- **Bounce and swing trade energy.** After ~12 s the bounces grow again (27 to 28.4 m). Not an error:
+  a leap without sideways speed just decays, and a separate model (point mass, massless cord with the
+  same law, 0.2 ms steps) does the same. The cord bounces about twice per swing, the resonance of a
+  spring pendulum. That model and the chain, 75 kg / 50 cords: low 18.5 / 18.8 m, high 35.4 / 33.9 m,
+  low 23.2 / 22.8 m, sideways 4.2 / 3.6 m at the first low point.
+- **Lag.** Two causes. A physics step takes 4-5 ms with the cord slack but 14-17 ms while it
+  tightens (new loading histories, new force tables), more than a frame; the first version's note of
+  3.9 ms was a mean over mostly slack time. The physics now runs ahead in a worker and is shown
+  between its steps: no frame waited for it in a 20 s jump. And the camera's smoothing trailed by an
+  amount that depended on the frame time (15 cm at 18 m/s between 16 and 33 ms); now exact.
+- **Past the trained range, to the break.** NOT learned (`lockedCord`): the fibre pulls up to 185 %,
+  then a straight line to the maker's 1.11 kN per cord. The bundle can be made thinner than the
+  weight asks for; it breaks from ~10.7 kg per cord (10 cords: 110 kg).
 
 `tools/bungee_scene.ts`, 60 Hz (the demo's step):
 
 | Jumper / cords | Largest strain | Lowest ring height | Peak force |
 |---|---|---|---|
-| 45 kg / 30 | 104 % | 22.2 m | 1.32 kN, 2.99 g |
-| 60 kg / 30 | 127 % | 19.5 m | 1.51 kN, 2.57 g |
-| 62 kg / 40 | 107 % | 22.0 m | 1.79 kN, 2.95 g |
-| 75 kg / 40 | 122 % | 20.2 m | 1.96 kN, 2.67 g |
-| 80 kg / 40 | 127 % | 19.5 m | 2.02 kN, 2.57 g |
-| 82 kg / 55 | 104 % | 22.3 m | 2.41 kN, 3.00 g |
-| 110 kg / 55 | 127 % | 19.5 m | 2.78 kN, 2.57 g |
-| 80 kg / 40, 240 Hz | 128 % | 19.5 m | 2.04 kN, 2.60 g |
+| 45 kg / 30 | 135 % | 18.9 m | 1.65 kN, 3.7 g |
+| 75 kg / 50 | 136 % | 18.8 m | 2.77 kN, 3.8 g |
+| 110 kg / 75 | 133 % | 19.0 m | 4.11 kN, 3.8 g |
+| 200 kg / 130 | 140 % | 18.3 m | 7.36 kN, 3.8 g |
+| 105 kg / 10 | 213 % | 3.2 m | 10.9 kN, 10.6 g, holds |
+| 110 kg / 10 | 215 % | breaks at 3.0 m | 10.9 kN |
+| 150 kg / 15 | 213 % | 3.3 m | 16.0 kN, 10.9 g, holds |
+| 160 kg / 15 | 214 % | breaks at 3.0 m | 16.5 kN |
 
-No cord broke. The browser gives 1.97 kN and 122 % for 75 kg. Not compared with a measured jump: the
-bounces die out within about 15 s, and whether a real bungee takes longer is not checked.
+**Still not compared with a measured jump.** No height or acceleration record of a real jump was
+found (2026-12-22). Published figures for all-rubber cords are ~200 % stretch and ~3 times the body
+weight (Kockelman & Hubbard 2004, abstract); this sheathed cord is stiffer: 136 % and 3.8.
 
-Cost at 1024x768 on the RTX 4060 Ti, timed on the GPU queue: 1.3 to 3.3 ms to draw (reflection and
-shadow map included), 3.9 ms of CPU for a physics step. The frame rate on screen was not measured
-(the browser pane was in the background).
+Drawing at 1024x768 on the RTX 4060 Ti: 4.0 ms (median, CPU and GPU). The browser pane itself ran at
+30 frames per second in every scene, so 60 on screen was not measured.
 
 Scene: `demo/bungee/`, loaded when first picked (about 13 MB). Models and light: `art/bungee/`.
 

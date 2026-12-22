@@ -21,13 +21,9 @@ export const BUNGEE = {
   leap: [1.7, 1.1],                  // m/s at take-off: out, up
 } as const;
 
-/** Cord bundles by body weight: the most a bundle is offered for keeps its largest stretch inside
- *  the learned cord's trained range (140 %), see tools/bungee_scene.ts. */
-export const BUNDLES = [
-  { cords: 30, label: 'hafif', maxKg: 60 },
-  { cords: 40, label: 'orta', maxKg: 80 },
-  { cords: 55, label: 'ağır', maxKg: 110 },
-];
+/** Cords in the bundle for a body weight: at most ~1.55 kg on each, which keeps the largest stretch
+ *  about inside the learned cord's trained range (142 %), see tools/bungee_scene.ts. */
+export const cordsFor = (kg: number) => Math.ceil(kg / 1.55 / 5) * 5;
 
 /** Hanging loop (catenary) of rope length L between two points, n nodes evenly along it. */
 export function catenary(a: readonly number[], b: readonly number[], L: number, n: number): number[][] {
