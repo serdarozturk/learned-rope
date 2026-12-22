@@ -2398,6 +2398,27 @@ cord and the jumper's body out of the bridge.
   take-off threw a 45 kg jumper with 17 g. The body has its own contacts, from 0.6 s after the leap.
 - Not in it: strength lost where the cord bends over a steel edge, abrasion, the canyon's walls.
 
+## Bungee: long lens and selfie stick (2026-12-22)
+
+Two views in place of the free camera (`moveCamera` in `demo/bungee/scene.ts`):
+
+- **Tele:** a fixed long lens over the canyon, higher than the bridge, ahead of the leap and to one
+  side. It only turns and zooms.
+- **Selfie:** a camera on a 0.92 m stick in the right hand. The arm is part of the simulated body: it
+  reaches ahead with limited muscle torque and stays tensed (`STICK` in `ragdoll.ts`), so the cord's
+  catch throws it over the head as it would a real arm. Damped like the other limbs it swung twice
+  afterwards; it has its own damping, about 0.6 of critical. Strength and damping are estimates and the
+  stick weighs nothing. The fist is a second morph target of the gloves (`addGrip` in `body.ts`).
+- The stick is there from the start of a jump or not at all: choosing the view starts a new jump.
+  Without it the jump is the same as before, bit for bit; with it the peak load and the lowest point
+  differ by at most 0.02 g and 0.13 m (75, 115 and 180 kg).
+- The selfie picture is steadied against the breast, not the world; against the world the jumper left
+  the picture for half a second at the catch. Its upright leans back 45 degrees, since the camera can
+  look straight down the breast's own upright.
+- **Seen on the way, not changed:** the jumper turns about the cord at 200-400 degrees/s after the first
+  catch, with or without the stick. Nothing in the model resists that twist (the ring turns freely). Not
+  checked against a real jump.
+
 ## The demo's interface (2026-12-22)
 
 - **Two places** (`demo/nav.ts`): the bungee jump is the demo and what the page opens on; the test

@@ -67,7 +67,7 @@ export class BungeeSim {
   private readonly e: number;
   private readonly r: number;
 
-  constructor(readonly mat: RopeMaterial, readonly kg: number, readonly cords: number, seed: number) {
+  constructor(readonly mat: RopeMaterial, readonly kg: number, readonly cords: number, seed: number, stick = false) {
     const c = this.chain = new Chain(mat, bungeeStart(), seed);
     this.e = c.n - 1;
     rigBungee(c, kg, cords);
@@ -79,7 +79,7 @@ export class BungeeSim {
     for (const f of c.strength) weak = Math.min(weak, f);
     for (let k = 0; k < c.strength.length; k++) c.strength[k] *= mat.mbl / weak;
     c.grab(this.e);
-    this.body = new Ragdoll(kg);
+    this.body = new Ragdoll(kg, undefined, stick);
     const r = bundleRadius(cords), L = c.L0[0];
     this.r = r;
     c.solids = (x, p, w) => this.bridge.contact(x, p, w, c.broken, c.n, r, L);

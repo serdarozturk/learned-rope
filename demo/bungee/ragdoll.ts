@@ -87,6 +87,17 @@ function turns(p: Pose, out: Q[]) {
   }
 }
 
+// The right arm holding a camera on a stick (joints 8-10): reaching ahead at breast height, thumb up.
+// Unlike the other limbs it stays tensed all through the jump, and is damped (c, N m s/rad) at 0.6 of
+// critical: with the other limbs' damping it swung twice after the catch like a spring. The stick
+// itself weighs nothing here.
+const STICK = { fwd: 1.30, up: 0.02, elbow: 0.22, roll: 0.75, bend: 0.50, k: [150, 70, 14], tau: 12, c: [9, 2.8, 0.3] };
+function stickArm(out: Q[]) {
+  out[8] = qmul(about(X, -STICK.up), qmul(about(Y, STICK.fwd), about(X, -STICK.roll)));
+  out[9] = about(Y, STICK.elbow);
+  out[10] = qmul(about(X, -STICK.roll), about(Y, -STICK.bend));     // bent towards the little finger
+}
+
 // --- the leap: on the platform the feet stand and the legs push
 const TK = 0.08, D0 = 0.195;             // s the push starts, m the knees bend
 const drop = (k: number) => 0.415 * (1 - Math.cos(0.85 * k)) + 0.41 * (1 - Math.cos(0.70 * k));
@@ -115,7 +126,7 @@ export class Ragdoll {
   solids: Solids | null = null;                    // the bridge
   private near: number[] = [];
 
-  constructor(readonly kg: number, readonly substeps = 32 /* per 1/60 s */) {
+  constructor(readonly kg: number, readonly substeps = 32 /* per 1/60 s */, readonly stick = false) {
     const base = Math.min(kg, 75), over = Math.max(kg - 75, 0), girth = Math.sqrt(kg / 75) - 1;
     let sum = 0, extra = 0;
     for (const p of P) { sum += p.m; extra += p.extra; }
@@ -135,6 +146,7 @@ export class Ragdoll {
     const br = Math.sin(t * 1.9);
     // arms held out, swung down and back with the knees, then up and forward with the push
     turns({ kneel: k, hip: 0.25 * c, fwd: 0.05 - 0.45 * c + 0.45 * ease((t - 0.1) / 0.28), lift: -0.06 + 0.02 * br - 0.75 * c + 0.30 * ease((t - 0.1) / 0.28), elbow: 0.12 + 0.2 * c, arch: 0.02 * br + 0.30 * c, look: 0.24 - 0.35 * ease((t + 0.3) / 0.5) }, this.want.q);
+    if (this.stick) stickArm(this.want.q);
     const lean = 0.03 + 0.47 * u * u + 0.006 * Math.sin(t * 2.6);
     const root = qmul(about(Z, -lean), qmul(about(Y, Math.PI / 2), about(X, 0.12 * c)));
     this.x.set([0, 0, 0], 0); this.q.set(root, 0);
@@ -207,6 +219,7 @@ export class Ragdoll {
     const k = this.want.k;
     k[0] = k[1] = 70 + 110 * e; k[2] = 12 + 24 * e;
     for (const o of [3, 8]) { k[o] = 7 + 48 * e; k[o + 1] = 3.5 + 18 * e; k[o + 2] = 0.5 + 1.2 * e; k[o + 3] = 35 + 90 * e; k[o + 4] = 18 + 50 * e; }
+    if (this.stick) { stickArm(this.want.q); STICK.k.forEach((s, i) => { k[8 + i] = s; }); }
   }
 
   private sub(h: number, f: readonly number[]) {
@@ -252,7 +265,7 @@ export class Ragdoll {
     for (let n = 0; n < NJ; n++) {
       const j = JOINTS[n], a = 3 * j.a, b = 3 * j.b, dx = w[b] - w[a], dy = w[b + 1] - w[a + 1], dz = w[b + 2] - w[a + 2], l = Math.hypot(dx, dy, dz);
       if (l < 1e-9) continue;
-      const c = j.c * (1 + 0.6 * this.want.k[n] / SOFT[n]);          // tense muscles damp more
+      const c = this.stick && n >= 8 && n <= 10 ? STICK.c[n - 8] : j.c * (1 + 0.6 * this.want.k[n] / SOFT[n]);   // tense muscles damp more
       this.invI(j.a, dx / l, dy / l, dz / l, T1); this.invI(j.b, dx / l, dy / l, dz / l, T2);
       const W = (T1[0] * dx + T1[1] * dy + T1[2] * dz + T2[0] * dx + T2[1] * dy + T2[2] * dz) / l, p = (c * h * l) / (1 + c * h * W);
       for (let d = 0; d < 3; d++) { w[a + d] += p * T1[d]; w[b + d] -= p * T2[d]; }
@@ -289,7 +302,7 @@ export class Ragdoll {
     if (sn > 1e-9) {
       const t = (2 * Math.atan2(sn, Math.abs(ew)) * (ew < 0 ? -1 : 1)) / sn;
       ex *= t; ey *= t; ez *= t;
-      this.twist(A, B, ex, ey, ez, 1 / (this.want.k[n] * h2), j.tau * h2);
+      this.twist(A, B, ex, ey, ez, 1 / (this.want.k[n] * h2), (this.stick && n === 10 ? STICK.tau : j.tau) * h2);
     }
     // the joint itself
     this.arm(A, j.p, R1); this.arm(B, j.p, R2);

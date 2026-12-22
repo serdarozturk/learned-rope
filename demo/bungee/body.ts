@@ -85,3 +85,36 @@ export function addBuild(mesh: THREE.Mesh, M: THREE.Matrix4) {
   g.morphTargetsRelative = true;
   mesh.updateMorphTargets();
 }
+
+/** The camera stick in the right fist, rest pose: a point on its axis and its direction (out past the
+ *  thumb, 20 degrees across the palm). */
+export const FIST = { at: new THREE.Vector3(-0.815, 1.373, -0.015), dir: new THREE.Vector3(-Math.sin(0.35), 0, Math.cos(0.35)) };
+
+/** Second morph target of the gloves: the right fingers closed round the stick, the thumb along it. */
+export function addGrip(mesh: THREE.Mesh, M: THREE.Matrix4) {
+  const g = mesh.geometry, P = g.attributes.position, N = g.attributes.normal, n = P.count, inv = M.clone().invert();
+  const dp = new Float32Array(3 * n), dn = new Float32Array(3 * n), p = new THREE.Vector3(), q = new THREE.Vector3(), nn = new THREE.Vector3();
+  const { at, dir } = FIST, e = new THREE.Vector3(-dir.z, 0, dir.x), Y = new THREE.Vector3(0, 1, 0);   // e: towards the fingertips
+  const r = 0.025;                                         // stick and half a finger
+  const nm = new THREE.Matrix3().getNormalMatrix(M), nmi = new THREE.Matrix3().getNormalMatrix(inv);
+  for (let i = 0; i < n; i++) {
+    p.fromBufferAttribute(P, i).applyMatrix4(M);
+    if (p.x > -0.70) continue;
+    q.copy(p).sub(at);
+    const s = q.dot(e), up = q.y, along = q.dot(dir);
+    nn.fromBufferAttribute(N, i).applyMatrix3(nm).normalize();
+    if (p.z > 0.040) q.copy(p).addScaledVector(Y, 0.012 * smooth((p.z - 0.040) / 0.02));
+    else if (s > 0) {
+      const a = s / r;                                     // rolled up on a circle round the stick
+      q.copy(at).addScaledVector(dir, along).addScaledVector(e, up * Math.sin(a)).addScaledVector(Y, up * Math.cos(a));
+      const ne = nn.dot(e), nu = nn.y, nd = nn.dot(dir);
+      nn.set(0, 0, 0).addScaledVector(dir, nd).addScaledVector(e, ne * Math.cos(a) + nu * Math.sin(a)).addScaledVector(Y, nu * Math.cos(a) - ne * Math.sin(a));
+    } else continue;
+    q.applyMatrix4(inv); nn.applyMatrix3(nmi).normalize();
+    dp.set([q.x - P.getX(i), q.y - P.getY(i), q.z - P.getZ(i)], 3 * i);
+    dn.set([nn.x - N.getX(i), nn.y - N.getY(i), nn.z - N.getZ(i)], 3 * i);
+  }
+  g.morphAttributes.position!.push(new THREE.BufferAttribute(dp, 3));
+  g.morphAttributes.normal!.push(new THREE.BufferAttribute(dn, 3));
+  mesh.updateMorphTargets();
+}

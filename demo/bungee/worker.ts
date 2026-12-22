@@ -7,7 +7,7 @@ import { BungeeSim, lockedCord } from '../rope/bungeeSim';
 import { weakest } from '../rope/chain';
 import { BLOCK, FRAME_HZ, HEAD, LEAD, stride } from './frames';
 
-export type ToWorker = { type: 'jump'; id: number; kg: number; cords: number; seed: number } | { type: 'played'; id: number; frame: number };
+export type ToWorker = { type: 'jump'; id: number; kg: number; cords: number; seed: number; stick: boolean } | { type: 'played'; id: number; frame: number };
 export type FromWorker = { type: 'ready' } | { type: 'failed' } | { type: 'frames'; id: number; first: number; count: number; data: Float32Array; ms: number; substeps: number };
 
 const post = (m: FromWorker, t: Transferable[] = []) => (self as unknown as Worker).postMessage(m, t);
@@ -19,13 +19,13 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
   const m = ev.data;
   if (m.type === 'played') { if (m.id === job) { played = m.frame; wake?.(); } return; }
   job = m.id; played = 0; wake?.();
-  void run(m.id, m.kg, m.cords, m.seed);
+  void run(m.id, m.kg, m.cords, m.seed, m.stick);
 };
 
-async function run(id: number, kg: number, cords: number, seed: number) {
+async function run(id: number, kg: number, cords: number, seed: number, stick: boolean) {
   const m = await mat;
   if (!m || id !== job) return;
-  const sim = new BungeeSim(lockedCord(m), kg, cords, seed), n = sim.chain.n, S = stride(n);
+  const sim = new BungeeSim(lockedCord(m), kg, cords, seed, stick), n = sim.chain.n, S = stride(n);
   const last = sim.body.q.slice();
   // near a break the steps are 16 times finer, for the slow motion there
   let fine = false, cut = -1;

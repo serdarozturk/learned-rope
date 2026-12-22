@@ -3,11 +3,12 @@
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BUNGEE } from '../rope/bungeeShape';
-import { addBuild, build } from './body';
+import { addBuild, addGrip, build, FIST } from './body';
 import { PARTS } from './ragdoll';
 
 const PELVIS = new THREE.Vector3(0, 0.985, -0.005);      // centre of the pelvis part in the model
 const CUFF = new THREE.Vector3(0, 0.150, -0.022);        // on the shin's axis, beside the foot bone
+const HAND_R = PARTS.indexOf('handR'), STICK_L = 0.92;   // m, fist to camera
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0);
 const clamp01 = (x: number) => Math.min(Math.max(x, 0), 1);
 const ease = (x: number) => { const t = clamp01(x); return t * t * (3 - 2 * t); };
@@ -26,6 +27,14 @@ export class Jumper {
   readonly head = new THREE.Vector3();
   readonly com = new THREE.Vector3();
   readonly eye = { pos: new THREE.Vector3(), dir: new THREE.Vector3(), up: new THREE.Vector3() };
+
+  /** The camera on the stick in the right hand: its place, what it looks at, its upright; the breast's turn. */
+  readonly selfie = { pos: new THREE.Vector3(), at: new THREE.Vector3(), up: new THREE.Vector3(), body: new THREE.Quaternion() };
+  private readonly stick = new THREE.Group();
+  private readonly lens = new THREE.Group();
+  private readonly mount: THREE.Mesh;
+  private readonly gloves: THREE.Mesh;
+  private readonly grip = new THREE.Vector3();           // wrist to stick, rest pose
 
   static async load() {
     const g = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + 'bungee/jumper.glb');
@@ -47,6 +56,9 @@ export class Jumper {
       if (m.isMesh) { m.castShadow = m.receiveShadow = true; m.frustumCulled = false; this.meshes.push(m); }
     });
     for (const m of this.meshes) addBuild(m, m.matrixWorld);
+    this.gloves = this.meshes.find((m) => /glove/i.test(m.name))!;
+    addGrip(this.gloves, this.gloves.matrixWorld);
+    this.grip.copy(FIST.at).sub(this.named.handR.b.getWorldPosition(new THREE.Vector3()));
     const web = new THREE.MeshStandardMaterial({ color: 0xb98a10, roughness: 0.6 });
     for (let i = 0; i < 2; i++) {
       const s = new THREE.Mesh(new THREE.BoxGeometry(0.030, 1, 0.007), web);
@@ -56,7 +68,26 @@ export class Jumper {
     this.ring = new THREE.Mesh(new THREE.TorusGeometry(0.034, 0.0075, 12, 28), new THREE.MeshStandardMaterial({ color: 0xb9bec4, metalness: 1, roughness: 0.25 }));
     this.ring.castShadow = true;
     this.group.add(this.ring);
+    // the stick along +y from the grip: handle, two tubes, and the camera on its end
+    const rod = (r: number, a: number, b: number, color: number, metal: number) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, b - a, 14), new THREE.MeshStandardMaterial({ color, metalness: metal, roughness: metal ? 0.35 : 0.8 }));
+      m.position.y = (a + b) / 2; this.stick.add(m);
+    };
+    rod(0.0150, -0.10, 0.09, 0x15181a, 0); rod(0.0085, 0.09, 0.48, 0x2b2f33, 0.6); rod(0.0055, 0.48, STICK_L - 0.10, 0x8d9499, 1);
+    // the camera's arm, out of the camera's own picture
+    this.mount = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.11, 10), new THREE.MeshStandardMaterial({ color: 0x1b1e21, roughness: 0.6 }));
+    this.mount.position.y = STICK_L - 0.055; this.stick.add(this.mount);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.048, 0.032), new THREE.MeshStandardMaterial({ color: 0x1b1e21, roughness: 0.6 }));
+    const eye = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.012, 20), new THREE.MeshStandardMaterial({ color: 0x05070a, roughness: 0.1 }));
+    eye.rotation.x = Math.PI / 2; eye.position.set(0.016, 0.006, 0.020);
+    this.lens.add(body, eye);
+    this.stick.traverse((o) => { o.castShadow = true; }); this.lens.traverse((o) => { o.castShadow = true; });
+    this.stick.visible = this.lens.visible = false;
+    this.group.add(this.stick, this.lens);
   }
+
+  /** Stick in the hand or not; seen from its own camera, that camera is not drawn. */
+  holdStick(on: boolean, own: boolean) { this.stick.visible = on; this.lens.visible = this.mount.visible = on && !own; this.gloves.morphTargetInfluences![1] = on ? 1 : 0; }
 
   /** The figure's build for a body weight (body.ts). */
   setWeight(kg: number) {
@@ -111,6 +142,17 @@ export class Jumper {
       s.quaternion.setFromUnitVectors(Y, d.divideScalar(l));
     });
     named.head.b.getWorldPosition(this.head);
+    // the stick lies across the palm, out past the thumb and forwards
+    const hand = turned[HAND_R], s = this.selfie, dir = FIST.dir.clone().applyQuaternion(hand);
+    this.stick.position.copy(this.grip).applyQuaternion(hand).add(new THREE.Vector3().setFromMatrixPosition(named.handR.b.matrixWorld));
+    this.stick.quaternion.setFromUnitVectors(Y, dir);
+    // (leaning back: with the breast's own upright the picture spun when the cord's pull took the arm
+    // over the head, where the camera looks straight down that axis)
+    s.body.copy(turned[2]);
+    s.up.set(0, 1, -1).normalize().applyQuaternion(turned[2]);
+    s.at.set(0, 1, 0).applyQuaternion(turned[3]).multiplyScalar(0.02).add(this.head);
+    s.pos.copy(this.stick.position).addScaledVector(dir, STICK_L);
+    this.lens.position.copy(s.pos); this.lens.up.copy(s.up); this.lens.lookAt(s.at);
     const face = turned[3];
     this.eye.dir.set(0, 0, 1).applyQuaternion(face);
     this.eye.up.set(0, 1, 0).applyQuaternion(face);

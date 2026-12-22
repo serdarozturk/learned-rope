@@ -10,7 +10,6 @@ import * as THREE from 'three/webgpu';
 import { Closeup, Fray } from '../closeup';
 import { perf } from '../perf';
 import { chips, kv, loadBar, num, syncChips } from '../ui';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { G } from '../rope/chain';
 import type { RopeMaterial } from '../rope/materials';
 import { LOOKS, RopeMesh } from '../rope/ropeMesh';
@@ -21,8 +20,10 @@ import { Jump } from './frames';
 import { Splash } from './splash';
 import type { FromWorker, ToWorker } from './worker';
 
-type View = 'film' | 'deck' | 'eyes' | 'free';
-const VIEWS: [View, string][] = [['film', 'Takip'], ['deck', 'Köprü'], ['eyes', 'Kask'], ['free', 'Serbest']];
+type View = 'film' | 'deck' | 'tele' | 'eyes' | 'selfie';
+const VIEWS: [View, string][] = [['film', 'Takip'], ['deck', 'Köprü'], ['tele', 'Tele'], ['eyes', 'Kask'], ['selfie', 'Selfie']];
+// the long lens: over the canyon, higher than the bridge, ahead of the leap and to one side
+const TELE = new THREE.Vector3(33, 61, 37);
 const KG: [number, number] = [45, 200];
 // Bundles to choose from. What one cord carries in this leap was measured (tools/bungee_scene.ts):
 // every bundle held up to HOLDS kg per cord and broke from BREAKS kg on.
@@ -59,9 +60,6 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   scene.add(sun, sun.target);
 
   const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.05, 12000);
-  const orbit = new OrbitControls(camera, renderer.domElement);
-  orbit.enabled = false;
-  orbit.minDistance = 3; orbit.maxDistance = 90; orbit.enableDamping = true;
 
   // the bundle
   const L0 = new Float64Array(BUNGEE.nodes - 1).fill(BUNGEE.length / (BUNGEE.nodes - 1));
@@ -97,7 +95,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
 
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   const send = (m: ToWorker) => worker.postMessage(m);
-  let jump = new Jump(0, BUNGEE.nodes), kg = 75, cords = 50, visR = 0.03, failed = false, sent = 0;
+  let jump = new Jump(0, BUNGEE.nodes), stick = false, kg = 75, cords = 50, visR = 0.03, failed = false, sent = 0;
   worker.onmessage = (ev: MessageEvent<FromWorker>) => {
     const m = ev.data;
     if (m.type === 'failed') failed = true;
@@ -116,7 +114,9 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   function restart() {
     kg = Number(kgIn.value); cords = chosen(kg);
     jump = new Jump(jump.id + 1, BUNGEE.nodes);
-    send({ type: 'jump', id: jump.id, kg, cords, seed: seed++ });
+    stick = viewSel.value === 'selfie';
+    jumper.holdStick(stick, stick);
+    send({ type: 'jump', id: jump.id, kg, cords, seed: seed++, stick });
     begun = false; sent = 0;
     visR = bundleRadius(cords);
     cord.setLook(LOOKS.bundle, 1);
@@ -191,9 +191,9 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     x.sub(last).add(lag).multiplyScalar(Math.exp(-dt / tau)).add(target).sub(lag);
     last.copy(target);
   }
+  const onBody = new THREE.Quaternion();                                   // the selfie camera's turn from the breast
   function moveCamera(dt: number) {
     const view = viewSel.value as View;
-    orbit.enabled = view === 'free';
     let fov = 40;
     camera.up.set(0, 1, 0);
     if (view === 'eyes') {
@@ -211,10 +211,24 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
       look.copy(jumper.com);
       follow(focus, lastLook, look, dt, 0.10);
       camera.lookAt(focus);
-    } else if (view === 'free') {
-      if (cut) { camera.position.set(26, 36, 24); orbit.target.set(2, 34, 0); }
-      orbit.update();
-      camera.position.y = Math.max(camera.position.y, 1.5);        // not under the water
+    } else if (view === 'tele') {
+      // a long lens on a tripod: it only turns and zooms, wider in the fall to show the cord
+      const s = ease((t - 0.2) / 1.6);
+      camera.position.copy(TELE);
+      look.copy(jumper.com); look.y += 0.2 + 0.9 * s;
+      follow(focus, lastLook, look, dt, 0.10);
+      camera.lookAt(focus);
+      fov = (2 * Math.atan((2.0 + 1.7 * s) / TELE.distanceTo(focus)) * 180) / Math.PI;
+    } else if (view === 'selfie') {
+      // on the stick in the jumper's hand: the body stays upright in the picture, the world turns
+      fov = 74;
+      const { pos, at, up, body } = jumper.selfie;
+      camera.position.copy(pos).addScaledVector(up, 0.06);
+      camera.position.y = Math.max(camera.position.y, 0.2);
+      // steadied against the body, not the world: the jumper stays in the picture through the catch
+      const q = new THREE.Quaternion().copy(body).invert().multiply(new THREE.Quaternion().setFromRotationMatrix(m4.lookAt(camera.position, at, up)));
+      if (cut) onBody.copy(q); else onBody.slerp(q, 1 - Math.exp(-dt / 0.06));
+      camera.quaternion.copy(body).multiply(onBody);
     } else {
       // film: close on the platform, then out over the canyon and down with the jumper
       const s = ease((t - 0.15) / 1.5);
@@ -233,7 +247,10 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     camera.setViewOffset(innerWidth, innerHeight, -shift, 0, innerWidth, innerHeight);
     if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   }
-  viewSel.onchange = () => { cut = true; jumper.helmetCam(viewSel.value === 'eyes'); };
+  viewSel.onchange = () => { cut = true; jumper.helmetCam(viewSel.value === 'eyes');
+    // the stick is in the hand from the start of a jump or not at all
+    if (viewSel.value === 'selfie' && !stick) restart(); else jumper.holdStick(stick, viewSel.value === 'selfie');
+  };
   kgIn.oninput = () => { describe(); jumper.setWeight(Number(kgIn.value)); };
   bunSel.onchange = () => { describe(); restart(); };
   kgIn.onchange = () => restart();
@@ -319,7 +336,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   const old = { exposure: 1 };
   if (new URLSearchParams(location.search).has('debug')) {
     (window as unknown as { __bungee: unknown }).__bungee = {
-      get jump() { return jump; }, get slow() { return slowBy; }, closeup, orbit, jumper, camera, scene, valley, sun, renderer, get t() { return t; }, ui,
+      get jump() { return jump; }, get slow() { return slowBy; }, closeup, jumper, camera, scene, valley, sun, renderer, get t() { return t; }, ui,
       // runs the jump ahead without drawing (for pictures of a set moment)
       async skip(to: number) {
         frozen = true;
@@ -346,7 +363,6 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
       active = false;
       renderer.toneMappingExposure = old.exposure;
       closeup.show(false);
-      orbit.enabled = false;
     },
     render(dt: number) {
       if (!begun && jump.ready) begin();
