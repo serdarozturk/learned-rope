@@ -2356,8 +2356,10 @@ Known limits:
 
 `demo/closeup.ts`, used by the rope scenes and the bungee. A second camera draws the segment nearest
 to breaking (largest tension / (strength x bend factor), `weakest()` in `demo/rope/chain.ts`) into a
-canvas in the top right corner, with that ratio as a bar. When a rope breaks it stays on the break,
-then goes with one of the torn ends. Both the close-up and the slow motion can be switched off.
+canvas in the top right corner, with that ratio as a bar. The camera is fixed to the rope's own frame
+(position without any lag, turning with the rope; only levelling and the change to another segment
+are gradual), so the rope stands still in the picture: 0.0 px of motion before a break. After a break
+it is fixed to the torn end on the rope's fixed side. Both the close-up and the slow motion can be switched off.
 
 - **Slow motion is simulated, not replayed.** The physics step gets finer with the speed (24
   substeps per frame as before). Rope scenes: x8 from 96.5 % of the local strength (55 % in the
@@ -2375,3 +2377,23 @@ then goes with one of the torn ends. Both the close-up and the slow motion can b
 - **Picture only:** the torn strands (count, length, opening) are drawn, not simulated; the chain has
   no strands. Each torn end is drawn half a segment past its last node, so the ends meet at the
   moment of the break. The rope is drawn at 2x its radius in the close-up too.
+
+## Bungee: contact with the bridge (2026-12-22)
+
+The cord went through the arch and the platform: the bungee's chain had no solids. (The learned model
+is the material: stretch, loss, break. Contact is the solver's.) `demo/rope/solids.ts` now keeps the
+cord and the jumper's body out of the bridge.
+
+- **Shapes:** 304 box beams within 16 m of the platform, written by the bridge's own Blender script
+  (`bridge.py -- solids` -> `demo/rope/bridgeSolids.json`), so they match what is drawn. Left out:
+  paint, web stiffeners, railing bars under 3 cm.
+- **Whole segments, not nodes:** a stretched cord's nodes are up to half a metre apart and the braces
+  12 cm thick. The deepest point of a segment is moved out along the box's normal, with Coulomb
+  friction (0.3, an estimate). The radius is the bundle's, thinner when stretched.
+- **Checked** (16-24 s of a jump, seven weight / bundle pairs): the cord's centre line is inside a
+  beam in 0 frames; before, in 125 of 1321, up to 21 cm deep. Peaks and turning heights are as
+  before (75 kg: 3.69 g; 33.5 m), 60 and 240 Hz agree, 180 kg / 20 cords holds and 200 / 20 breaks.
+- The contact does not move the last node: a brush of the last piece with the platform's edge at
+  take-off threw a 45 kg jumper with 17 g. The body has its own contacts, from 0.6 s after the leap.
+- Not in it: strength lost where the cord bends over a steel edge, abrasion, the canyon's walls.
+

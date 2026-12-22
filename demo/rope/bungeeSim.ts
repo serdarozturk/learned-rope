@@ -9,11 +9,14 @@
 //    times more than air.
 //  * The cord's loss per bounce after the first. The learned law loses 32 % on the first stretch and
 //    almost nothing on a repeated full cycle, where the fibre model it was trained on loses 17 %.
+//  * Contact of cord and body with the bridge (solids.ts), from the bridge model's own beams.
 //  * The sheath lock past the trained range, up to the break (lockedCord). NOT learned.
 import { Chain, G } from './chain';
 import type { SegmentLaw } from './learned';
 import type { RopeMaterial } from './materials';
-import { BUNGEE, bungeeStart, rigBungee } from './bungeeShape';
+import { BUNGEE, bundleRadius, bungeeStart, rigBungee } from './bungeeShape';
+import bridge from './bridgeSolids.json';
+import { Solids } from './solids';
 import { NB, Ragdoll } from '../bungee/ragdoll';
 
 /** Share of the cord force that friction inside the cord adds while it stretches and takes away while
@@ -60,7 +63,9 @@ export class BungeeSim {
   emax = 0;
   wet = -1;                            // s, when the head met the water after a break (-1: dry)
   readonly body: Ragdoll;
+  readonly bridge = new Solids(bridge as number[][]);
   private readonly e: number;
+  private readonly r: number;
 
   constructor(readonly mat: RopeMaterial, readonly kg: number, readonly cords: number, seed: number) {
     const c = this.chain = new Chain(mat, bungeeStart(), seed);
@@ -75,12 +80,18 @@ export class BungeeSim {
     for (let k = 0; k < c.strength.length; k++) c.strength[k] *= mat.mbl / weak;
     c.grab(this.e);
     this.body = new Ragdoll(kg);
+    const r = bundleRadius(cords), L = c.L0[0];
+    this.r = r;
+    c.solids = (x, p, w) => this.bridge.contact(x, p, w, c.broken, c.n, r, L);
   }
 
   get held() { return this.chain.held >= 0; }
 
   step(h: number) {
     const c = this.chain, o = 3 * this.e, { x, v } = c, { body } = this;
+    this.bridge.prepare(x, v, c.n, this.r, h);
+    // (the feet leave from the platform: the body meets the bridge only once it is clear of it)
+    if (this.t > BUNGEE.push + 0.6) body.solids = this.bridge;
     if (c.held >= 0 && this.t >= BUNGEE.push - 1e-9) {
       c.release();
       body.leap();

@@ -12,7 +12,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { G } from '../rope/chain';
 import type { RopeMaterial } from '../rope/materials';
 import { LOOKS, RopeMesh } from '../rope/ropeMesh';
-import { BUNGEE, cordsFor } from '../rope/bungeeShape';
+import { BUNGEE, cordsFor, bundleRadius } from '../rope/bungeeShape';
 import { SUN, loadValley } from './valley';
 import { Jumper } from './jumper';
 import { Jump } from './frames';
@@ -114,8 +114,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     jump = new Jump(jump.id + 1, BUNGEE.nodes);
     send({ type: 'jump', id: jump.id, kg, cords, seed: seed++ });
     begun = false; sent = 0;
-    // bundle radius: round cords packed at ~0.8
-    visR = 0.5 * mat.diameter * Math.sqrt(cords / 0.8);
+    visR = bundleRadius(cords);
     cord.setLook(LOOKS.bundle, 1);
     fray.setLook(LOOKS.bundle);
     closeup.show(false);
@@ -295,7 +294,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     closeup.show(active && closeIn.checked && (broke ? jump.wet < 0 || t < jump.wet + 0.6 : jump.ratio > (closeup.on ? 0.04 : 0.1)));
     if (!closeup.on) return;
     const k = broke ? jump.brokeAt : jump.breakK >= 0 ? jump.breakK : jump.weak;
-    closeup.aim(broke ? 'b' : jump.breakK >= 0 ? 'k' : 'w', jump, k, broke ? 0.75 * visR : visR * thin(k), camera.position, jump.ratio, broke, `${cords} kordonluk demet`, slowBy * (slowIn.checked ? 4 : 1), dt);
+    closeup.aim(String(jump.id), jump, k, broke ? 0.75 * visR : visR * thin(k), camera.position, jump.ratio, broke, `${cords} kordonluk demet`, slowBy * (slowIn.checked ? 4 : 1), dt);
     closeup.render(renderer, scene);
   }
 

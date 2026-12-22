@@ -10,9 +10,12 @@ export class Closeup {
   readonly el = document.createElement('div');
   private readonly target: THREE.CanvasTarget;
   private readonly bar: HTMLElement; private readonly text: HTMLElement; private readonly slow: HTMLElement;
-  private readonly at = new THREE.Vector3(); private readonly side = new THREE.Vector3(0, 0, 1);
-  private span = 0; private who = '';
-  private end = -1; private readonly off = new THREE.Vector3();   // the torn end followed (0 / 1), the view's offset from it
+  // the rig: a point on the rope (coordinate s in nodes, or a torn end), the rope's direction there,
+  // the way the camera stands off, and its up
+  private s = 0; private k = 0; private want = 0; private waited = 0; private end = -1; private who = '';
+  private readonly at = new THREE.Vector3(); private readonly dir = new THREE.Vector3(0, 1, 0);
+  private readonly side = new THREE.Vector3(0, 0, 1); private readonly up = new THREE.Vector3(0, 1, 0);
+  private readonly off = new THREE.Vector3(); private span = 0;
   on = false;
 
   constructor() {
@@ -30,38 +33,69 @@ export class Closeup {
 
   show(on: boolean) { if (on !== this.on) { this.on = on; this.el.style.display = on ? '' : 'none'; this.who = ''; } }
 
-  /** Points the camera at segment k of the chain x, from the main camera's side. id: a new one cuts
-   *  the picture over; r: drawn radius of the rope; load: tension over strength; slow: 1 / speed. */
+  /** Shows segment k of the chain c. The camera is fixed to the rope, like one that follows a person
+   *  from behind: the point stays in the middle without any lag, and the camera turns with the rope,
+   *  so however fast the rope moves it stands still in the picture and the world moves behind it. Only
+   *  slow things are free: it slides along the rope to a new weakest point, comes round to the main
+   *  camera's side (from), and levels itself. id: another one cuts; r: drawn radius of the rope;
+   *  load: tension over strength; slow: 1 / speed of the scene. */
   aim(id: string, c: { x: ArrayLike<number>; n: number; broken: ArrayLike<number> }, k: number, r: number, from: THREE.Vector3, load: number, broke: boolean, name: string, slow: number, dt: number) {
-    const o = 3 * k, x = c.x, a = V1.set(x[o], x[o + 1], x[o + 2]), b = V2.set(x[o + 3], x[o + 4], x[o + 5]);
-    if (broke) { tornEnd(x, k, 0, c.n, c.broken, END); a.fromArray(END); tornEnd(x, k, 1, c.n, c.broken, END); b.fromArray(END); }
-    const gap = a.distanceTo(b), mid = V3.addVectors(a, b).multiplyScalar(0.5);
-    const cut = id !== this.who;
+    const x = c.x, fade = (tau: number) => 1 - Math.exp(-dt / tau);
+    let cut = id !== this.who || (broke && this.end < 0 && Math.abs(this.s - k - 0.5) > 1);
     this.who = id;
-    // once broken the ends fly apart: look between them and widen a little, then go with the one
-    // that is still nearer to the view (a nylon end leaves it within milliseconds)
-    if (cut || !broke) this.end = -1;
-    const wide = r * 14;
-    if (broke && !cut && this.end < 0 && gap > wide) {
-      this.end = a.distanceToSquared(this.at) < b.distanceToSquared(this.at) ? 0 : 1;
-      this.off.subVectors(this.at, this.end ? b : a).clampLength(0, 0.4 * this.span);
-    }
-    const span = r * 15 + (broke ? (this.end < 0 ? Math.min(gap, wide) : r * 6) : 0);
-    this.span = cut ? span : this.span + (span - this.span) * (1 - Math.exp(-dt / 0.25));
-    if (this.end >= 0) this.at.copy(this.end ? b : a).add(this.off.multiplyScalar(Math.exp(-dt / 0.15)));
-    else if (cut) this.at.copy(mid);
-    else if (!broke) this.at.lerp(mid, 1 - Math.exp(-dt / 0.03));
-    else this.at.lerp(mid, 1 - Math.exp(-dt / 0.6));
+    // another segment takes over only when it stays ahead for a while: two near-equal ones would
+    // otherwise throw the picture to and fro
+    if (k !== this.want) { this.want = k; this.waited = 0; } else this.waited += dt;
+    if (cut || broke || this.waited > 0.3) this.k = k;
+    if (!broke) this.end = -1;
+    const P = V1, D = V2;
     if (!broke) {
-      const d = V4.subVectors(b, a).normalize();
-      V5.subVectors(from, mid); V5.addScaledVector(d, -V5.dot(d));
-      if (V5.lengthSq() > 1e-6) { V5.normalize(); if (cut) this.side.copy(V5); else this.side.lerp(V5, 1 - Math.exp(-dt / 0.2)).normalize(); }
+      const to = this.k + 0.5;
+      // along the rope to the new point; a far one is a cut
+      if (cut || Math.abs(to - this.s) > 12) { this.s = to; cut = true; } else this.s += (to - this.s) * fade(0.2);
+      const i = Math.min(Math.max(Math.floor(this.s), 0), c.n - 2), f = this.s - i, o = 3 * i;
+      P.set(x[o] + f * (x[o + 3] - x[o]), x[o + 1] + f * (x[o + 4] - x[o + 1]), x[o + 2] + f * (x[o + 5] - x[o + 2]));
+      const a = 3 * Math.max(i - 1, 0), b = 3 * Math.min(i + 2, c.n - 1);
+      D.set(x[b] - x[a], x[b + 1] - x[a + 1], x[b + 2] - x[a + 2]);
+      this.off.set(0, 0, 0);
+    } else {
+      // the torn end on the rope's fixed side (the first one, unless nothing is left of it)
+      const first = this.end < 0;
+      if (first) this.end = tornEnd(x, k, 0, c.n, c.broken, END) ? 0 : 1;
+      tornEnd(x, k, this.end, c.n, c.broken, END);
+      P.fromArray(END);
+      const a = 3 * (this.end ? k + 1 : Math.max(k - 2, 0)), b = 3 * (this.end ? Math.min(k + 3, c.n - 1) : k);
+      D.set(x[b] - x[a], x[b + 1] - x[a + 1], x[b + 2] - x[a + 2]);
+      if (first && !cut) this.off.subVectors(this.at, P); else this.off.multiplyScalar(Math.exp(-dt / 0.25));
     }
+    if (D.lengthSq() < 1e-12) D.copy(this.dir); else D.normalize();
+    V3.copy(from).sub(P).normalize();
+    if (cut) {
+      this.dir.copy(D); this.up.set(0, 1, 0);
+      this.side.copy(V3);
+    } else {
+      // turn with the rope (a loose end whips: more slowly there)
+      V4.copy(this.dir).lerp(D, fade(broke ? 0.16 : 0.05)).normalize();
+      if (V4.dot(this.dir) > -0.99) { Q1.setFromUnitVectors(this.dir, V4); this.side.applyQuaternion(Q1); this.up.applyQuaternion(Q1); this.dir.copy(V4); }
+      V4.copy(V3).addScaledVector(this.dir, -V3.dot(this.dir));
+      if (V4.length() > 0.25) this.side.lerp(V4.normalize(), fade(1.5));
+      this.up.lerp(UP, fade(1.2));
+    }
+    this.side.addScaledVector(this.dir, -this.side.dot(this.dir));
+    if (this.side.lengthSq() < 1e-6) this.side.set(this.dir.y, this.dir.z, this.dir.x).cross(this.dir);
+    this.side.normalize();
+    const span = r * (broke ? 21 : 16);
+    this.span = cut ? span : this.span + (span - this.span) * fade(0.25);
+    // after a break: a little past the end, where the other piece leaves
+    this.at.copy(P).add(this.off);
+    V5.copy(this.at).addScaledVector(this.dir, broke ? (this.end ? -1 : 1) * r * 3 * (1 - Math.min(this.off.length() / (r * 8), 1)) : 0);
     const cam = this.camera, dist = this.span / (2 * Math.tan((cam.fov * Math.PI) / 360));
-    cam.position.copy(this.at).addScaledVector(this.side, dist);
-    cam.up.set(0, 1, 0);
-    if (Math.abs(this.side.y) > 0.95) cam.up.set(1, 0, 0);
-    cam.lookAt(this.at);
+    // a little from above along the rope, for depth
+    V4.copy(this.side).addScaledVector(this.dir, 0.28 * (this.dir.dot(this.up) < 0 ? -1 : 1)).normalize();
+    cam.position.copy(V5).addScaledVector(V4, dist);
+    if (this.up.lengthSq() < 1e-4 || Math.abs(this.up.dot(V4)) > 0.98 * this.up.length()) this.up.copy(this.dir);
+    cam.up.copy(this.up).normalize();
+    cam.lookAt(V5);
     cam.near = dist * 0.2; cam.updateProjectionMatrix();
     const q = Math.min(load, 1);
     this.bar.style.width = `${100 * (broke ? 1 : q)}%`;
@@ -79,7 +113,7 @@ export class Closeup {
     renderer.setCanvasTarget(main);
   }
 }
-const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3(), V4 = new THREE.Vector3(), V5 = new THREE.Vector3();
+const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3(), V4 = new THREE.Vector3(), V5 = new THREE.Vector3(), Q1 = new THREE.Quaternion();
 
 // strands at a torn end: how many, their radius and length over the rope's radius, how far they open
 const TORN: Record<RopeLook['pattern'], [number, number, number, number]> = {

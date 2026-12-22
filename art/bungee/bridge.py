@@ -4,8 +4,10 @@ shadow in the canyon's baked light); run as a script it bakes ambient occlusion 
 colours and writes public/bungee/bridge.glb.
 
   blender --background --factory-startup --python bridge.py -- [preview] log=...
+With `solids` it only writes demo/rope/bridgeSolids.json: the same beams as boxes, for the contacts.
 Blender axes: x downstream (the way the jumper leaps), y along the bridge, z up.
 """
+import json
 import math
 import os
 import sys
@@ -27,6 +29,12 @@ class Parts:
     """Collects boxes and tubes per material into one mesh each."""
     def __init__(self):
         self.v, self.f, self.n = {}, {}, {}
+        self.solid, self.record = [], True
+
+    def box(self, mat, a, b, w, h, up):
+        """Notes a beam as a solid; paint, gratings and pieces thinner than 3 cm are left out."""
+        if self.record and mat not in ("paint", "grating", "tread") and min(w, h) >= 0.03:
+            self.solid.append((np.array(a, float), np.array(b, float), w, h, np.array(up, float)))
 
     def add(self, mat, verts, faces):
         v = self.v.setdefault(mat, [])
@@ -38,6 +46,7 @@ class Parts:
 
     def beam(self, mat, a, b, w, h, up=(0, 0, 1), seg=1):
         """Box from a to b, width w (sideways) and height h (along up)."""
+        self.box(mat, a, b, w, h, up)
         a, b = np.array(a, float), np.array(b, float)
         d = b - a
         d /= np.linalg.norm(d)
@@ -65,14 +74,19 @@ class Parts:
         d = (b - a) / np.linalg.norm(b - a)
         u = up - d * np.dot(up, d)
         u /= np.linalg.norm(u)
+        self.box(mat, a, b, w, h, u)
+        rec, self.record = self.record, False
         for s in (-1, 1):
             o = u * s * (h - t) / 2
             self.beam(mat, a + o, b + o, w, t, u, seg)
         self.beam(mat, a, b, t, h - 2 * t, u, seg)
+        self.record = rec
 
     def tube(self, mat, pts, r, k=8):
         P = np.array(pts, float)
         n = len(P)
+        if n == 2:
+            self.box(mat, P[0], P[1], 1.8 * r, 1.8 * r, (0, 0, 1))
         T = np.gradient(P, axis=0) if n > 2 else np.repeat((P[1] - P[0])[None], n, 0)
         T /= np.linalg.norm(T, axis=1, keepdims=True)
         # a side direction no part of the tube runs along (a ring in x-z needs y)
@@ -220,6 +234,20 @@ COLORS = {   # base colour, roughness, metalness
 }
 
 
+def write_solids(path, reach=16.0):
+    """The beams within `reach` of the platform as boxes: a, b, width, height, up; three.js axes."""
+    p = geometry()
+    p.solid.append((np.array((-1.36, 0, 49.965)), np.array((-0.10, 0, 49.965)), 2.92, 0.05, np.array((0, 0, 1.0))))   # the grating as a slab
+    out = []
+    for a, b, w, h, up in p.solid:
+        if min(a[1], b[1]) > reach or max(a[1], b[1]) < -reach:
+            continue
+        out.append([round(float(q), 4) for q in (a[0], a[2], -a[1], b[0], b[2], -b[1], w, h, up[0], up[2], -up[1])])
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("[\n" + ",\n".join(json.dumps(q) for q in out) + "\n]\n")
+    return len(out)
+
+
 def build():
     p = geometry()
     obs = []
@@ -246,6 +274,10 @@ def main():
     pos, kw = args()
     log = Log(kw.get("log", os.path.join(C.HERE, "bridge.log")))
     try:
+        if "solids" in pos:
+            log("solids", write_solids(os.path.join(C.HERE, "..", "..", "demo", "rope", "bridgeSolids.json")))
+            log("DONE")
+            return
         sc = reset()
         obs = build()
         tris = sum(len(q.vertices) - 2 for o in obs for q in o.data.polygons)

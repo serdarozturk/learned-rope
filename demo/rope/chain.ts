@@ -116,6 +116,9 @@ export class Chain {
   // Other weights' boxes this rope must keep out of (other ropes in the scene), set every frame:
   // centre x, y, z and half the side, 4 numbers per box.
   obstacles: number[] = [];
+  // Fixed solids the rope keeps out of (CPU only; the bungee's bridge, bungeeSim.ts), called with
+  // the other contacts.
+  solids: ((x: Float64Array, p: Float64Array, w: Float64Array) => void) | null = null;
   // Damping (placeholder for the rope hysteresis of the learned model):
   //  * Kelvin-Voigt time constant (s), capped per segment at critical damping, so it mostly
   //    calms the short stretch waves between neighbouring nodes;
@@ -885,6 +888,7 @@ export class Chain {
         if (V === 1) this.friction(o, nx, ny, 0, pb, b.mu); else this.friction(o, nx, 0, ny, pb, b.mu);
       }
     }
+    this.solids?.(this.x, this.p, this.w);
   }
 
   // Penetration a substep starts with is removed without a velocity, before the prediction: only

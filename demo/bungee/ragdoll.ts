@@ -10,6 +10,7 @@
 //
 // Rest pose = the model's (T-pose, metres, y up, facing +z). A part's quaternion turns it from there.
 import { BUNGEE } from '../rope/bungeeShape';
+import type { Solids } from '../rope/solids';
 
 export const PARTS = ['pelvis', 'spine', 'chest', 'head', 'upperarmL', 'upperarmR', 'forearmL', 'forearmR', 'handL', 'handR', 'thighL', 'thighR', 'shinL', 'shinR'] as const;
 export const NB = PARTS.length;
@@ -111,6 +112,8 @@ export class Ragdoll {
   private free = 1;                                // 0..1: weightless, as the jumper feels it
   private effort = 1;                              // fades after the first catch
   wet = false;
+  solids: Solids | null = null;                    // the bridge
+  private near: number[] = [];
 
   constructor(readonly kg: number, readonly substeps = 32 /* per 1/60 s */) {
     const base = Math.min(kg, 75), over = Math.max(kg - 75, 0), girth = Math.sqrt(kg / 75) - 1;
@@ -185,6 +188,11 @@ export class Ragdoll {
   /** One step of dt with the cord's force f (N) on the ring; load: that force over the weight. */
   step(dt: number, f: readonly number[], load: number) {
     this.posture(dt, load);
+    if (this.solids) {
+      // boxes within the body's reach (1.4 m round the pelvis and the way of this step)
+      const s = Math.hypot(this.v[0], this.v[1], this.v[2]);
+      this.solids.around(this.x, 0, this.x, 0, 1.4 + 1.5 * s * dt, this.near);
+    }
     const S = Math.max(6, Math.ceil(this.substeps * dt * 60 - 1e-6)), h = dt / S;
     for (let s = 0; s < S; s++) this.sub(h, f);
   }
@@ -235,6 +243,7 @@ export class Ragdoll {
     // --- joints, from the ankles to the hands
     for (let n = 0; n < NJ; n++) this.joint(ORDER[n], h);
     this.touch(h);
+    if (this.near.length) this.bump();
     for (let i = 0; i <= NB; i++) {
       for (let a = 0; a < 3; a++) v[3 * i + a] = (x[3 * i + a] - x0[3 * i + a]) / h;
       if (i < NB) this.spin(i, q0, h);
@@ -296,6 +305,25 @@ export class Ragdoll {
         this.arm(i, p, R1);
         const min = r + R * (this.r[k] / P[k].r), dx = x[3 * i] + R1[0] - x[3 * k], dy = x[3 * i + 1] + R1[1] - x[3 * k + 1], dz = x[3 * i + 2] + R1[2] - x[3 * k + 2], l = Math.hypot(dx, dy, dz);
         if (l < min && l > 1e-6) { const c = (min - l) / l; this.push(k, ZERO, i, R1, c * dx, c * dy, c * dz, 5e-5 / (h * h)); }
+      }
+    }
+  }
+
+  /** Every part, as a rounded rod, out of the bridge's beams. */
+  private bump() {
+    const { x, near } = this, s = this.solids!;
+    for (let i = 0; i < NB; i++) {
+      const p = P[i], h = Math.max(p.L / 2 - 0.5 * this.r[i], 0), o = 3 * i;
+      rot(this.q, 4 * i, p.axis === 0 ? X : Y, T1);
+      for (const b of near) {
+        for (let a = 0; a < 3; a++) { EA[a] = x[o + a] - h * T1[a]; EB[a] = x[o + a] + h * T1[a]; }
+        if (!s.reach(b, EA, 0, EB, 0, this.r[i])) continue;
+        const f = this.r[i] - s.d, [nx, ny, nz] = s.nrm, t = (2 * s.t - 1) * h;
+        for (let a = 0; a < 3; a++) R1[a] = t * T1[a] - this.r[i] * s.nrm[a];
+        cross(R1, nx, ny, nz, T5); this.invI(i, T5[0], T5[1], T5[2], T6);
+        const q = f / (1 / this.m[i] + T5[0] * T6[0] + T5[1] * T6[1] + T5[2] * T6[2]), d = q / this.m[i];
+        x[o] += d * nx; x[o + 1] += d * ny; x[o + 2] += d * nz;
+        this.turn(i, q * T6[0], q * T6[1], q * T6[2]);
       }
     }
   }
@@ -391,6 +419,7 @@ export class Ragdoll {
   }
 }
 
+const EA = [0, 0, 0], EB = [0, 0, 0];
 const ZERO = [0, 0, 0], T0: [number, number, number] = [0, 0, 0], T1 = [0, 0, 0], T2 = [0, 0, 0], T3 = [0, 0, 0], T4 = [0, 0, 0], T5 = [0, 0, 0], T6 = [0, 0, 0], T7 = [0, 0, 0], R1 = [0, 0, 0], R2 = [0, 0, 0];
 const QR: Q = [0, 0, 0, 1], QT: Q = [0, 0, 0, 1];
 const ORDER = [7, 12, 6, 11, 0, 1, 2, 3, 8, 4, 9, 5, 10];

@@ -3,7 +3,7 @@
 //
 // The cord is a bundle of n parallel 8 mm shock cords. Parallel cords stretch alike and share the
 // load, so ONE cord is simulated with 1/n of the jumper's mass at its end; forces are n times its
-// tension. That is exact as long as the bundle hangs in air (no contact on the bundle).
+// tension. Contact with the bridge acts on the bundle's thickness, shared by the cords like the load.
 //
 // Axes: y up from the water, x out from the bridge (the way the jumper leaps), z along the bridge.
 import type { Chain } from './chain';
@@ -19,6 +19,9 @@ export const BUNGEE = {
   push: 0.38,                        // s of the push-off
   leap: [1.7, 1.1],                  // m/s of the centre of mass at take-off: out, up
 } as const;
+
+/** Radius of a bundle at rest: round cords packed at ~0.8. */
+export const bundleRadius = (cords: number) => 0.004 * Math.sqrt(cords / 0.8);
 
 /** Cords in the bundle for a body weight: at most ~1.55 kg on each, which keeps the largest stretch
  *  about inside the learned cord's trained range (142 %), see tools/bungee_scene.ts. */

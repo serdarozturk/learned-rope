@@ -290,7 +290,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     if (!closeup.on || !r) return;
     const k = broke ? r.chain.brokeAt : riskSeg, i = ropes.indexOf(r);
     const total = slowBy * (DROPS(scenario) ? DROP_SLOW : 1);
-    closeup.aim(`${i}:${broke ? 'b' : ''}${known.size}`, r.chain, k, r.visR, camera.position, risk, !!broke, r.name, total, dt);
+    closeup.aim(String(i), r.chain, k, r.visR, camera.position, risk, !!broke, r.name, total, dt);
     const mark = cutMark.visible;
     cutMark.visible = false;
     closeup.render(renderer, scene);
