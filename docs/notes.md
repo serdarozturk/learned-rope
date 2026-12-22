@@ -2438,6 +2438,10 @@ Two views in place of the free camera (`moveCamera` in `demo/bungee/scene.ts`):
   top of each other still pass through each other: ropes do not collide with themselves.
 - The pole scene's camera backs off until the stake, the free end and the pole are in the free part of
   the picture (`fitView`), whatever the window's shape.
+- The pole scene's rope starts as a flat coil beside the pole, its free end marked. The ropes are straight
+  at rest (no coil set in the bending law), so a loose coil springs open: steel moved 2.5 m in 5 s. The
+  coil is therefore pinned, as if tied, and let go when the rope is first taken; steel then springs open
+  in the hand. Letting it go bit by bit instead jerked the rope (1.7 kN nylon, 10 kN steel).
 - When the graphics device is lost the page says so. Seen once (2026-12-22, a driver reset while a lab
   scene was loading); five loads of the same scene afterwards were fine. Cause not found.
 - The picture is shifted (camera view offset) clear of the panel.

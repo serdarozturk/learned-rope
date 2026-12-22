@@ -58,7 +58,22 @@ const POLE: import('./rope/chain').Bar = { x: 0, y: 0, r: 0.05, z0: 0, z1: 1.2, 
 const POLE_LENGTH = 3.0;
 const POLE_STAKE = [-1.0, 0.25];   // x, z
 const POLE_HAND_Y = 0.5;
-const POLE_FRAME = [[POLE_STAKE[0], 0.3, POLE_STAKE[1]], [POLE_STAKE[0] + POLE_LENGTH, 0, POLE_STAKE[1]], [0, 0.9, 0]];   // to be seen at the start
+const POLE_FRAME = [[POLE_STAKE[0], 0.3, POLE_STAKE[1]], [0.75, 0, 0.3], [0.3, 0, 0.75], [0, 1.0, 0]];   // to be seen at the start
+const COIL_X = 0.3;   // the coil's middle, x
+/** The rope as it lies at the start: from the stake past the pole into a flat coil, whose turns do not
+ *  touch (ropes do not collide with themselves), the free end inside. Points x, z.
+ *  The ropes are straight at rest, so a loose coil springs open (steel jumped 2.5 m). The coil is
+ *  held on the ground, as if tied, until the rope is taken (untie). */
+function poleCoil(): number[][] {
+  const cx = COIL_X, ro = 0.14, cz = POLE_STAKE[1] + ro, pitch = 0.018, ds = 0.004;
+  const pts = [[POLE_STAKE[0], POLE_STAKE[1]]];
+  let r = ro, a = 0, s = cx - POLE_STAKE[0];
+  for (; s < POLE_LENGTH + 0.05; s += ds) {
+    pts.push([cx + r * Math.sin(a), cz - r * Math.cos(a)]);
+    r -= pitch * ds / (2 * Math.PI * r); a += ds / r;
+  }
+  return pts;
+}
 // tow scene: a vehicle pulls three steel blocks (sleds, ground friction 0.6) on 4 m ropes lying
 // slack on the ground (TOW_SLACK more rope than the straight way); it waits TOW_HOLD s, speeds up
 // at TOW_ACC to the picked speed, runs TOW_RUN m and stops. The hitch is the hand mechanism made
@@ -398,11 +413,19 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   }
 
   function build() { rebuild(); showLabels(); frameView(); if (fitNext) { fitNext = false; fitView(POLE_FRAME); } }
-  let fitNext = false;
+  let fitNext = false, endTaken = false;
+  const tied = new Set<number>();   // nodes of the pole scene's coil held on the ground
+  /** The coil comes loose when the rope is first taken. (Freed bit by bit, the part still held
+   *  jerked the rope: 1.7 kN in nylon and 10 kN in steel from a hand that pulls 0.6 kN.) */
+  function untie() {
+    if (!tied.size || ropes[0].chain.held < 0) return;
+    for (const i of tied) ropes[0].chain.pin(i, false);
+    tied.clear();
+  }
   function rebuild() {
     for (const r of ropes) if (r.chain instanceof GpuChain) r.chain.destroy();
     for (const p of pool) { p.mesh.mesh.visible = false; p.weight.visible = false; p.fray.group.visible = false; }
-    closeup.show(false); near = 0; slowBy = 1; broke = null; brokeFor = 0; known.clear();
+    closeup.show(false); near = 0; slowBy = 1; broke = null; brokeFor = 0; known.clear(); tied.clear();
     scenario = scnSel.value as Scenario;
     showBungee(scenario === 'bungee');
     if (scenario === 'bungee') { ropes = []; heldRope = null; grabMark.visible = false; return; }
@@ -475,11 +498,11 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       const dl = len / (N - 1), rr = mat.diameter / 2;
       const overBar = polyline([[ANCHOR[0] + 0.045, ANCHOR[1]], [BAR.x - 0.01, BAR.y + BAR.r + rr],
         [BAR.x + 0.02, BAR.y + BAR.r + rr], [BAR.x + BAR.r + rr + 0.003, BAR.y], [BAR.x + BAR.r + rr + 0.003, -10]]);
-      const pts: number[][] = [];
+      const pts: number[][] = [], coil = scenario === 'pole' ? polyline(poleCoil()) : null;
       for (let i = 0; i < N; i++) {
         const t = i * dl;
         if (scenario === 'bar') pts.push(overBar(t));
-        else if (scenario === 'pole') pts.push([POLE_STAKE[0] + t, rr + 0.002, POLE_STAKE[1]]);   // on the ground, past the pole
+        else if (coil) { const [x, z] = coil(t); pts.push([x, rr + 0.002, z]); }
         else if (scenario === 'hang') pts.push([0, BEAM_Y - t, 0]);
         else if (scenario === 'span') {
           // start already sagged (a V with the rope's own length), not straight: a straight start
@@ -498,14 +521,17 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         if (scenario === 'hang') c.pin(0);
         if (scenario === 'span') { c.pin(0); c.pin(N - 1); }
         if (scenario === 'bar') { c.addBar(BAR); c.pin(0); }
-        if (scenario === 'pole') { c.addBar(POLE); c.pin(0); }
+        if (scenario === 'pole') {
+          c.addBar(POLE); c.pin(0);
+          for (let i = 1; i < N; i++) if (i * dl > COIL_X - POLE_STAKE[0]) { c.pin(i); tied.add(i); }
+        }
       })];
     }
 
     // camera: framed for the scene when the scene changes (a reset keeps the user's view)
     const view = (s: Scenario) => (s === 'tow' ? 3 : s === 'pole' ? 2 : MULTI(s) ? 1 : 0);
     if (scenario !== lastScenario && view(scenario) !== view(lastScenario)) {
-      const [p, t] = [[[2.2, 2.0, 4.8], [0, 1.5, 0]], [[1.4, 2.3, 6.4], [0, 1.8, 0]], [[0.95, 1.35, 1.9], [0.45, 0.3, 0.1]],
+      const [p, t] = [[[2.2, 2.0, 4.8], [0, 1.5, 0]], [[1.4, 2.3, 6.4], [0, 1.8, 0]], [[0.55, 1.15, 1.7], [0, 0.3, 0.15]],
         [[-5.5, 4.0, 8.0], [TOW_VIEW_X, 0.3, 0]]][view(scenario)];
       camera.position.set(p[0], p[1], p[2]);
       controls.target.set(t[0], t[1], t[2]);
@@ -582,7 +608,9 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       for (let i = 0; i < c.n; i++) {
         v.set(c.x[3 * i], c.x[3 * i + 1], c.x[3 * i + 2]).project(camera);
         const d = Math.hypot((v.x - ndc.x) * innerWidth / 2, (v.y - ndc.y) * innerHeight / 2);
-        if (d < bestD && !c.pinned[i]) { bestD = d; best = i; bestRope = r; }
+        if (d < bestD && (!c.pinned[i] || tied.has(i))) { bestD = d; best = i; bestRope = r; }
+        // the free end lies among the coil's turns: it is easier to hit than they are
+        if (scenario === 'pole' && i === c.n - 1 && d < 36) { best = i; bestRope = r; }
       }
     }
     if (!bestRope) return;
@@ -685,7 +713,12 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     }
     const h = heldRope?.chain;
     grabMark.visible = !!h && h.held >= 0;
-    if (h && grabMark.visible) grabMark.position.set(h.x[3 * h.held], h.x[3 * h.held + 1], h.x[3 * h.held + 2]);
+    if (h?.held === ropes[0].chain.n - 1) endTaken = true;
+    // where to take hold, until the free end was taken once
+    if (scenario === 'pole' && !h && !endTaken) {
+      const c = ropes[0].chain, o = 3 * (c.n - 1);
+      grabMark.visible = true; grabMark.position.set(c.x[o], c.x[o + 1] + 0.01, c.x[o + 2]);
+    } else if (h && grabMark.visible) grabMark.position.set(h.x[3 * h.held], h.x[3 * h.held + 1], h.x[3 * h.held + 2]);
   }
 
   // --- readings
@@ -850,6 +883,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       // weights ramp to the slider value over ~1 s, so adding one is not a sudden drop
       const target = ropes[0].weightNode >= 0 ? sliderKg() : 0;
       pick(dt);
+      untie();
       const ds = dt / slowBy;   // loads rise with the scene's time
       if (dropIn >= 0) {
         dropIn -= dt;
