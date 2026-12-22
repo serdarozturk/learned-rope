@@ -2,8 +2,8 @@
 // tension over local strength), drawn into a canvas of its own; and the frayed ends of a broken rope.
 import * as THREE from 'three/webgpu';
 import { tornEnd, type RopeLook } from './rope/ropeMesh';
+import { loadColor, num } from './ui';
 
-const num = (v: number, d = 0) => v.toFixed(d).replace('.', ',');
 
 export class Closeup {
   readonly camera = new THREE.PerspectiveCamera(24, 1.4, 0.004, 4000);
@@ -20,9 +20,8 @@ export class Closeup {
 
   constructor() {
     const e = this.el;
-    e.style.cssText = 'position:fixed;top:10px;right:10px;width:min(30vw,336px);background:#0c0d0f;border:1px solid #ffffff38;border-radius:8px;overflow:hidden;color:#eee;font:12px system-ui;display:none;box-shadow:0 4px 18px #0009';
-    e.innerHTML = '<canvas style="display:block;width:100%;aspect-ratio:1.4"></canvas><div data-s style="position:absolute;top:7px;left:7px;background:#d8432fe0;border-radius:4px;padding:2px 7px;font-weight:600;display:none"></div>' +
-      '<div style="height:4px;background:#ffffff1c"><div data-b style="height:100%;width:0"></div></div><div data-t style="padding:5px 9px 6px;line-height:1.35"></div>';
+    e.id = 'closeup';
+    e.innerHTML = '<canvas></canvas><div data-s class="slow"></div><div class="load"><i data-b></i></div><div data-t class="t"></div>';
     document.body.append(e);
     const c = e.querySelector('canvas')!;
     this.bar = e.querySelector('[data-b]')!; this.text = e.querySelector('[data-t]')!; this.slow = e.querySelector('[data-s]')!;
@@ -31,7 +30,7 @@ export class Closeup {
     this.target.setSize(336, 240, false);
   }
 
-  show(on: boolean) { if (on !== this.on) { this.on = on; this.el.style.display = on ? '' : 'none'; this.who = ''; } }
+  show(on: boolean) { if (on !== this.on) { this.on = on; this.el.style.display = on ? 'block' : 'none'; this.who = ''; } }
 
   /** Shows segment k of the chain c. The camera is fixed to the rope, like one that follows a person
    *  from behind: the point stays in the middle without any lag, and the camera turns with the rope,
@@ -99,10 +98,10 @@ export class Closeup {
     cam.near = dist * 0.2; cam.updateProjectionMatrix();
     const q = Math.min(load, 1);
     this.bar.style.width = `${100 * (broke ? 1 : q)}%`;
-    this.bar.style.background = broke ? '#e2412c' : `hsl(${130 - 130 * q},75%,48%)`;
-    this.text.innerHTML = broke ? `<b style="color:#ff8a78">KOPTU</b> · ${name}` : `<b>en zorlanan nokta</b> · ${name}<br>dayanımının <b>%${num(100 * q)}</b>'${q > 0.995 ? 'ü' : 'i'} kadar yük altında`;
-    this.slow.style.display = slow > 1.5 ? '' : 'none';
-    this.slow.textContent = `AĞIR ÇEKİM ×${num(slow)}`;
+    this.bar.style.background = broke ? '#e2412c' : loadColor(q);
+    this.text.innerHTML = broke ? `<b class="bad">Koptu</b> · ${name}` : `En zorlanan nokta · ${name}<br>yük / dayanım <b>%${num(100 * q, 0)}</b>`;
+    this.slow.style.display = slow > 1.5 ? 'block' : 'none';
+    this.slow.textContent = `Ağır çekim ×${num(slow, 0)}`;
   }
 
   render(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {

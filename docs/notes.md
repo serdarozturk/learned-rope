@@ -2391,9 +2391,21 @@ cord and the jumper's body out of the bridge.
   12 cm thick. The deepest point of a segment is moved out along the box's normal, with Coulomb
   friction (0.3, an estimate). The radius is the bundle's, thinner when stretched.
 - **Checked** (16-24 s of a jump, seven weight / bundle pairs): the cord's centre line is inside a
-  beam in 0 frames; before, in 125 of 1321, up to 21 cm deep. Peaks and turning heights are as
+  beam in 0 frames while the cord holds; before, in 125 of 1321, up to 21 cm deep. (After a break the
+  end recoils at up to 240 m/s: 2 of 841 frames, 2.5 cm.) Peaks and turning heights are as
   before (75 kg: 3.69 g; 33.5 m), 60 and 240 Hz agree, 180 kg / 20 cords holds and 200 / 20 breaks.
 - The contact does not move the last node: a brush of the last piece with the platform's edge at
   take-off threw a 45 kg jumper with 17 g. The body has its own contacts, from 0.6 s after the leap.
 - Not in it: strength lost where the cord bends over a steel edge, abrasion, the canyon's walls.
+
+## The demo's interface (2026-12-22)
+
+- **Scene picker** (`ropeRail` in `demo/ui.ts`): labels hung on a rope across the bottom of the
+  screen, a small position-based chain of its own on a 2D canvas; the picked label is the heavy one.
+  It stops computing when it is still. Names, pictograms and one-line descriptions: `demo/labels.ts`.
+- **Panel:** the ropes as swatches of their own patterns, learned / classic as a switch, a load bar per
+  rope (load over breaking strength, with a tick at the peak), explanations folded away. The old
+  `<select>` elements are still the state; the buttons mirror them, so scripts work as before.
+- The demo opens on the four ropes side by side, with the learned model.
+- The picture is shifted (camera view offset) clear of the panel and the labels.
 

@@ -8,6 +8,7 @@
 // the simulated motion against the camera's shows as judder.
 import * as THREE from 'three/webgpu';
 import { Closeup, Fray } from '../closeup';
+import { chips, kv, loadBar, num, syncChips } from '../ui';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { G } from '../rope/chain';
 import type { RopeMaterial } from '../rope/materials';
@@ -20,7 +21,7 @@ import { Splash } from './splash';
 import type { FromWorker, ToWorker } from './worker';
 
 type View = 'film' | 'deck' | 'eyes' | 'free';
-const VIEWS: [View, string][] = [['film', 'Takip kamerası'], ['deck', 'Köprüden'], ['eyes', 'Kask kamerası'], ['free', 'Serbest kamera']];
+const VIEWS: [View, string][] = [['film', 'Takip'], ['deck', 'Köprü'], ['eyes', 'Kask'], ['free', 'Serbest']];
 const KG: [number, number] = [45, 200];
 // Bundles to choose from. What one cord carries in this leap was measured (tools/bungee_scene.ts):
 // every bundle held up to HOLDS kg per cord and broke from BREAKS kg on.
@@ -34,7 +35,6 @@ const SLOW = 16, BEFORE = 0.07, AFTER = 0.11;
 
 export interface Bungee { enter(): void; leave(): void; render(dt: number): void; resize(): void }
 
-const num = (v: number, d = 1) => v.toFixed(d).replace('.', ',');
 const ease = (x: number) => { const t = Math.min(Math.max(x, 0), 1); return t * t * (3 - 2 * t); };
 
 export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLElement, mat: RopeMaterial): Promise<Bungee> {
@@ -73,23 +73,25 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   scene.add(splash.group);
 
   ui.innerHTML = `
-    <div class="row"><select id="bv"></select><button id="bj"><b>Atla</b></button>
-      <label title="zamanı dörtte bir hızda oynatır; fizik adımı da aynı oranda incelir"><input id="bs" type="checkbox"> ağır çekim ×4</label></div>
-    <div class="row"><label title="sağ üstte kordonun kopmaya en yakın noktası"><input id="bz" type="checkbox" checked> yakın çekim</label>
-      <label title="kopma anında zaman 16 kat yavaşlar; fizik adımı da orada incelir"><input id="bx" type="checkbox" checked> kopmada ağır çekim</label></div>
-    <div class="row"><span style="width:62px">Atlayan</span>
-      <input id="bk" type="range" min="${KG[0]}" max="${KG[1]}" value="75" style="flex:1"><span id="bkv" style="width:50px;text-align:right"></span></div>
-    <div class="row"><span style="width:62px">Demet</span><select id="bb" style="flex:1"></select></div>
-    <div id="bw" style="font-size:12px;line-height:1.35;margin:2px 0 6px"></div>
-    <div id="bst" style="line-height:1.5"></div>
-    <canvas id="bc" width="640" height="300" style="margin-top:6px"></canvas>
-    <div style="font-size:11px;color:#999;margin-top:6px" id="bn"></div>`;
+    <span class="dim">Kamera</span><select id="bv"></select>
+    <div class="slide"><div><span class="dim">Atlayan</span><b id="bkv"></b></div><input id="bk" type="range" min="${KG[0]}" max="${KG[1]}" value="75" aria-label="Atlayanın ağırlığı"></div>
+    <span class="dim">Kordon demeti</span><select id="bb" style="width:100%;margin:4px 0 6px" aria-label="Kordon demeti"></select>
+    <div id="bw" style="line-height:1.35"></div>
+    <div class="act"><button id="bj" class="go" type="button">Atla</button></div>
+    <div id="bst"></div>
+    <canvas id="bc" width="640" height="300" style="margin-top:10px"></canvas>
+    <details><summary>Görünüm</summary><div class="sw-list">
+      <label title="zamanı dörtte bir hızda oynatır; fizik adımı da aynı oranda incelir"><input id="bs" type="checkbox"> Ağır çekim ×4</label>
+      <label title="sağ üstte kordonun kopmaya en yakın noktası"><input id="bz" type="checkbox" checked> Yakın çekim</label>
+      <label title="kopma anında zaman 16 kat yavaşlar; fizik adımı da orada incelir"><input id="bx" type="checkbox" checked> Kopmada ağır çekim</label></div></details>
+    <details><summary>Nasıl hesaplanıyor?</summary><p id="bn"></p></details>`;
   const $ = <T extends HTMLElement>(id: string) => ui.querySelector<T>('#' + id)!;
   const viewSel = $<HTMLSelectElement>('bv'), kgIn = $<HTMLInputElement>('bk'), slowIn = $<HTMLInputElement>('bs'), closeIn = $<HTMLInputElement>('bz'), breakIn = $<HTMLInputElement>('bx'), bunSel = $<HTMLSelectElement>('bb');
   bunSel.add(new Option('', 'auto'));
   bunSel.add(new Option('', 'break'));
   for (const n of BUNDLES) bunSel.add(new Option(`${n} kordon`, String(n)));
   for (const [k, l] of VIEWS) viewSel.add(new Option(l, k));
+  chips(viewSel, 'Kamera');
   const plot = $<HTMLCanvasElement>('bc').getContext('2d')!;
 
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -168,7 +170,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
       o.textContent = o.value === 'auto' ? `güvenli: ${cordsFor(w)} kordon` : o.value === 'break' ? `kopacak kadar ince: ${cordsToBreak(w)} kordon` : `${o.value} kordon: ${fate(Number(o.value))}`;
     }
     const f = fate(n), most = Math.floor(HOLDS * n / 5) * 5;
-    $('bw').innerHTML = `<span style="color:${f === 'tutar' ? (w / n > 1.6 ? '#fc6' : '#999') : '#f77'}">` + (f === 'KOPAR'
+    $('bw').innerHTML = `<span class="${f === 'tutar' ? (w / n > 1.6 ? 'warn' : 'dim') : 'bad'}">` + (f === 'KOPAR'
       ? `${n} kordon en çok ${most} kg'lık birini tutar: ${w} kg'da <b>kopar</b>.`
       : f === 'sınırda' ? `${n} kordon için ${w} kg tam <b>sınırda</b>: kopabilir de tutabilir de.`
       : `${n} kordon bu atlayışta yaklaşık ${most} kg'a kadar <b>tutar</b>, ${w} kg'da kopmaz.`) + '</span>';
@@ -223,9 +225,9 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
       fov = 34 + 8 * s;
     }
     cut = false;
-    // the panel covers the left of the screen: shift the picture a little to the right
+    // the panel covers the left of the screen, the scene labels its bottom: shift the picture
     const shift = view === 'eyes' ? 0 : Math.min(150, innerWidth * 0.1);
-    camera.setViewOffset(innerWidth, innerHeight, -shift, 0, innerWidth, innerHeight);
+    camera.setViewOffset(innerWidth, innerHeight, -shift, view === 'eyes' ? 0 : Math.min(46, innerHeight * 0.06), innerWidth, innerHeight);
     if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   }
   viewSel.onchange = () => { cut = true; jumper.helmetCam(viewSel.value === 'eyes'); };
@@ -247,7 +249,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
       if (i) plot.lineTo(px, py); else plot.moveTo(px, py);
     }
     plot.stroke();
-    plot.fillStyle = '#bbb'; plot.font = '22px system-ui'; plot.textAlign = 'left'; plot.fillText(label, 10, y0 - 6);
+    plot.fillStyle = '#bbb'; plot.font = '24px Bahnschrift, "DIN Alternate", system-ui'; plot.textAlign = 'left'; plot.fillText(label, 10, y0 - 6);
     plot.fillStyle = '#fff'; plot.textAlign = 'right'; plot.fillText(now, W - 10, y0 - 6);
   }
   let nextUi = 0, frozen = false;
@@ -258,18 +260,16 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     let L = 0;
     for (let k = 0, x = jump.x; k < jump.n - 1; k++) L += Math.hypot(x[3 * k + 3] - x[3 * k], x[3 * k + 4] - x[3 * k + 1], x[3 * k + 5] - x[3 * k + 2]);
     const eps = L / BUNGEE.length - 1, taut = force > 0.02 * kg * G, emax = jump.emax, broke = jump.brokeAt >= 0;
-    const state = jump.wet >= 0 ? '<b>suda</b>' : broke ? '<b>kordonsuz düşüyor</b>' : t < 0 ? `<b>${num(-t)} s</b> sonra atlıyor` : t < BUNGEE.push ? 'atlıyor' : tFree === 0 ? '<b>serbest düşüş</b>' : force > kg * G ? '<b>kordon yavaşlatıyor</b>' : vel.y > 0.3 ? 'yukarı fırlıyor' : 'sekiyor';
-    const row = (a: string, b: string, c = '') => `<tr><td style="color:#aaa">${a}</td><td><b>${b}</b></td><td style="color:#999">${c}</td></tr>`;
-    $('bst').innerHTML = `${state}<table style="width:100%;border-collapse:collapse;margin-top:2px">` +
-      row('hız', `${num(vel.length() * 3.6, 0)} km/sa`, `en çok ${num(vMax * 3.6, 0)}`) +
-      row('kordon', taut ? `%${num(100 * eps, 0)} uzamış` : 'gevşek', `en çok %${num(100 * emax, 0)}`) +
-      row('çekme kuvveti', `${num(force / 1e3, 2)} kN`, `en çok ${num(peakF / 1e3, 2)} kN = ${num(peakF / (kg * G))} g`) +
-      row('başın sudan yüksekliği', `${num(jumper.head.y, 1)} m`, Number.isFinite(low) ? `en az ${num(low, 1)} m` : '') + '</table>' +
-      (broke ? '<span style="color:#f77"><b>KORDON KOPTU</b></span> ' : '') +
-      (mat.trainedStrain && emax > mat.trainedStrain + 0.03 ? '<span style="color:#fc6">⚠ uzama modelin eğitim aralığını (%142) geçti: buradan kopmaya kadar eğri elle eklendi</span>' : '');
+    const state = jump.wet >= 0 ? 'Suda' : broke ? 'Kordon koptu' : t < 0 ? `${num(-t)} s sonra atlıyor` : t < BUNGEE.push ? 'Atlıyor' : tFree === 0 ? 'Serbest düşüş' : force > kg * G ? 'Kordon yavaşlatıyor' : vel.y > 0.3 ? 'Yukarı fırlıyor' : 'Sekiyor';
+    $('bst').innerHTML = `<div class="big"><b>${num(force / 1e3, 2)}</b><span>kN</span><span class="r${broke ? ' bad' : ''}">${state}</span></div>` + loadBar(broke ? 0 : jump.ratio) +
+      kv([['hız', `${num(vel.length() * 3.6, 0)} km/sa <span class="dim">en çok ${num(vMax * 3.6, 0)}</span>`],
+        ['kordonun uzaması', `${taut ? `%${num(100 * eps, 0)}` : 'gevşek'} <span class="dim">en çok %${num(100 * emax, 0)}</span>`],
+        ['en büyük çekme', `${num(peakF / 1e3, 2)} kN <span class="dim">${num(peakF / (kg * G))} g</span>`],
+        ['başın sudan yüksekliği', `${num(jumper.head.y, 1)} m` + (Number.isFinite(low) ? ` <span class="dim">en az ${num(low, 1)}</span>` : '')]]) +
+      (mat.trainedStrain && emax > mat.trainedStrain + 0.03 ? '<p class="say warn">Uzama modelin eğitim aralığını (%142) geçti: buradan kopmaya kadar eğri elle eklendi.</p>' : '');
     plot.clearRect(0, 0, plot.canvas.width, plot.canvas.height);
-    strip(32, 108, 1, 0, 53, '#7fb4ff', 'yükseklik (0–40 s)', `${num(jumper.head.y, 0)} m`);
-    strip(180, 108, 2, 0, peakF > 4.5 * kg * G ? 14 : 4.5, '#ffb066', 'kordonun yükü / ağırlık', `${num(force / (kg * G), 1)} g`, 1);
+    strip(32, 108, 1, 0, 53, '#8fd0e8', 'yükseklik (0–40 s)', `${num(jumper.head.y, 0)} m`);
+    strip(180, 108, 2, 0, peakF > 4.5 * kg * G ? 14 : 4.5, '#f5d328', 'kordonun yükü / ağırlık', `${num(force / (kg * G), 1)} g`, 1);
   }
 
   function draw() {
@@ -332,6 +332,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   }
   return {
     enter() {
+      syncChips();
       old.exposure = renderer.toneMappingExposure;
       renderer.toneMappingExposure = EXPOSURE;
       active = true;

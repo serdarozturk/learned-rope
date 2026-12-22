@@ -14,13 +14,9 @@ await renderer.init();
 const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2 (fallback)';
 // mode from the URL hash; switching reloads the page so each mode starts clean
 const mode = location.hash === '#tensile' ? 'tensile' : 'rope';
-hud.innerHTML = `learned-rope · <select id="mode">
-  <option value="rope">İnteraktif ip (klasik fizik)</option>
-  <option value="tensile">Çekme testi (lif seviyesi referans sim)</option>
-</select> · ${backend}`;
-const modeSel = hud.querySelector<HTMLSelectElement>('#mode')!;
-modeSel.value = mode;
-modeSel.onchange = () => { location.hash = modeSel.value; location.reload(); };
+hud.innerHTML = `<span class="mark">learned-rope</span>
+  <button type="button">${mode === 'tensile' ? 'Sahnelere dön' : 'Lif simülasyonu'}</button><span class="be">${backend === 'WebGPU' ? '' : backend}</span>`;
+hud.querySelector('button')!.onclick = () => { location.hash = mode === 'tensile' ? '' : '#tensile'; location.reload(); };
 
 const viewer = mode === 'tensile' ? await startTensileViewer(renderer, panel) : await startInteractive(renderer, panel);
 const clock = new THREE.Clock();
