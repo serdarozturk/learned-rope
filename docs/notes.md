@@ -1693,6 +1693,43 @@ The shock cord is not in the scene: it cannot drag a block heavier than ~240 kg 
 friction), and past 140 % strain (open item 1) it held 0.1 kN at 150 % and 0.5 kN at ~200 %
 instead of breaking.
 
+### Bungee jump (2026-12-22)
+
+A person leaps from a bridge, 50 m above a river, on a 15 m bungee. The earlier note that this scene
+is blocked by the shock cord gap (open item 1) had never been measured and was wrong: at 2 kg per
+8 mm cord the largest strain is 127 %, below the 142 % the model was trained to.
+
+- **Cord:** a bundle of n parallel 8 mm shock cords. One is simulated with m/n at its end, forces are
+  multiplied by n; that is exact as long as the cords share the load equally. 30, 40 or 55 cords (up
+  to 60, 80, 110 kg), so that no choice of weight leaves the trained range.
+- **Jumper:** a point mass on the cord's end. No air drag, no body compliance. The figure's attitude
+  (a rigid body hung at the ankles, turned by the cord force) and its pose are for the picture and do
+  not act back on the cord.
+- **CPU chain, not GPU:** the camera travels with the jumper at up to 15 m/s, and the GPU chain's
+  positions arrive one or two frames late, unevenly. The chain itself was not changed.
+
+`tools/bungee_scene.ts`, 60 Hz (the demo's step):
+
+| Jumper / cords | Largest strain | Lowest ring height | Peak force |
+|---|---|---|---|
+| 45 kg / 30 | 104 % | 22.2 m | 1.32 kN, 2.99 g |
+| 60 kg / 30 | 127 % | 19.5 m | 1.51 kN, 2.57 g |
+| 62 kg / 40 | 107 % | 22.0 m | 1.79 kN, 2.95 g |
+| 75 kg / 40 | 122 % | 20.2 m | 1.96 kN, 2.67 g |
+| 80 kg / 40 | 127 % | 19.5 m | 2.02 kN, 2.57 g |
+| 82 kg / 55 | 104 % | 22.3 m | 2.41 kN, 3.00 g |
+| 110 kg / 55 | 127 % | 19.5 m | 2.78 kN, 2.57 g |
+| 80 kg / 40, 240 Hz | 128 % | 19.5 m | 2.04 kN, 2.60 g |
+
+No cord broke. The browser gives 1.97 kN and 122 % for 75 kg. Not compared with a measured jump: the
+bounces die out within about 15 s, and whether a real bungee takes longer is not checked.
+
+Cost at 1024x768 on the RTX 4060 Ti, timed on the GPU queue: 1.3 to 3.3 ms to draw (reflection and
+shadow map included), 3.9 ms of CPU for a physics step. The frame rate on screen was not measured
+(the browser pane was in the background).
+
+Scene: `demo/bungee/`, loaded when first picked (about 13 MB). Models and light: `art/bungee/`.
+
 ### Open items
 
 1. **Shock cord past ~140 % strain (known gap).** The force is not the same along the rope while

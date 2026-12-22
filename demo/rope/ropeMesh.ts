@@ -5,7 +5,7 @@
 // stretched rope shows its lay stretched. A broken segment ends both pieces with a flat cap.
 import * as THREE from 'three/webgpu';
 
-type Pattern = 'twist3' | 'braid' | 'strand' | 'cord';
+type Pattern = 'twist3' | 'braid' | 'strand' | 'cord' | 'bundle';
 export interface RopeLook {
   color: number; tracer: number; metalness: number; roughness: number; pattern: Pattern;
   lay: number;   // m of rope per repeat of the pattern, at the real diameter
@@ -20,6 +20,8 @@ export const LOOKS: Record<string, RopeLook> = {
   steel: { color: 0xc4c9cf, tracer: 0x8a9098, metalness: 1, roughness: 0.32, pattern: 'strand', lay: 0.050 },
   // black braided sheath with a red tracer
   shockcord: { color: 0x1d1e21, tracer: 0xc83a32, metalness: 0, roughness: 0.55, pattern: 'cord', lay: 0.016 },
+  // a bungee: many shock cords side by side, bound together every half metre
+  bundle: { color: 0x26272b, tracer: 0xe06a1c, metalness: 0, roughness: 0.6, pattern: 'bundle', lay: 0.5 },
 };
 export const lookOf = (key: string) => LOOKS[key.replace(/_learned$/, '')] ?? LOOKS.nylon;
 
@@ -45,6 +47,12 @@ function patternTextures(look: RopeLook) {
       tracer = look.pattern === 'twist3' && Math.floor(frac(a / nS) * nS) === 0 && Math.abs(ph - 0.5) < 0.12;
       // yarns in a strand run at the opposite angle
       fibre = look.pattern === 'twist3' ? 0.12 * Math.sin(2 * Math.PI * (v + u) * 24) : 0.05 * Math.sin(2 * Math.PI * (v - u) * 40);
+    } else if (look.pattern === 'bundle') {
+      // parallel cords (a slow wander round the bundle), every fifth with a coloured fleck; a binding
+      const nC = 16, a = (v + 0.012 * Math.sin(2 * Math.PI * u)) * nC, ph = frac(a), id = ((Math.floor(a) % nC) + nC) % nC;
+      tracer = u < 0.075;
+      h = tracer ? 0.75 + 0.25 * crown(frac(u / 0.075 * 5)) : 0.12 + 0.75 * crown(ph);
+      fibre = tracer ? 0 : 0.10 * Math.sin(2 * Math.PI * (u * 40 + ph * 2)) + (id % 5 === 2 ? 0.45 * Number(frac(u * 20) < 0.5) : 0);
     } else {
       // two helix sets crossing, two over / two under (regular braid)
       const nC = look.pattern === 'braid' ? 8 : 12;
@@ -129,9 +137,9 @@ export class RopeMesh {
   setHeat(on: boolean) { this.heatOn = on; this.mesh.material = on ? this.heat : this.natural; }
 
   /** Rebuild from node positions x (3n), rest lengths L0, broken flags; colour(k) gives a
-   *  segment's heat colour (used when the heat view is on). */
+   *  segment's heat colour (used when the heat view is on); thin(k) scales a segment's radius. */
   update(x: ArrayLike<number>, L0: ArrayLike<number>, broken: ArrayLike<number>, visR: number,
-    colour?: (k: number, out: THREE.Color) => void) {
+    colour?: (k: number, out: THREE.Color) => void, thin?: (k: number) => number) {
     const { S, R, nSeg, P, T, rad, uRest, ringSeg } = this;
     const n = nSeg + 1;
     const node = (i: number, d: number) => x[3 * i + d];
@@ -203,7 +211,7 @@ export class RopeMesh {
       if (r === 0) this.ref.set(nx, ny, nz);
       const bx = ty * nz - tz * ny, by = tz * nx - tx * nz, bz = tx * ny - ty * nx;
       if (colour && this.heatOn) colour(ringSeg[r], col); else col.setRGB(1, 1, 1);
-      const rr = rad[r], uu = uRest[r] / this.layVis;
+      const rr = thin ? rad[r] * thin(ringSeg[r]) : rad[r], uu = uRest[r] / this.layVis;
       for (let a = 0; a <= R; a++) {
         const th = 2 * Math.PI * a / R, c = Math.cos(th), s = Math.sin(th);
         const ox = c * nx + s * bx, oy = c * ny + s * by, oz = c * nz + s * bz;

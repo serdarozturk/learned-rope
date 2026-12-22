@@ -188,8 +188,8 @@ scale with the full fiber simulation.
    weights, two posts, bars with friction and bend loss, the four-rope compare and drop scenes,
    the classic / learned scene with repeated drops, cut fibers (break load of the cut
    section from the model), a vertical pole to wind the rope round, and towing (three ropes
-   snatching blocks behind a vehicle). Still open: bungee (blocked by the shock cord gap, open
-   item 1).
+   snatching blocks behind a vehicle). Done (2026-12-22): the bungee jump, with the frozen model;
+   it stays below the strain the shock cord was trained to, so open item 1 did not block it.
 7. Phase 5 (later, after phase 4; added 2026-12-13): **nets and knotted structures** (e.g. a
    fishing net). The rope material model is reused for every mesh bar. New parts:
    - a learned knot model from fiber-level simulations of single knots and net joints

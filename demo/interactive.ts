@@ -12,12 +12,13 @@ import { GpuChain, initGpu } from './rope/gpuChain';
 import { RopeMesh, lookOf } from './rope/ropeMesh';
 import { dropShape } from './rope/dropShape';
 import { HITCH_Y, towShape } from './rope/towShape';
+import { createBungee, type Bungee } from './bungee/scene';
 
 const N = 81;            // nodes
 const LENGTH = 2.0;      // m
 const BEAM_Y = 3.2;   // high enough that a heavy block on a stretched nylon rope stays off the ground
 
-type Scenario = 'hang' | 'span' | 'bar' | 'pole' | 'free' | 'compare' | 'drop' | 'classic' | 'cut' | 'tow';
+type Scenario = 'hang' | 'span' | 'bar' | 'pole' | 'free' | 'compare' | 'drop' | 'classic' | 'cut' | 'tow' | 'bungee';
 const SCENARIOS: [Scenario, string][] = [
   ['hang', 'Asılı ağırlık'],
   ['span', 'İki direk arası'],
@@ -29,6 +30,7 @@ const SCENARIOS: [Scenario, string][] = [
   ['classic', 'Klasik / öğrenilmiş (düşme)'],
   ['cut', 'Kesik ip (yük artar)'],
   ['tow', 'Çekme (üç ip)'],
+  ['bungee', 'Bungee atlayışı'],
 ];
 // scenes with several ropes; scenes that drop a weight
 const MULTI = (s: Scenario) => s === 'compare' || s === 'drop' || s === 'classic' || s === 'cut' || s === 'tow';
@@ -202,7 +204,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   scene.add(grabMark);
 
   ui.innerHTML = `
-    <div class="row"><select id="mat"></select><select id="scn"></select><select id="barD"></select><select id="fall"></select><select id="cutSel"></select><select id="speed"></select><button id="reset">Sıfırla</button><button id="redrop" title="ağırlığı aynı yere kaldırıp yeniden bırak; ip yükleme geçmişini korur">Tekrar bırak</button></div>
+    <div class="row" id="ctl"><select id="mat"></select><select id="scn"></select><select id="barD"></select><select id="fall"></select><select id="cutSel"></select><select id="speed"></select><button id="reset">Sıfırla</button><button id="redrop" title="ağırlığı aynı yere kaldırıp yeniden bırak; ip yükleme geçmişini korur">Tekrar bırak</button></div>
+    <div id="bungee" style="display:none"></div><div id="std">
     <div class="row"><label id="gpuRow" title="öğrenilmiş malzemeler ekran kartında"><input id="gpu" type="checkbox" checked> GPU</label>
       <label title="ipi gerilim / yerel dayanım oranına göre renklendir"><input id="heat" type="checkbox"> gerilim rengi</label></div>
     <div class="row"><span style="width:62px">Ağırlık</span>
@@ -212,7 +215,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     <div style="font-size:11px;color:#999;margin-top:6px">İpi fareyle tutup sürükle, bırakınca fırlar. El bir insan kadar güçlü: en çok 0,6 kN çeker, fazlasında ip elde kayar. Boş yerde sürüklemek kamerayı döndürür.
       Klasik fizik önizlemesi: malzeme eğrileri kalibre edilmiş ürünlerden. "Öğrenilmiş" seçenekleri
       lif simülasyonundan eğitilmiş halat ağlarını kullanır (bu zincirde uzama, yükleme geçmişi, kalıcı uzama ve eğilme sertliği).
-      Çubuk üzerinde bükülen ip, lif simülasyonunun pim deneylerindeki kadar zayıflar.</div>`;
+      Çubuk üzerinde bükülen ip, lif simülasyonunun pim deneylerindeki kadar zayıflar.</div></div>`;
   const matSel = ui.querySelector<HTMLSelectElement>('#mat')!;
   const scnSel = ui.querySelector<HTMLSelectElement>('#scn')!;
   const kgIn = ui.querySelector<HTMLInputElement>('#kg')!;
@@ -254,7 +257,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
 
   // weight slider: quadratic 0 .. 2500 kg
   const sliderKg = () => Math.round(2500 * (Number(kgIn.value) / 100) ** 2);
-  let ropes: Rope[] = [], scenario: Scenario = 'hang';
+  let ropes: Rope[] = [], scenario: Scenario = 'hang', heldRope: Rope | null = null;
   let kgNow = 0, seed = 1, lastScenario: Scenario = 'hang';
   let dropIn = -1;   // s until the drop scene lets its weights go (< 0: not waiting)
   let towX = TOW_X0, towV = 0, towIn = -1;   // tow scene: vehicle position, speed, s until it starts
@@ -294,10 +297,32 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     dropIn = DROP_HOLD;
   }
 
+  // The bungee jump has a world of its own (demo/bungee/): its scene, camera, panel and clock. It is
+  // loaded when it is first picked, and this file's scene rests while it runs.
+  let bungee: Bungee | null = null, bungeeLoading = false;
+  const bungeeUi = ui.querySelector<HTMLDivElement>('#bungee')!, stdUi = ui.querySelector<HTMLDivElement>('#std')!;
+  function showBungee(on: boolean) {
+    bungeeUi.style.display = on ? '' : 'none';
+    stdUi.style.display = on ? 'none' : '';
+    for (const id of ['mat', 'barD', 'fall', 'cutSel', 'speed', 'redrop', 'reset']) ui.querySelector<HTMLElement>(`#${id}`)!.style.display = on ? 'none' : '';
+    controls.enabled = !on;
+    if (!on) { bungee?.leave(); return; }
+    if (bungee) { bungee.enter(); return; }
+    if (bungeeLoading) return;
+    bungeeLoading = true;
+    bungeeUi.textContent = 'Vadi yükleniyor…';
+    createBungee(renderer, bungeeUi, ALL.find((m) => m.key === 'shockcord_learned')!).then((b) => {
+      bungee = b;
+      if (scenario === 'bungee') b.enter();
+    }).catch((e) => { bungeeLoading = false; bungeeUi.textContent = `Bungee sahnesi yüklenemedi: ${e}`; });
+  }
+
   function build() {
     for (const r of ropes) if (r.chain instanceof GpuChain) r.chain.destroy();
     for (const p of pool) { p.mesh.mesh.visible = false; p.weight.visible = false; }
     scenario = scnSel.value as Scenario;
+    showBungee(scenario === 'bungee');
+    if (scenario === 'bungee') { ropes = []; heldRope = null; grabMark.visible = false; return; }
     if (DROPS(scenario) && !DROPS(lastScenario)) kgIn.value = '18';   // 81 kg, a person
     if (scenario === 'tow' && lastScenario !== 'tow') kgIn.value = '35';   // 306 kg
     matSel.style.display = MULTI(scenario) && scenario !== 'classic' && scenario !== 'cut' ? 'none' : '';
@@ -450,9 +475,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const ndc = new THREE.Vector2(), ray = new THREE.Raycaster(), plane = new THREE.Plane(), hit = new THREE.Vector3();
   const el = renderer.domElement;
   const toNdc = (e: PointerEvent) => ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
-  let heldRope: Rope | null = null;
   el.addEventListener('pointerdown', (e) => {
-    if (scenario === 'tow') return;   // the vehicle holds the ropes
+    if (scenario === 'tow' || scenario === 'bungee') return;   // the vehicle holds the ropes; no hand
     toNdc(e);
     let best = -1, bestD = 24, bestRope: Rope | null = null;
     const v = new THREE.Vector3();
@@ -783,6 +807,10 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
 
   return {
     render(dt: number) {
+      if (scenario === 'bungee') {
+        if (bungee) bungee.render(dt); else renderer.render(scene, camera);
+        return;
+      }
       // weights ramp to the slider value over ~1 s, so adding one is not a sudden drop
       const target = ropes[0].weightNode >= 0 ? sliderKg() : 0;
       if (dropIn >= 0) {
@@ -850,6 +878,6 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       controls.update();
       renderer.render(scene, camera);
     },
-    resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); },
+    resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); bungee?.resize(); },
   };
 }
