@@ -300,7 +300,7 @@ Limits: knots take up a large share of the energy and must be modelled (the repo
 | 1/2 in HMPE (Amsteel II), precycled | 38.6 kg from 1.42 m, six times | 14.2, 18.1, 19.4, 17.6, 18.7, 19.1 kN | 43-47 ms |
 
 - 20 equal drops on 1/2 in HMPE: peak force rises over the first few drops and then stays nearly constant (tight braid), or rises more slowly (loose braid). Energy loss is largest in the first drops and falls to a steady value.
-- **Use for learned versus classic:** a law whose peak keeps climbing drop after drop at constant mass and height is suspect. Our 1 m, 81 kg, 0.5 m scene gives four-drop series of 5.88 to 10.12 kN (learned nylon) and 5.84 to 8.35 kN (classic nylon). The test to run is whether each law levels off by about the fifth drop. These data do not decide it for nylon: the 3/8 in double-braid nylon has static cycles in appendix A but no drop table.
+- **Use for learned versus classic:** a law whose peak keeps climbing drop after drop at constant mass and height is suspect. Our 1 m, 81 kg, 0.5 m scene gives four-drop series of 5.88 to 10.12 kN (learned nylon) and 5.84 to 8.35 kN (classic nylon). The test to run is whether each law levels off by about the fifth drop. These data do not decide it for nylon (the 3/8 in double-braid nylon has static cycles in appendix A but no drop table); the nine-drop test in the next section does better.
 - Limits: guide-rod friction slowed the falling plate by an amount the authors corrected with an average factor, so nominal height overstates impact speed; loads are low relative to rope strength.
 - **Labelling error in the source:** Hennessey table A.17.1 calls drops 10-16 at 53 in "RP Polyester - New". Table A.11.1 lists the same seven rows as Ultra Blue, and the polyester rope's own table (A.10.1) has only five drops. They are Ultra Blue; do not use them as polyester.
 
@@ -308,9 +308,32 @@ Limits: knots take up a large share of the energy and must be modelled (the repo
 
 **Student bungee cord** ([PDF](https://bungeejournal.academic.wlu.edu/files/2014/11/Bungee-Cord-Characteristics-with-Emphasis-on-Elasticity.pdf), EDU, unnamed thin cord, knots, 0.93 m): 0.98 N at 49 % and 1.76 N at 129 %. Loading only; shape check only.
 
-**Found but not readable, so not used:** Nylon Highway 58 (search summary: repeated drops on 10 mm nylon and polyester, including laid nylon, which would be the closest match to our nylon) and the Hennessey, Pearson & Plaut 2005 paper (sites refuse automated reading); the NBS personal fall-safety study (file too large for the reader); Beverly's MRA paper on stiffening under repeated impacts (no extractable text). Halabi et al. 2023 ([Sci. Rep.](https://doi.org/10.1038/s41598-023-44816-x)) tested about 200 polyester, polypropylene and nylon ropes, mostly 3-strand, 4-20 mm, including 8 mm nylon with 3-5 load cycles; its curves are images and the database is offered by the authors on request.
+**Found but not readable, so not used:** the Hennessey, Pearson & Plaut 2005 paper (site refuses automated reading); the NBS personal fall-safety study (file too large for the reader); Beverly's MRA paper on stiffening under repeated impacts (no extractable text). Halabi et al. 2023 ([Sci. Rep.](https://doi.org/10.1038/s41598-023-44816-x)) tested about 200 polyester, polypropylene and nylon ropes, mostly 3-strand, 4-20 mm, including 8 mm nylon with 3-5 load cycles; its curves are images and the database is offered by the authors on request.
 
 **Still missing:** load-unload curve of an 8 mm sheathed shock cord, force record of a real bungee jump, drop tests on thin steel strand.
+
+### Nine drops on one 3-strand nylon rope: the closest match to our nylon (added 2026-12-22)
+
+Mehew, Rodgers & Richards 2011, reprinted in [Nylon Highway 58](https://caves.org/wp-content/uploads/Publications/nylon-highway/nh58.pdf) (TECH, caving rope test rig). 100 kg, 80 cm drop on 80 cm of dry new rope (fall factor 1), knotted ends, knots not retied between drops. 10 mm nylon hawser (3-strand laid): 68 g/m, supplier break load 2080 kg; **one sample**, survived nine drops, broke on the tenth. Table 1: peak 7.6 kN on the first and 13.7 kN on the penultimate drop, 140 ms rise. 10 mm polyester hawser (75 g/m, 1590 kg): 10.9 kN, broke on the first or second drop (four samples). Nylon kernmantle (65 g/m, 2700 kg): 8.4 to 16.4 kN over 26 drops.
+
+Our reading of figure 5 (traced from the image; the first peak reads 7.5 against 7.6 kN in the table, the late ones about 5 % low). "Energy back" is from the impulse, v_out = J/m - g T - sqrt(2 g h), as a share of the nominal impact energy; it can pass 100 % because rope that has taken a set falls further than 80 cm. The simulated rows use the same formula, so they carry the same bias.
+
+| Drop | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---|---|---|---|---|---|---|---|---|
+| Measured peak, kN | 7.5 | 10.6 | 11.7 | 12.3 | 12.6 | 12.7 | 12.9 | 13.3 | 13.0 |
+| Measured, relative to drop 1 | 1 | 1.40 | 1.55 | 1.63 | 1.67 | 1.69 | 1.71 | 1.76 | 1.73 |
+| Classic law, relative | 1 | 1.25 | 1.36 | 1.41 | 1.43 | 1.44 | 1.44 | 1.44 | 1.45 |
+| Learned law, relative | 1 | 1.28 | 1.37 | 1.55 | 1.33 | 1.56 | 1.61 | 1.64 | 1.53 |
+| Measured energy back, % | 35 | 79 | 95 | 96 | 106 | 106 | 108 | 116 | 110 |
+| Classic law, % | 46 | 80 | 94 | 101 | 104 | 106 | 106 | 106 | 107 |
+| Learned law, % | 4 | 6 | 48 | 63 | 11 | 64 | 68 | 71 | 63 |
+
+Simulation: `RD_PULSE=1 RD_RUN=1.2 RD_HZ=960 RD_ROPES=nylon,nylon_learned` `tools/redrop.ts 43.6 0.8 0.8 9` (6 mm nylon, unbreakable segments; mass scaled by break load; 33.8 kg, scaled by g/m, gives the same picture).
+
+- **Energy: the classic law is right and the learned one is wrong.** The real rope loses most of the energy only on the first drop and is nearly elastic from the third on. The learned nylon keeps losing about a third or more, and unevenly from drop to drop.
+- **Rise of the peak:** the real peak climbs by about 70-75 % and levels off by drop 5. Classic levels off at the right time but too low (45 %). Learned ends closer (53-64 %) but not smoothly.
+- **Force level: both are too stiff.** The real rope peaks at 37 % of its break load on the first drop and about 65 % at the end; ours at 61 and 88 % (classic), 53 and 81 % (learned), with a half-width of 63 to 51 ms (classic) against 96 to 68 ms measured. The knots on an 80 cm sample stretch a lot and are not in the simulation, so how much of this is the rope law is unknown.
+- One sample of another maker's rope, so treat it as a strong hint, not proof.
 
 ### Bungee: design strain of 2–3 with peak tension near 3× body weight
 

@@ -1486,8 +1486,10 @@ CPU chain with unbreakable segments (81 kg, 0.5 m on 1 m, 240 Hz, peaks of drops
 - The first catch is the same within ~1 % for nylon (both fitted to the same product); the
   learned rope rebounds less (28 against 35 cm: the first loading loses more energy).
 - On later drops the learned rope stiffens more (nylon +72 % by the fourth drop, classic +43 %);
-  the classic law reloads on one straight line from the set. No measurement of repeated drops on
-  these products was found, so which rise is right is not checked; climbing ropes (UIAA multi
+  the classic law reloads on one straight line from the set. Checked on 2026-12-22 against nine
+  measured drops on a 3-strand nylon rope ([literature.md](literature.md), "Nine drops"): the
+  classic law gives back the right share of the energy, the learned nylon loses far too much after
+  the first drop and is uneven from drop to drop (open); climbing ropes (UIAA multi
   drop) show the impact force rising over successive drops.
 - Steel: before the drop the classic rope hangs as a 6 cm hairpin (no bending stiffness), the
   learned one opens the loop to 25-35 cm (`loopshape` check, CPU, 0.8 s hold). The classic steel
