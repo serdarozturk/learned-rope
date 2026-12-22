@@ -2,23 +2,20 @@
 // (demo/bungee/worker.ts) and by the CPU check (tools/bungee_scene.ts).
 //
 // What it adds to the chain (sources and checks: docs/notes.md, "Bungee jump"):
-//  * Air drag of a body, quadratic, instead of the chain's general velocity drag. That drag
-//    (0.3 /s, a stand-in for rope damping) held a falling jumper back by 0.5 g at 17 m/s, three to
-//    four times real air drag, and killed the bounces.
+//  * The jumper's body (demo/bungee/ragdoll.ts): the cord's end carries jointed parts, not a point.
+//    Each step the chain gives the cord's force on the ring, the body moves under it, and the ring's
+//    new place and speed go back to the chain. Air drag acts on the body's parts; the chain's general
+//    velocity drag (0.3 /s, a stand-in for rope damping) is off, it braked the jumper three to four
+//    times more than air.
 //  * The cord's loss per bounce after the first. The learned law loses 32 % on the first stretch and
 //    almost nothing on a repeated full cycle, where the fibre model it was trained on loses 17 %.
 //  * The sheath lock past the trained range, up to the break (lockedCord). NOT learned.
 import { Chain, G } from './chain';
 import type { SegmentLaw } from './learned';
 import type { RopeMaterial } from './materials';
-import { BUNGEE, bungeeStart, leapPath, rigBungee } from './bungeeShape';
+import { BUNGEE, bungeeStart, rigBungee } from './bungeeShape';
+import { NB, Ragdoll } from '../bungee/ragdoll';
 
-const RHO = 1.2;                       // kg/m3
-/** Drag area Cd A of a falling body (m2): ~0.45 for 75 kg head first with the arms spread, growing
- *  with the body's frontal area (weight^(2/3)). Estimated from skydivers' terminal speeds (~0.7 flat
- *  on the belly at 55 m/s, ~0.25 head down with the arms in), not measured on a jump. */
-export const dragArea = (kg: number) => 0.45 * (kg / 75) ** (2 / 3);
-const HANG = 2.04;                     // m, the cord's ring to the crown of a body hanging from it
 /** Share of the cord force that friction inside the cord adds while it stretches and takes away while
  *  it shortens; a full cycle loses 1 - (1 - a) / (1 + a) = 17 %. */
 export const CORD_FRICTION = 0.093;
@@ -62,6 +59,7 @@ export class BungeeSim {
   turned = false;                      // past the lowest point of the first fall
   emax = 0;
   wet = -1;                            // s, when the head met the water after a break (-1: dry)
+  readonly body: Ragdoll;
   private readonly e: number;
 
   constructor(readonly mat: RopeMaterial, readonly kg: number, readonly cords: number, seed: number) {
@@ -76,48 +74,43 @@ export class BungeeSim {
     for (const f of c.strength) weak = Math.min(weak, f);
     for (let k = 0; k < c.strength.length; k++) c.strength[k] *= mat.mbl / weak;
     c.grab(this.e);
+    this.body = new Ragdoll(kg);
   }
 
   get held() { return this.chain.held >= 0; }
 
   step(h: number) {
-    const c = this.chain, o = 3 * this.e, { x, v } = c;
+    const c = this.chain, o = 3 * this.e, { x, v } = c, { body } = this;
+    if (c.held >= 0 && this.t >= BUNGEE.push - 1e-9) {
+      c.release();
+      body.leap();
+      v[o] = v[o + 1] = v[o + 2] = 0;
+    }
     if (c.held >= 0) {
-      if (this.t < BUNGEE.push) c.heldTarget = leapPath(this.t + h);
-      else {
-        // the take-off speed is set, not left to the hand: its path ends inside the last held step,
-        // so the body was let go at 80 % of the speed at 60 Hz and at 30 % at 240 Hz
-        c.release();
-        v[o] = BUNGEE.leap[0]; v[o + 1] = BUNGEE.leap[1]; v[o + 2] = 0;
-      }
+      c.step(h);
+      this.t += h;
+      body.stand(Math.min(this.t, BUNGEE.push));
+      this.force = 0;
+    } else {
+      const v0 = [v[o], v[o + 1], v[o + 2]], T = c.tension[this.e - 1];
+      const d = [x[o - 3] - x[o], x[o - 2] - x[o + 1], x[o - 1] - x[o + 2]], l = Math.hypot(d[0], d[1], d[2]);
+      // friction inside the cord, against stretching and shortening, after the first turn
+      if (!this.turned && this.t > BUNGEE.push + 1 && v[o + 1] > 0) this.turned = true;
+      let fric = 0;
+      if (T > 0 && this.turned) fric = CORD_FRICTION * T * Math.tanh(-(v0[0] * d[0] + v0[1] * d[1] + v0[2] * d[2]) / (0.3 * l));
+      c.step(h);
+      this.t += h;
+      // The cord's force on the ring, from the speed it gave the chain's end (the body's mass there).
+      // Once the cord has broken, the piece left on the ankles only follows the body: its own weight
+      // (1-2 kg per metre) is left out, and its short stiff end cannot shake the light ring.
+      const M = c.mass[this.e], cut = c.brokeAt >= 0;
+      const f = [0, 1, 2].map((a) => (cut ? 0 : this.cords * ((M * (v[o + a] - v0[a] + (a === 1 ? G * h : 0))) / h + (fric * d[a]) / l)));
+      this.force = Math.hypot(f[0], f[1], f[2]);
+      body.step(h, f, this.force / (this.kg * G));
+      for (let a = 0; a < 3; a++) { x[o + a] = body.x[3 * NB + a]; v[o + a] = body.v[3 * NB + a]; }
+      if (body.wet && this.wet < 0) this.wet = this.t;
     }
-    let fric = 0;
-    if (c.held < 0) {
-      // air drag on the body (implicit in the speed) and the friction inside the cord
-      const s = Math.hypot(v[o], v[o + 1], v[o + 2]);
-      const k = 1 / (1 + (0.5 * RHO * dragArea(this.kg) * s * h) / this.kg);
-      for (let i = 0; i < 3; i++) v[o + i] *= k;
-      // in the river: water drag and buoyancy (a body about floats) on the part under water
-      const deep = Math.min(Math.max((HANG - x[o + 1]) / HANG, 0), 1);
-      if (deep > 0) {
-        if (this.wet < 0) this.wet = this.t;
-        const kw = 1 / (1 + ((0.5 * 1000 * 0.12 * s) / this.kg + 1.0) * deep * h);
-        for (let i = 0; i < 3; i++) v[o + i] *= kw;
-        v[o + 1] += G * deep * h;
-      }
-      const T = c.tension[this.e - 1];
-      if (v[o + 1] > 0 && this.t > BUNGEE.push + 1) this.turned = true;
-      if (T > 0 && this.turned) {
-        const d = [x[o - 3] - x[o], x[o - 2] - x[o + 1], x[o - 1] - x[o + 2]], l = Math.hypot(d[0], d[1], d[2]);
-        const rate = -(v[o] * d[0] + v[o + 1] * d[1] + v[o + 2] * d[2]) / l;     // > 0: stretching
-        fric = CORD_FRICTION * T * Math.tanh(rate / 0.3);
-        for (let i = 0; i < 3; i++) v[o + i] += ((d[i] / l) * fric * this.cords * h) / this.kg;
-      }
-    }
-    c.step(h);
-    this.t += h;
-    this.force = c.held >= 0 ? 0 : Math.max(0, c.tension[this.e - 1] + fric) * this.cords;
-    for (let k = 0; k < this.e; k++) if (c.epsMax[k] > this.emax) this.emax = c.epsMax[k];
+    if (c.brokeAt < 0) for (let k = 0; k < this.e; k++) if (c.epsMax[k] > this.emax) this.emax = c.epsMax[k];
   }
 
   /** Load on the jumper in g. */

@@ -25,11 +25,20 @@ async function run(id: number, kg: number, cords: number, seed: number) {
   const m = await mat;
   if (!m || id !== job) return;
   const sim = new BungeeSim(lockedCord(m), kg, cords, seed), n = sim.chain.n, S = stride(n);
+  const last = sim.body.q.slice();
   const put = (d: Float32Array, o: number) => {
     const c = sim.chain;
     d[o] = sim.t; d[o + 1] = sim.force; d[o + 2] = sim.emax; d[o + 3] = c.brokeAt; d[o + 4] = sim.held ? 1 : 0; d[o + 5] = sim.wet;
     d.set(c.x, o + 6);
     d.set(c.broken, o + 6 + 3 * n);
+    const b = o + 6 + 3 * n + n - 1, { x, q } = sim.body;
+    d[b] = x[0]; d[b + 1] = x[1]; d[b + 2] = x[2];
+    sim.body.com(d, b + 3);
+    // the same sign as in the frame before, so that the player can blend them
+    for (let k = 0; k < last.length; k += 4) {
+      const s = q[k] * last[k] + q[k + 1] * last[k + 1] + q[k + 2] * last[k + 2] + q[k + 3] * last[k + 3] < 0 ? -1 : 1;
+      for (let a = 0; a < 4; a++) d[b + 6 + k + a] = last[k + a] = s * q[k + a];
+    }
   };
   let made = 0;
   while (id === job) {

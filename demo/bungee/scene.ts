@@ -21,9 +21,11 @@ import type { FromWorker, ToWorker } from './worker';
 type View = 'film' | 'deck' | 'eyes' | 'free';
 const VIEWS: [View, string][] = [['film', 'Takip kamerası'], ['deck', 'Köprüden'], ['eyes', 'Kask kamerası'], ['free', 'Serbest kamera']];
 const KG: [number, number] = [45, 200];
-// bundles thinner than the weight asks for, down to where the cord breaks (10.5 to 11 kg per cord)
-const THIN = [100, 75, 50, 40, 30, 20, 15, 10];
-const BREAK_KG = 11;
+// Bundles to choose from. What one cord carries in this leap was measured (tools/bungee_scene.ts):
+// every bundle held up to HOLDS kg per cord and broke from BREAKS kg on.
+const BUNDLES = [100, 75, 50, 40, 30, 25, 20, 15, 10];
+const HOLDS = 9, BREAKS = 10;
+const cordsToBreak = (kg: number) => Math.floor(kg / 10.5);
 const EXPOSURE = 0.62;
 
 export interface Bungee { enter(): void; leave(): void; render(dt: number): void; resize(): void }
@@ -77,7 +79,8 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   const $ = <T extends HTMLElement>(id: string) => ui.querySelector<T>('#' + id)!;
   const viewSel = $<HTMLSelectElement>('bv'), kgIn = $<HTMLInputElement>('bk'), slowIn = $<HTMLInputElement>('bs'), bunSel = $<HTMLSelectElement>('bb');
   bunSel.add(new Option('', 'auto'));
-  for (const n of THIN) bunSel.add(new Option(`${n} kordon`, String(n)));
+  bunSel.add(new Option('', 'break'));
+  for (const n of BUNDLES) bunSel.add(new Option(`${n} kordon`, String(n)));
   for (const [k, l] of VIEWS) viewSel.add(new Option(l, k));
   const plot = $<HTMLCanvasElement>('bc').getContext('2d')!;
 
@@ -93,11 +96,11 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   let t = 0;                       // s since the push-off started (the wait before it is negative)
   let low = Infinity, peakF = 0, vMax = 0, tFree = 0, seed = 1, active = false, begun = false;
   let hist: number[] = [];         // t, height of the head, load (g) at 20 Hz
-  const ring = new THREE.Vector3(), pull = new THREE.Vector3(), prev = new THREE.Vector3(), vel = new THREE.Vector3();
+  const ring = new THREE.Vector3(), prev = new THREE.Vector3(), vel = new THREE.Vector3();
   const look = new THREE.Vector3(), focus = new THREE.Vector3();
   let force = 0, cut = true;       // cut: the camera jumps to its view in the next frame
 
-  const chosen = (w: number) => (bunSel.value === 'auto' ? cordsFor(w) : Number(bunSel.value));
+  const chosen = (w: number) => (bunSel.value === 'auto' ? cordsFor(w) : bunSel.value === 'break' ? cordsToBreak(w) : Number(bunSel.value));
   function restart() {
     kg = Number(kgIn.value); cords = chosen(kg);
     jump = new Jump(jump.id + 1, BUNGEE.nodes);
@@ -114,21 +117,19 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   function begin() {
     begun = true;
     low = Infinity; peakF = vMax = tFree = 0; hist = [];
-    jumper.reset();
+    jumper.load = 0;
     jump.advance(0);
-    readJump(0);
-    prev.copy(ring); vel.set(0, 0, 0);
-    jumper.update(ring, pull, 0, kg, t, 1 / 60);
+    readJump();
+    jumper.update(ring, jump.body, 0, t, 0);
+    prev.copy(jumper.com); vel.set(0, 0, 0);
     focus.copy(jumper.com);
     cut = true;
   }
 
-  function readJump(dt: number) {
+  function readJump() {
     const e = jump.n - 1, x = jump.x, o = 3 * e;
     ring.set(x[o], x[o + 1], x[o + 2]);
-    pull.set(x[o - 3] - x[o], x[o - 2] - x[o + 1], x[o - 1] - x[o + 2]).normalize();
     force = jump.force; t = jump.t;
-    if (dt > 0) { vel.copy(ring).sub(prev).divideScalar(dt); prev.copy(ring); }
   }
 
   /** Shows the jump `s` seconds further on. */
@@ -136,9 +137,9 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     const h = jump.advance(s * FRAME_HZ);
     if (jump.at - sent > 20) { sent = jump.at; send({ type: 'played', id: jump.id, frame: Math.floor(sent) }); }
     if (h <= 0) return;
-    readJump(h);
-    jumper.helmetCam(viewSel.value === 'eyes', h);
-    jumper.update(ring, pull, force, kg, t, h, jump.wet);
+    readJump();
+    jumper.update(ring, jump.body, force / (kg * G), t, h);
+    vel.copy(jumper.com).sub(prev).divideScalar(h); prev.copy(jumper.com);
     if (t > BUNGEE.push) {
       low = Math.min(low, jumper.head.y);
       peakF = Math.max(peakF, force); vMax = Math.max(vMax, vel.length());
@@ -150,13 +151,17 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
 
   /** What the chosen weight and bundle will do, before the jump. */
   function describe() {
-    const w = Number(kgIn.value), n = chosen(w), each = w / n;
+    const w = Number(kgIn.value), n = chosen(w);
+    const fate = (c: number) => (w / c <= HOLDS ? 'tutar' : w / c >= BREAKS ? 'KOPAR' : 'sınırda');
     $('bkv').textContent = `${w} kg`;
-    bunSel.options[0].textContent = `ağırlığa göre (${cordsFor(w)} kordon)`;
-    $('bw').innerHTML = each > 10.3 && each <= BREAK_KG ? `<span style="color:#f77">Kordon başına ${num(each)} kg: <b>kopma sınırında</b>.</span>`
-      : each > BREAK_KG ? `<span style="color:#f77">Kordon başına ${num(each)} kg: <b>bu demet kopar</b>.</span>`
-      : each > 1.6 ? `<span style="color:#fc6">Kordon başına ${num(each)} kg: ağırlığa göre ince demet. Kopma yaklaşık ${BREAK_KG} kg'da (${Math.ceil(BREAK_KG * n)} kg atlayan).</span>`
-        : `<span style="color:#999">Kordon başına ${num(each)} kg. Kopmayı görmek için demeti incelt: 10 kordon yaklaşık ${BREAK_KG * 10} kg'da kopar.</span>`;
+    for (const o of Array.from(bunSel.options)) {
+      o.textContent = o.value === 'auto' ? `güvenli: ${cordsFor(w)} kordon` : o.value === 'break' ? `kopacak kadar ince: ${cordsToBreak(w)} kordon` : `${o.value} kordon: ${fate(Number(o.value))}`;
+    }
+    const f = fate(n), most = Math.floor(HOLDS * n / 5) * 5;
+    $('bw').innerHTML = `<span style="color:${f === 'tutar' ? (w / n > 1.6 ? '#fc6' : '#999') : '#f77'}">` + (f === 'KOPAR'
+      ? `${n} kordon en çok ${most} kg'lık birini tutar: ${w} kg'da <b>kopar</b>.`
+      : f === 'sınırda' ? `${n} kordon için ${w} kg tam <b>sınırda</b>: kopabilir de tutabilir de.`
+      : `${n} kordon bu atlayışta yaklaşık ${most} kg'a kadar <b>tutar</b>, ${w} kg'da kopmaz.`) + '</span>';
   }
 
   // --- cameras
@@ -180,9 +185,9 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
       const { pos, dir, up } = jumper.eye;
       // an action camera on the helmet: wide, and tilted to where the jumper looks: down past the
       // platform's edge while standing, along the outstretched arms (to the water) in the air
-      fov = 86;
+      fov = 96;
       camera.position.copy(pos);
-      tgt.copy(dir).addScaledVector(up, -0.35 + 0.80 * ease((t - 0.1) / 0.8) + 0.6 * Math.min(jumper.load, 1.6)).normalize();
+      tgt.copy(dir).addScaledVector(up, -0.35 + 0.38 * ease((t - 0.1) / 0.8) + 0.6 * Math.min(jumper.load, 1.6)).normalize();
       const q = new THREE.Quaternion().setFromRotationMatrix(m4.lookAt(A.set(0, 0, 0), tgt, up));
       if (cut) camera.quaternion.copy(q); else camera.quaternion.slerp(q, 1 - Math.exp(-dt / 0.06));
     } else if (view === 'deck') {
@@ -213,7 +218,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     camera.setViewOffset(innerWidth, innerHeight, -shift, 0, innerWidth, innerHeight);
     if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   }
-  viewSel.onchange = () => { cut = true; jumper.helmetCam(viewSel.value === 'eyes', 0); };
+  viewSel.onchange = () => { cut = true; jumper.helmetCam(viewSel.value === 'eyes'); };
   kgIn.oninput = () => { describe(); jumper.setWeight(Number(kgIn.value)); };
   bunSel.onchange = () => { describe(); restart(); };
   kgIn.onchange = () => restart();
@@ -273,7 +278,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   $('bn').innerHTML = `Kordon: yan yana 8 mm kordonlar, boyu ${BUNGEE.length} m. Paralel kordonlar yükü eşit paylaşır; biri, ağırlığın kendi payıyla ` +
     'öğrenilmiş modelle hesaplanır, kuvvet kordon sayısıyla çarpılır. Kordonun tekrarlı döngü kaybı lif simülasyonundan, hava direnci tahmindir. ' +
     '%142 uzamanın üstü ve kopma öğrenilmedi: lif simülasyonunun eğrisi, sonra üreticinin kopma yükü (1,11 kN). ' +
-    'Vücudun duruşu ve kilosu görseldir. Bu bir gösterimdir, güvenlik hesabı değildir.';
+    'Vücut 14 eklemli parça olarak hesaplanır; kasların gücü ve ne yapmak istediği tahmindir. Bu bir gösterimdir, güvenlik hesabı değildir.';
   describe();
   restart();
   while (!jump.ready && !failed) await new Promise((r) => setTimeout(r, 20));

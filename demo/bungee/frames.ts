@@ -1,15 +1,19 @@
 // The jump as the worker hands it over: one frame per physics step, and the player that shows it at
 // any time between the steps (cubic through the four nearest), so camera, jumper and cord move
 // evenly whatever the screen's rate, and in slow motion too.
+import { NB } from './ragdoll';
+
 export const FRAME_HZ = 60;
 export const BLOCK = 6;                // frames per message
 export const LEAD = 8 * FRAME_HZ;      // frames made ahead of the picture at most
 const HEAD = 6;                        // t, force, emax, brokeAt, held, wet
-export const stride = (n: number) => HEAD + 3 * n + (n - 1);
+export const BODY = 6 + 4 * NB;        // pelvis part's centre, centre of mass, the parts' quaternions
+export const stride = (n: number) => HEAD + 3 * n + (n - 1) + BODY;
 
 export class Jump {
   readonly x: Float64Array;            // node positions at the time shown
   readonly broken: Uint8Array;
+  readonly body = new Float64Array(BODY);
   t = 0; force = 0; emax = 0; brokeAt = -1; held = true;
   wet = -1;                            // s, when the jumper's head met the water (-1: dry)
   at = 0;                              // the time shown, in frames
@@ -53,6 +57,8 @@ export class Jump {
     const wa = 0.5 * f * (f * (2 - f) - 1), wb = 0.5 * (f * f * (3 * f - 5) + 2), wc = 0.5 * f * (f * (4 - 3 * f) + 1), wd = 0.5 * f * f * (f - 1);
     for (let k = 0; k < N; k++) this.x[k] = wa * a[oa + HEAD + k] + wb * b[ob + HEAD + k] + wc * c[oc + HEAD + k] + wd * d[od + HEAD + k];
     for (let k = 0; k < this.n - 1; k++) this.broken[k] = b[ob + HEAD + N + k];
+    const B = HEAD + N + this.n - 1;
+    for (let k = 0; k < BODY; k++) this.body[k] = wa * a[oa + B + k] + wb * b[ob + B + k] + wc * c[oc + B + k] + wd * d[od + B + k];
     this.t = b[ob] + (c[oc] - b[ob]) * f;
     this.force = b[ob + 1] + (c[oc + 1] - b[ob + 1]) * f;
     this.emax = b[ob + 2]; this.brokeAt = b[ob + 3]; this.held = b[ob + 4] > 0; this.wet = b[ob + 5];

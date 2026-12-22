@@ -15,10 +15,9 @@ export const BUNGEE = {
   anchor: [0.10, 49.55, -0.9],       // on the edge beam of the platform
   ring: [0.14, 49.96, 0],            // the cord's end: a ring on a short sling from the ankle cuffs, over the edge
   height: 1.80,                      // m, the jumper
-  com: 0.95,                         // m, ankle to centre of mass, arms spread
   hold: 1.6,                         // s on the platform before the leap
   push: 0.38,                        // s of the push-off
-  leap: [1.7, 1.1],                  // m/s at take-off: out, up
+  leap: [1.7, 1.1],                  // m/s of the centre of mass at take-off: out, up
 } as const;
 
 /** Cords in the bundle for a body weight: at most ~1.55 kg on each, which keeps the largest stretch
@@ -46,21 +45,12 @@ export function catenary(a: readonly number[], b: readonly number[], L: number, 
 
 export const bungeeStart = () => catenary(BUNGEE.anchor, BUNGEE.ring, BUNGEE.length, BUNGEE.nodes);
 
-/** The jumper's share on the cord's end: a point mass (no box, no contact), held by the
- *  hand mechanism made rigid until the leap is over. Call before a GPU chain is built from it. */
+/** The jumper's share on the cord's end (no box, no contact), held by the hand mechanism made rigid
+ *  until the leap is over; bungeeSim.ts then moves it with the body. */
 export function rigBungee(c: Chain, kg: number, cords: number) {
   const e = c.n - 1;
   c.pin(0);
   c.extraMass.set(e, kg / cords);
   c.updateMasses();
   c.handStiffness = 1e8; c.handMaxForce = 1e9;
-}
-
-/** The ring t s after the push-off starts: a smooth push that ends at the leap speed. */
-export function leapPath(t: number): number[] {
-  const { ring, push, leap } = BUNGEE;
-  const u = Math.min(Math.max(t / push, 0), 1);
-  // speed = leap * u^2 (3 - 2u): its integral is push * leap * (u^3 - u^4 / 2)
-  const s = push * (u ** 3 - 0.5 * u ** 4);
-  return [ring[0] + leap[0] * s, ring[1] + leap[1] * s, ring[2]];
 }

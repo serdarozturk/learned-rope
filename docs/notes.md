@@ -1702,9 +1702,7 @@ is blocked by the shock cord gap (open item 1) had never been measured and was w
 - **Cord:** a bundle of n parallel 8 mm shock cords. One is simulated with m/n at its end, forces are
   multiplied by n; that is exact as long as the cords share the load equally. By default n follows the
   weight (at most ~1.55 kg per cord), which keeps the strain in the trained range from 45 to 200 kg.
-- **Jumper:** a point mass on the cord's end with a body's air drag. No body compliance. The figure's
-  attitude (a rigid body hung at the ankles, turned by the cord force), pose and build are for the
-  picture and do not act back on the cord.
+- **Jumper:** 14 jointed parts (third version, below). The figure shows them; nothing is animated.
 - **CPU chain, not GPU:** the camera travels with the jumper at up to 18 m/s, and the GPU chain's
   positions arrive one or two frames late, unevenly. The chain itself was not changed.
 
@@ -1740,22 +1738,42 @@ camera as the cord tightened, and asked whether the bounces are those of a real 
   the bundle, where the cords' scatter averages out. With a single cord's random strength the same
   bundle broke under anything from 60 to 110 kg, depending on the seed.
 
+**Third version, same day: a jointed body** (`demo/bungee/ragdoll.ts`). The user: the arms and trunk
+look like a statue's, the body flaps to and fro like a fish, and 180 kg on 20 cords does not break
+although the panel says "about 10 kg". All three were right:
+
+- The figure was one rigid bar turned about the ankles by the cord force, with a hand-made pose on
+  top. It swung +-15 to 25 degrees about the cord at ~1 Hz and still did after 20 s: a bar on a
+  light ring has no way to lose that energy.
+- **Now:** pelvis, spine, chest, head, upper arms, forearms, hands, thighs, shins; masses after
+  de Leva 1996, weight above 75 kg mostly on the trunk; XPBD rigid bodies, 32 substeps; ranges of
+  motion, passive damping, and muscles with limited torque that pull towards what a jumper wants
+  (arms ahead in free fall, loose while the cord pulls). Drag and water act on every part. Stiffness,
+  damping and wishes are estimates. The push-off is kinematic, feet on the edge.
+- **Coupling, both ways:** the chain's end carries the body's mass for one step; the momentum the
+  cord gave it goes to the ring (4 % of the weight) as a force; the ring's new place and speed go
+  back to the chain. 60 and 240 Hz agree: centre of mass 17.5 / 17.6 m, 33.4 / 33.4, 21.2 / 21.3,
+  28.9 / 28.9. The angle between legs and cord falls to 2-6 degrees after a few bounces. A coupling
+  with the ring's measured effective mass was tried and dropped: it added energy (180 kg came back
+  to 39 m) and depended on the step. After a break the piece on the ankles only follows the body.
+- **Break:** every bundle held up to 9 kg per cord and broke from 10 on (10, 15, 20 cords, four
+  seeds, 60 and 240 Hz; between the two it depends on the seed). So 20 cords need ~190-200 kg: the
+  panel's "11 kg" was per cord and did not say so. Every choice now says whether it holds, and
+  "kopacak kadar ince" picks a bundle that breaks at the chosen weight.
+
 `tools/bungee_scene.ts`, 60 Hz (the demo's step):
 
-| Jumper / cords | Largest strain | Lowest ring height | Peak force |
-|---|---|---|---|
-| 45 kg / 30 | 135 % | 18.9 m | 1.65 kN, 3.7 g |
-| 75 kg / 50 | 136 % | 18.8 m | 2.77 kN, 3.8 g |
-| 110 kg / 75 | 133 % | 19.0 m | 4.11 kN, 3.8 g |
-| 200 kg / 130 | 140 % | 18.3 m | 7.36 kN, 3.8 g |
-| 100 kg / 10 | 212 % | 3.4 m | 10.6 kN, 10.8 g, holds |
-| 111 kg / 10 | - | breaks | - |
-| 150 kg / 15 | 213 % | 3.3 m | 16.0 kN, 10.9 g, holds |
-| 165 kg / 15 | - | breaks | - |
+| Jumper / cords | Peak load | |
+|---|---|---|
+| 45 kg / 50 | 3.8 g | holds |
+| 75 kg / 50 | 3.7 g, strain 125 % | holds |
+| 180 kg / 120 | 3.8 g, strain 130 % | holds |
+| 90 kg / 10, 135 / 15, 180 / 20 | 11.4 - 12.0 g | holds |
+| 105 kg / 10, 150 / 15, 200 / 20 | 11.2 - 11.5 g | breaks |
 
 **Still not compared with a measured jump.** No height or acceleration record of a real jump was
 found (2026-12-22). Published figures for all-rubber cords are ~200 % stretch and ~3 times the body
-weight (Kockelman & Hubbard 2004, abstract); this sheathed cord is stiffer: 136 % and 3.8.
+weight (Kockelman & Hubbard 2004, abstract); this sheathed cord is stiffer: 125 % and 3.7.
 
 Drawing at 1024x768 on the RTX 4060 Ti: 4.0 ms (median, CPU and GPU). The browser pane itself ran at
 30 frames per second in every scene, so 60 on screen was not measured.
