@@ -58,6 +58,7 @@ const POLE: import('./rope/chain').Bar = { x: 0, y: 0, r: 0.05, z0: 0, z1: 1.2, 
 const POLE_LENGTH = 3.0;
 const POLE_STAKE = [-1.0, 0.25];   // x, z
 const POLE_HAND_Y = 0.5;
+const POLE_FRAME = [[POLE_STAKE[0], 0.3, POLE_STAKE[1]], [POLE_STAKE[0] + POLE_LENGTH, 0, POLE_STAKE[1]], [0, 0.9, 0]];   // to be seen at the start
 // tow scene: a vehicle pulls three steel blocks (sleds, ground friction 0.6) on 4 m ropes lying
 // slack on the ground (TOW_SLACK more rope than the straight way); it waits TOW_HOLD s, speeds up
 // at TOW_ACC to the picked speed, runs TOW_RUN m and stops. The hitch is the hand mechanism made
@@ -104,6 +105,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.01, 100);
   camera.position.set(2.2, 2.0, 4.8);
   const controls = new OrbitControls(camera, renderer.domElement);
+  controls.zoomToCursor = true;
   controls.target.set(0, 1.5, 0);
   controls.update();
   // lighting: a soft room environment (reflections on the steel), a sky / ground fill and one sun
@@ -372,13 +374,31 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     kgIn.style.display = scenario === 'cut' ? 'none' : '';
     nav.set(scenario); syncChips(); nextStats = 0;
   }
-  /** The panel covers the left of the screen and the labels its bottom: the picture moves over. */
+  /** The panel covers the left of the screen, on a narrow one its upper half: the picture moves over. */
   function frameView() {
-    const open = innerWidth > 700 && !ui.classList.contains('shut');
-    camera.setViewOffset(innerWidth, innerHeight, open && scenario !== 'tow' ? -Math.min(150, innerWidth * 0.12) : 0, Math.min(46, innerHeight * 0.06), innerWidth, innerHeight);
+    const shut = ui.classList.contains('shut'), open = innerWidth > 700 && !shut;
+    camera.setViewOffset(innerWidth, innerHeight, open && scenario !== 'tow' ? -Math.min(150, innerWidth * 0.12) : 0, innerWidth <= 700 && !shut ? -0.22 * innerHeight : 0, innerWidth, innerHeight);
   }
 
-  function build() { rebuild(); showLabels(); frameView(); }
+  /** Moves the camera straight back until all points are in the free part of the picture. */
+  function fitView(points: number[][]) {
+    const shut = ui.classList.contains('shut'), wide = innerWidth > 700, v = new THREE.Vector3();
+    const left = wide && !shut ? 370 : 16, top = !wide && !shut ? 0.42 * innerHeight + 106 : 56, side = wide ? 40 : 16;
+    const inside = () => points.every((p) => {
+      v.set(p[0], p[1], p[2]).project(camera);
+      const sx = (v.x + 1) / 2 * innerWidth, sy = (1 - v.y) / 2 * innerHeight;
+      return v.z < 1 && sx > left && sx < innerWidth - side && sy > top && sy < innerHeight - 30;
+    });
+    for (let i = 0; i < 60; i++) {
+      camera.lookAt(controls.target); camera.updateMatrixWorld();
+      if (inside()) break;
+      camera.position.sub(controls.target).multiplyScalar(1.04).add(controls.target);
+    }
+    controls.update();
+  }
+
+  function build() { rebuild(); showLabels(); frameView(); if (fitNext) { fitNext = false; fitView(POLE_FRAME); } }
+  let fitNext = false;
   function rebuild() {
     for (const r of ropes) if (r.chain instanceof GpuChain) r.chain.destroy();
     for (const p of pool) { p.mesh.mesh.visible = false; p.weight.visible = false; p.fray.group.visible = false; }
@@ -485,11 +505,12 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     // camera: framed for the scene when the scene changes (a reset keeps the user's view)
     const view = (s: Scenario) => (s === 'tow' ? 3 : s === 'pole' ? 2 : MULTI(s) ? 1 : 0);
     if (scenario !== lastScenario && view(scenario) !== view(lastScenario)) {
-      const [p, t] = [[[2.2, 2.0, 4.8], [0, 1.5, 0]], [[1.4, 2.3, 6.4], [0, 1.8, 0]], [[1.1, 1.5, 2.0], [-0.25, 0.2, 0]],
+      const [p, t] = [[[2.2, 2.0, 4.8], [0, 1.5, 0]], [[1.4, 2.3, 6.4], [0, 1.8, 0]], [[0.95, 1.35, 1.9], [0.45, 0.3, 0.1]],
         [[-5.5, 4.0, 8.0], [TOW_VIEW_X, 0.3, 0]]][view(scenario)];
       camera.position.set(p[0], p[1], p[2]);
       controls.target.set(t[0], t[1], t[2]);
       controls.update();
+      fitNext = scenario === 'pole';
     }
     lastScenario = scenario;
 
@@ -645,7 +666,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       r.mesh.update(chain.x, chain.L0, chain.broken, r.visR, (k, out) => {
         const q = Math.min(chain.tension[k] / (chain.strength[k] * chain.bendFactor[k]), 1);
         out.setHSL((223 - 223 * q) / 360, 0.85, 0.35 + 0.25 * q);
-      });
+      }, undefined, chain.bars);
       r.fray.update(chain.x, chain.brokeAt, chain.n, r.visR, frameSim, chain.broken);
       r.weight.visible = r.weightNode >= 0 && kgNow > 0.05;
       if (r.weight.visible) {

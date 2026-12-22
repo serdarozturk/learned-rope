@@ -1,10 +1,9 @@
-/* The demo's interface: labels hung on a rope (the scene picker), one panel, load bars.
+/* The demo's interface: a scene menu, one panel, load bars.
    Colours come from lifting gear: petrol paint, pale sling labels, high-visibility yellow. */
 :root {
   --bg: #0e1a1e; --panel: #0f1c21e8; --line: #ffffff1f; --ink: #e9f0ef; --dim: #9db0b1; --faint: #ffffff12;
   --label: #e6ebe8; --label-ink: #14242a; --hot: #f5d328; --bad: #ff7a66; --warn: #ffc65c; --ok: #58c98b;
   --font: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Segoe UI", system-ui, sans-serif;
-  --rail: 128px;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 14px/1.4 var(--font); overflow: hidden; }
@@ -25,7 +24,7 @@ button, select, input { font: inherit; color: inherit; }
 
 #panel { position: fixed; top: 48px; left: 14px; width: 324px; max-height: calc(100% - 60px); overflow: auto; scrollbar-width: thin; scrollbar-color: #ffffff30 transparent;
   background: var(--panel); border-radius: 6px; padding: 14px 16px 12px; z-index: 2; }
-.rails #panel { max-height: calc(100% - var(--rail) - 60px); }
+.lab #panel { top: 96px; max-height: calc(100% - 108px); }
 #panel h1 { font-size: 22px; line-height: 1.1; margin: 0; font-weight: 700; text-wrap: balance; }
 #panel .lead { color: var(--dim); margin: 3px 0 10px; line-height: 1.35; text-wrap: pretty; }
 #panel .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
@@ -108,20 +107,24 @@ button, select, input { font: inherit; color: inherit; }
 #panel .legend { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--dim); }
 #panel .bar { flex: 1; height: 6px; border-radius: 2px; background: linear-gradient(90deg, hsl(223 85% 35%), hsl(150 85% 42%), hsl(60 85% 50%), hsl(0 85% 60%)); }
 
-/* the scene picker: labels on a rope across the bottom of the screen */
-#rail { position: fixed; left: 0; right: 0; bottom: 0; height: var(--rail); overflow: auto hidden; scrollbar-width: none; z-index: 4; pointer-events: none;
-  background: linear-gradient(#0000, #0b1519d9 62%); }
-#rail .in { position: relative; height: 100%; }
-#rail canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
-#rail button { position: absolute; left: 0; top: 0; height: 78px; padding: 13px 4px 5px; border: 0; border-radius: 3px 3px 5px 5px; background: var(--label); color: var(--label-ink);
-  cursor: pointer; pointer-events: auto; transform-origin: 50% 5px; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 12.5px; line-height: 1.05; font-weight: 600; box-shadow: 0 3px 10px #0007; }
-#rail button::before { content: ""; position: absolute; top: 4px; left: 50%; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%; background: #0e1a1e; }
-#rail button svg { width: 42px; height: 30px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-#rail button svg .r { stroke: #c33d22; stroke-width: 2.6; }
-#rail button svg .f { fill: currentColor; stroke: none; }
-#rail button:hover { background: #fff; }
-#rail button[aria-pressed=true] { background: var(--hot); }
-#rail button span { flex: 1; display: grid; place-items: center; text-align: center; text-wrap: balance; }
+/* the scene picker: the laboratory's scenes in a menu above the panel */
+#scenes { position: fixed; top: 48px; left: 14px; width: 324px; z-index: 5; }
+#scenes button { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; text-align: left; cursor: pointer; font-size: 15px; }
+#scenes .now { height: 42px; padding: 0 14px 0 12px; background: var(--panel); border-radius: 6px; font-weight: 600; }
+#scenes .now::after { content: ""; margin: -4px 2px 0 auto; width: 7px; height: 7px; border: solid var(--dim); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+#scenes .now:hover::after, #scenes .now[aria-expanded=true]::after { border-color: var(--hot); }
+#scenes .now[aria-expanded=true]::after { margin-top: 4px; transform: rotate(225deg); }
+#scenes [role=listbox] { margin-top: 4px; padding: 5px; background: #0f1c21; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 10px 28px #000a; max-height: calc(100vh - 110px); overflow: auto; scrollbar-width: thin; scrollbar-color: #ffffff30 transparent; }
+#scenes [role=option] { height: 38px; padding: 0 8px; border-radius: 4px; color: #c9d5d5; }
+#scenes [role=option]:hover, #scenes [role=option]:focus-visible { background: #ffffff14; color: var(--ink); }
+#scenes [role=option][aria-selected=true] { color: var(--hot); font-weight: 600; }
+#scenes [role=option]:last-child { margin-top: 11px; }
+#scenes [role=option]:last-child::before { content: ""; position: absolute; left: 13px; right: 13px; margin-top: -49px; border-top: 1px solid var(--line); }
+#scenes svg { width: 34px; height: 25px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#scenes svg .r { stroke: #ef6a4c; stroke-width: 2.6; }
+#scenes svg .f { fill: currentColor; stroke: none; }
+[hidden] { display: none !important; }
+#lost { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); margin: 0; padding: 10px 16px; border-radius: 6px; background: var(--hot); color: #1d1a02; font-weight: 600; z-index: 9; }
 
 /* the close-up of the weakest point */
 #closeup { position: fixed; top: 14px; right: 14px; width: min(25vw, 336px); background: var(--bg); border-radius: 6px; overflow: hidden; display: none; box-shadow: 0 6px 22px #0008; z-index: 2; }
@@ -132,8 +135,9 @@ button, select, input { font: inherit; color: inherit; }
 
 @media (max-width: 700px) {
   #panel { width: min(300px, calc(100% - 28px)); max-height: 46%; }
-  .rails #panel { max-height: 46%; }
-  #closeup { width: 40vw; top: auto; bottom: calc(var(--rail) + 14px); }
+  #scenes, .lab #panel { width: min(300px, calc(100% - 142px)); }
+  .lab #panel { max-height: 42%; }
+  #closeup { width: 40vw; top: auto; bottom: 14px; }
   #hud .be { display: none; }
   #hud .fps { position: fixed; top: 48px; right: 14px; flex-direction: column; gap: 0; }
 }

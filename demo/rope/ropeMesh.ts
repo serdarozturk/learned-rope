@@ -4,6 +4,7 @@
 // a 1x7 strand, a shock cord's braided sheath. The texture runs along the rest length, so a
 // stretched rope shows its lay stretched. A broken segment ends both pieces with a flat cap.
 import * as THREE from 'three/webgpu';
+import { barAxes, type Bar } from './chain';
 
 type Pattern = 'twist3' | 'braid' | 'strand' | 'cord' | 'bundle';
 export interface RopeLook {
@@ -148,9 +149,10 @@ export class RopeMesh {
   setHeat(on: boolean) { this.heatOn = on; this.mesh.material = on ? this.heat : this.natural; }
 
   /** Rebuild from node positions x (3n), rest lengths L0, broken flags; colour(k) gives a
-   *  segment's heat colour (used when the heat view is on); thin(k) scales a segment's radius. */
+   *  segment's heat colour (used when the heat view is on); thin(k) scales a segment's radius.
+   *  solid: the bars the rope lies on, and the ground at y = 0; it is drawn on their surface. */
   update(x: ArrayLike<number>, L0: ArrayLike<number>, broken: ArrayLike<number>, visR: number,
-    colour?: (k: number, out: THREE.Color) => void, thin?: (k: number) => number) {
+    colour?: (k: number, out: THREE.Color) => void, thin?: (k: number) => number, solid?: readonly Bar[]) {
     const { S, R, nSeg, P, T, rad, uRest, ringSeg } = this;
     const n = nSeg + 1;
     const node = (i: number, d: number) => x[3 * i + d];
@@ -187,6 +189,7 @@ export class RopeMesh {
     setRing(last, node(n - 1, 0), node(n - 1, 1), node(n - 1, 2), broken[nSeg - 1] ? 0 : visR, u0, nSeg - 1);
     setRing(0, node(0, 0), node(0, 1), node(0, 2), 0, 0, 0);
     setRing(last + 1, node(n - 1, 0), node(n - 1, 1), node(n - 1, 2), 0, u0, nSeg - 1);
+    if (solid) this.layOn(solid, x, broken, visR);
 
     // tangents (central differences; coincident rings keep the previous one)
     let tx = 0, ty = 1, tz = 0;
@@ -234,6 +237,53 @@ export class RopeMesh {
       }
     }
     for (const name of ['position', 'normal', 'uv', 'color']) this.geo.getAttribute(name).needsUpdate = true;
+  }
+
+  /** Moves the rings onto the bars and the ground. A segment wrapped round a bar is an arc in the solver
+   *  (Chain.geom) but a chord between its nodes, which cuts the bar; and the rope is drawn thicker than
+   *  it is, so even its nodes would lie too deep. The same path is laid here at the drawn radius:
+   *  tangent, arc, tangent. */
+  private layOn(bars: readonly Bar[], x: ArrayLike<number>, broken: ArrayLike<number>, visR: number) {
+    const { P, S, nSeg } = this, TAU = 2 * Math.PI;
+    for (const b of bars) {
+      const [V, A] = barAxes(b), rv = b.r + visR;
+      for (let k = 0; k < nSeg; k++) {
+        const o = 3 * k, zm = 0.5 * (x[o + A] + x[o + 3 + A]);
+        if (broken[k] || zm < b.z0 || zm > b.z1) continue;
+        const px = x[o] - b.x, py = x[o + V] - b.y, qx = x[o + 3] - b.x, qy = x[o + 3 + V] - b.y;
+        const ex = qx - px, ey = qy - py, ee = ex * ex + ey * ey;
+        if (ee < 1e-14) continue;
+        const t = Math.min(Math.max(-(px * ex + py * ey) / ee, 0), 1);
+        const cx = px + t * ex, cy = py + t * ey, near = Math.hypot(cx, cy);
+        if (near >= rv) continue;
+        // the side it goes round: the one the chord passes on, or for a chord near the axis (a bar
+        // thinner than a segment) the outer side of the bend its neighbours make
+        let side = cx * ey - cy * ex;
+        if (near < 0.5 * rv && k > 0 && k + 2 <= nSeg && !broken[k - 1] && !broken[k + 1]) {
+          const nx = x[o] + x[o + 3] - x[o - 3] - x[o + 6], ny = x[o + V] + x[o + 3 + V] - x[o - 3 + V] - x[o + 6 + V];
+          side = nx * ey - ny * ex;
+        }
+        const s = side < 0 ? -1 : 1;
+        const dP = Math.max(Math.hypot(px, py), rv), dQ = Math.max(Math.hypot(qx, qy), rv);
+        const aP = Math.atan2(py, px), alP = Math.acos(rv / dP), alQ = Math.acos(rv / dQ);
+        const turn = s * (Math.atan2(qy, qx) - aP), th = turn - TAU * Math.floor(turn / TAU) - alP - alQ;
+        if (th <= 0 || th > 1.5 * Math.PI) continue;
+        const lP = Math.sqrt(dP * dP - rv * rv), lQ = Math.sqrt(dQ * dQ - rv * rv), all = lP + lQ + rv * th, g = aP + s * alP;
+        for (let j = 0; j <= S; j++) {
+          const r = 3 * (1 + k * S + j), l = (j / S) * all;
+          // on the arc at angle a, or on the tangent at its start or end, d before or after it
+          const a = g + s * Math.min(Math.max((l - lP) / rv, 0), th), d = l < lP ? l - lP : Math.max(l - lP - rv * th, 0);
+          P[r] = b.x + rv * Math.cos(a) - s * d * Math.sin(a); P[r + V] = b.y + rv * Math.sin(a) + s * d * Math.cos(a);
+        }
+      }
+      // what is still inside (curves next to a bar): straight out
+      for (let r = 0; r < this.rings; r++) {
+        const o = 3 * r, dx = P[o] - b.x, dy = P[o + V] - b.y, d = Math.hypot(dx, dy);
+        if (d >= rv || d < 1e-6 || P[o + A] < b.z0 || P[o + A] > b.z1) continue;
+        P[o] = b.x + dx * rv / d; P[o + V] = b.y + dy * rv / d;
+      }
+    }
+    for (let r = 0; r < this.rings; r++) if (P[3 * r + 1] < visR) P[3 * r + 1] = visR;
   }
 
   dispose() {

@@ -2423,14 +2423,24 @@ Two views in place of the free camera (`moveCamera` in `demo/bungee/scene.ts`):
 
 - **Two places** (`demo/nav.ts`): the bungee jump is the demo and what the page opens on; the test
   scenes and the fibre-level viewer are the rope laboratory. The place is the URL hash (`#drop`, ...).
-- **Laboratory's scene picker** (`ropeRail` in `demo/ui.ts`): labels hung on a rope across the bottom of
-  the screen, a small position-based chain of its own on a 2D canvas; the picked label is the heavy one.
-  It stops computing when it is still. Names, pictograms and one-line descriptions: `demo/labels.ts`.
+- **Laboratory's scene picker** (`sceneMenu` in `demo/ui.ts`): a drop-down menu above the panel, with
+  arrow keys and Escape. It replaced labels hung on a simulated rope across the bottom of the screen,
+  which drew the eye away from the scene. Names, pictograms and one-line descriptions: `demo/labels.ts`.
 - **Panel:** the ropes as swatches of their own patterns, learned / classic as a switch, a load bar per
   rope (load over breaking strength, with a tick at the peak), explanations folded away. The old
   `<select>` elements are still the state; the buttons mirror them, so scripts work as before.
 - The laboratory opens on the four ropes side by side, with the learned model.
-- The picture is shifted (camera view offset) clear of the panel and the labels.
+- **Rope on a bar, pole or the ground** (`layOn` in `demo/rope/ropeMesh.ts`; the picture only): a segment
+  wrapped round a bar is an arc in the solver, but it was drawn as the chord between its nodes, and thin
+  ropes are drawn at twice their thickness. On the 10 cm pole the nylon rope sank 3.8 mm into the wood
+  (219 of 807 surface points near it). It is now drawn on the same tangent-arc-tangent path at the drawn
+  radius: 0 points inside, on the pole and on the 6, 2 and 1 cm bars, all four ropes. Turns that lie on
+  top of each other still pass through each other: ropes do not collide with themselves.
+- The pole scene's camera backs off until the stake, the free end and the pole are in the free part of
+  the picture (`fitView`), whatever the window's shape.
+- When the graphics device is lost the page says so. Seen once (2026-12-22, a driver reset while a lab
+  scene was loading); five loads of the same scene afterwards were fine. Cause not found.
+- The picture is shifted (camera view offset) clear of the panel.
 - **Start of the page:** the learned laws' set-strain tables are made entry by entry when needed (and
   in idle moments) instead of all at once: about 3 s from page load to the first jump on the
   development machine, 12 s before. Same values, bit for bit.
