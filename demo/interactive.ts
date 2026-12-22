@@ -15,7 +15,8 @@ import { HITCH_Y, towShape } from './rope/towShape';
 import { Closeup, Fray } from './closeup';
 import { createBungee, type Bungee } from './bungee/scene';
 import { LABELS, type Scenario } from './labels';
-import { chips, kv, loadBar, num, ropePicker, ropeRail, syncChips } from './ui';
+import { hashKey, type Nav } from './nav';
+import { chips, kv, loadBar, num, ropePicker, syncChips } from './ui';
 
 const N = 81;            // nodes
 const LENGTH = 2.0;      // m
@@ -95,7 +96,7 @@ interface Rope {
   lane?: number; blockX0?: number; blockVmax?: number; bSample?: number[];
 }
 
-export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLElement) {
+export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLElement, nav: Nav) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x15171a);
   scene.fog = new THREE.Fog(0x15171a, 9, 22);
@@ -341,6 +342,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   // The bungee jump has a world of its own (demo/bungee/): its scene, camera, panel and clock. It is
   // loaded when it is first picked, and this file's scene rests while it runs.
   let bungee: Bungee | null = null, bungeeLoading = false;
+  const empty = new THREE.Scene();                  // shown while it loads
+  empty.background = new THREE.Color(0x0e1a1e);
   const bungeeUi = ui.querySelector<HTMLDivElement>('#bungee')!, stdUi = ui.querySelector<HTMLDivElement>('#std')!;
   function showBungee(on: boolean) {
     bungeeUi.style.display = on ? '' : 'none';
@@ -351,7 +354,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     if (bungee) { bungee.enter(); return; }
     if (bungeeLoading) return;
     bungeeLoading = true;
-    bungeeUi.textContent = 'Vadi yükleniyor…';
+    bungeeUi.textContent = 'Kanyon yükleniyor…';
     createBungee(renderer, bungeeUi, ALL.find((m) => m.key === 'shockcord_learned')!).then((b) => {
       bungee = b;
       if (scenario === 'bungee') b.enter();
@@ -366,7 +369,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     ui.querySelector<HTMLElement>('#kgRow')!.style.display = ropes.length && ropes[0].weightNode < 0 ? 'none' : '';
     ui.querySelector<HTMLElement>('#kgl')!.textContent = scenario === 'cut' ? 'Ağırlık (kendiliğinden artıyor)' : 'Ağırlık';
     kgIn.style.display = scenario === 'cut' ? 'none' : '';
-    rail.pick(scenario); syncChips(); nextStats = 0;
+    nav.set(scenario); syncChips(); nextStats = 0;
   }
   /** The panel covers the left of the screen and the labels its bottom: the picture moves over. */
   function frameView() {
@@ -530,13 +533,18 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   // the interface's own controls mirror the selects
   ropePicker(matSel, () => scenario === 'classic');
   chips(barSel, 'Çubuk çapı'); chips(fallSel, 'Düşüş yüksekliği'); chips(speedSel, 'Araç hızı');
-  const rail = ropeRail(LABELS, (key) => { if (scnSel.value !== key) { scnSel.value = key; scnSel.dispatchEvent(new Event('change')); } });
+  addEventListener('hashchange', () => { const k = hashKey(); if (k && k !== 'tensile' && k !== scnSel.value) { scnSel.value = k; build(); } });
   const foldBtn = ui.querySelector<HTMLButtonElement>('.fold')!;
   foldBtn.onclick = () => { foldBtn.textContent = ui.classList.toggle('shut') ? '+' : '–'; frameView(); };
   const learnedToo = ALL.some((m) => m.key === 'nylon_learned');
   matSel.value = learnedToo ? 'nylon_learned' : 'nylon';
-  scnSel.value = learnedToo ? 'compare' : 'hang';
+  scnSel.value = learnedToo ? hashKey() || 'bungee' : 'hang';
   build();
+
+  // the learned laws' tables, piece by piece while the page has time
+  const idle = (f: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(f, { timeout: 200 }) : setTimeout(f, 60));
+  const warm = () => { if (ALL.some((m) => m.warm?.())) idle(warm); };
+  idle(warm);
 
   // --- mouse: grab the nearest node of any rope within 24 px, drag it on a camera-facing plane
   const ndc = new THREE.Vector2(), ray = new THREE.Raycaster(), plane = new THREE.Plane(), hit = new THREE.Vector3();
@@ -660,7 +668,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
 
   // --- readings
   const kN = (v: number) => num(v / 1e3, 2);
-  const pc = (q: number, d = 0) => `%${num(100 * q, d)}`;
+  const pc = (q: number, d = 0) => `%${num(100 * q, d).replace(/^-(?=[0,]*$)/, '')}`;
   const maxTension = (c: AnyChain) => {
     let T = 0, k0 = 0;
     for (let k = 0; k < c.n - 1; k++) if (c.tension[k] > T) { T = c.tension[k]; k0 = k; }
@@ -814,7 +822,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   return {
     render(dt: number) {
       if (scenario === 'bungee') {
-        if (bungee) bungee.render(dt); else renderer.render(scene, camera);
+        if (bungee) bungee.render(dt); else renderer.render(empty, camera);
         return;
       }
       // weights ramp to the slider value over ~1 s, so adding one is not a sudden drop

@@ -166,8 +166,12 @@ function learned(base: RopeMaterial, net: RopeNet): RopeMaterial {
   // force from 9 % down after 18 %, positive again at 0), so a bisection over [0, em] that
   // requires zero force at 0 took the set as 0.
   const sMax = eMax, NT = 64, NS = 64;
-  const setTab = new Float64Array(NT + 1);
-  for (let i = 1; i <= NT; i++) {
+  // Each entry (~10 ms) is made when it is first needed: all of them for four ropes took seconds of
+  // the page's start. warm() makes one more, for idle moments.
+  const setTab = new Float64Array(NT + 1).fill(NaN);
+  setTab[0] = 0;
+  const setAt = (i: number) => {
+    if (!Number.isNaN(setTab[i])) return setTab[i];
     const em = (sMax * i) / NT;
     let lo = 0, hi = em;
     for (let j = NS - 1; j >= 0; j--) {
@@ -180,15 +184,17 @@ function learned(base: RopeMaterial, net: RopeNet): RopeMaterial {
         if (force(mid, em, em, -1) > 0) hi = mid; else lo = mid;
       }
     }
-    setTab[i] = lo;
-  }
+    return (setTab[i] = lo);
+  };
+  const warm = () => { const i = setTab.findIndex(Number.isNaN); if (i > 0) setAt(i); return i > 0; };
   const setStrain = (em: number) => {
     const u = Math.min(Math.max(em, 0) / sMax, 1) * NT;
     const i = Math.min(Math.floor(u), NT - 1), f = u - i;
-    return setTab[i] + (setTab[i + 1] - setTab[i]) * f;
+    return setAt(i) + (setAt(i + 1) - setAt(i)) * f;
   };
   return {
     ...base,
+    warm,
     key: base.key + '_learned',
     label: base.label + ' · öğrenilmiş',
     diameter: d,

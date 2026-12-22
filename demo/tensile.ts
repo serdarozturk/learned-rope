@@ -63,7 +63,8 @@ export async function startTensileViewer(renderer: THREE.WebGPURenderer, ui: HTM
   const chart = ui.querySelector<HTMLCanvasElement>('#chart')!;
 
   const names: string[] = await (await fetch('/tensile/index.json')).json();
-  for (const n of names) sel.add(new Option(n, n));
+  const NAMES: Record<string, string> = { rope3: 'Naylon, 3 kollu', braid: 'Polyester, örgü', steel: 'Çelik halat', elastic: 'Şok kordonu' };
+  for (const n of names) sel.add(new Option(NAMES[n] ?? n, n));
 
   let meta: Meta, pos: Float32Array, broken: Uint8Array, rest: Float32Array;
   let mesh: THREE.InstancedMesh | null = null;
@@ -178,7 +179,7 @@ export async function startTensileViewer(renderer: THREE.WebGPURenderer, ui: HTM
     }
     slider.value = String(f);
     const F = meta.force[f];
-    stats.textContent = `${meta.material} · uzama %${(meta.strain[f] * 100).toFixed(2)} · kuvvet ${F >= 1000 ? (F / 1000).toFixed(2) + ' kN' : F.toFixed(1) + ' N'} · kopan segment ${meta.n_broken[f]}`;
+    stats.textContent = `uzama %${(meta.strain[f] * 100).toFixed(1)} · kuvvet ${F >= 1000 ? (F / 1000).toFixed(2) + ' kN' : F.toFixed(0) + ' N'} · kopan lif parçası ${meta.n_broken[f]}`.replace(/\./g, ',');
     drawChart();
   }
 

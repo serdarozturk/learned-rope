@@ -225,9 +225,9 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
       fov = 34 + 8 * s;
     }
     cut = false;
-    // the panel covers the left of the screen, the scene labels its bottom: shift the picture
+    // the panel covers the left of the screen: shift the picture a little to the right
     const shift = view === 'eyes' ? 0 : Math.min(150, innerWidth * 0.1);
-    camera.setViewOffset(innerWidth, innerHeight, -shift, view === 'eyes' ? 0 : Math.min(46, innerHeight * 0.06), innerWidth, innerHeight);
+    camera.setViewOffset(innerWidth, innerHeight, -shift, 0, innerWidth, innerHeight);
     if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
   }
   viewSel.onchange = () => { cut = true; jumper.helmetCam(viewSel.value === 'eyes'); };

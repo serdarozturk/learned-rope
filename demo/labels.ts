@@ -1,4 +1,4 @@
-// The scenes as the picker shows them: name, pictogram (44 x 32; class r: the rope), and what there is
+// The bungee jump and the laboratory's scenes as the picker shows them: name, pictogram (44 x 32; class r: the rope), and what there is
 // to see, in a sentence.
 import type { Label } from './ui';
 
@@ -30,3 +30,7 @@ export const LABELS: (Label & { key: Scenario; title: string; lead: string })[] 
   { key: 'free', name: 'Serbest ip', title: 'Yerde serbest ip', lead: 'Tut, kaldır, savur. Çelik eğilmeye direnir, naylon yumuşak kıvrılır.',
     icon: '<path class="r" d="M4 21q6 -13 13 -4t13 1q6 -8 10 1"/><path d="M2 28h40"/>' },
 ];
+
+/** The fibre-level reference simulation (its own viewer, tensile.ts): where the learned law comes from. */
+export const FIBRE: Label = { key: 'tensile', name: 'Lif simülasyonu',
+  icon: '<circle cx="22" cy="9" r="6.500"/><circle cx="15" cy="21" r="6.500"/><circle cx="29" cy="21" r="6.500"/><g class="f"><circle cx="22" cy="6.500" r="1.500"/><circle cx="19.500" cy="10.500" r="1.500"/><circle cx="24.500" cy="10.500" r="1.500"/><circle cx="15" cy="18.500" r="1.500"/><circle cx="12.500" cy="22.500" r="1.500"/><circle cx="17.500" cy="22.500" r="1.500"/><circle cx="29" cy="18.500" r="1.500"/><circle cx="26.500" cy="22.500" r="1.500"/><circle cx="31.500" cy="22.500" r="1.500"/></g>' };

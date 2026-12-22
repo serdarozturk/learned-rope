@@ -25,6 +25,7 @@ export interface RopeMaterial {
   reversalTol?: number;
   // largest strain the learned law was trained on (beyond it the HUD warns)
   trainedStrain?: number;
+  warm?: () => boolean;         // makes a piece of the law's tables ahead of use; false: all made
   // known limitation shown in the HUD
   caveat?: string;
   // rope-level rate and creep terms (src/material/timeEffects.ts), used with the learned law

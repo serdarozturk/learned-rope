@@ -2400,12 +2400,17 @@ cord and the jumper's body out of the bridge.
 
 ## The demo's interface (2026-12-22)
 
-- **Scene picker** (`ropeRail` in `demo/ui.ts`): labels hung on a rope across the bottom of the
-  screen, a small position-based chain of its own on a 2D canvas; the picked label is the heavy one.
+- **Two places** (`demo/nav.ts`): the bungee jump is the demo and what the page opens on; the test
+  scenes and the fibre-level viewer are the rope laboratory. The place is the URL hash (`#drop`, ...).
+- **Laboratory's scene picker** (`ropeRail` in `demo/ui.ts`): labels hung on a rope across the bottom of
+  the screen, a small position-based chain of its own on a 2D canvas; the picked label is the heavy one.
   It stops computing when it is still. Names, pictograms and one-line descriptions: `demo/labels.ts`.
 - **Panel:** the ropes as swatches of their own patterns, learned / classic as a switch, a load bar per
   rope (load over breaking strength, with a tick at the peak), explanations folded away. The old
   `<select>` elements are still the state; the buttons mirror them, so scripts work as before.
-- The demo opens on the four ropes side by side, with the learned model.
+- The laboratory opens on the four ropes side by side, with the learned model.
 - The picture is shifted (camera view offset) clear of the panel and the labels.
+- **Start of the page:** the learned laws' set-strain tables are made entry by entry when needed (and
+  in idle moments) instead of all at once: about 3 s from page load to the first jump on the
+  development machine, 12 s before. Same values, bit for bit.
 

@@ -72,7 +72,6 @@ export interface Label { key: string; name: string; icon: string }
 /** The scene picker: labels hanging on a rope across the bottom of the screen. The rope is a small
  *  chain of its own (position-based); the picked label is a weight on it. It rests when still. */
 export function ropeRail(labels: Label[], picked: (key: string) => void) {
-  document.body.classList.add('rails');
   const host = document.createElement('nav'), box = document.createElement('div'), cv = document.createElement('canvas');
   host.id = 'rail'; host.setAttribute('aria-label', 'Sahneler'); box.className = 'in';
   box.append(cv); host.append(box); document.body.append(host);
@@ -91,7 +90,9 @@ export function ropeRail(labels: Label[], picked: (key: string) => void) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function masses() { w.fill(1); w[0] = w[n - 1] = 0; for (let i = 0; i < M; i++) w[at[i]] = i === cur ? 0.015 : 0.8; }
+  let shown = false;
   function layout() {
+    if (!shown) return;
     W = Math.max(innerWidth, M * 82); gap = W / M;
     box.style.width = `${W}px`;
     n = M * PER + 1;
@@ -165,8 +166,14 @@ export function ropeRail(labels: Label[], picked: (key: string) => void) {
     if (!running) { running = true; requestAnimationFrame(frame); }
   }
   addEventListener('resize', layout);
-  layout();
+  host.style.display = 'none';
   return {
+    show(on: boolean) {
+      if (on === shown) return;
+      shown = on; host.style.display = on ? '' : 'none';
+      document.body.classList.toggle('rails', on);
+      layout();
+    },
     pick(key: string) {
       const i = labels.findIndex((l) => l.key === key);
       if (i < 0) return;
