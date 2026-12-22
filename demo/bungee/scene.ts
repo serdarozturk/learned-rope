@@ -21,7 +21,7 @@ import type { FromWorker, ToWorker } from './worker';
 type View = 'film' | 'deck' | 'eyes' | 'free';
 const VIEWS: [View, string][] = [['film', 'Takip kamerası'], ['deck', 'Köprüden'], ['eyes', 'Kask kamerası'], ['free', 'Serbest kamera']];
 const KG: [number, number] = [45, 200];
-// bundles thinner than the weight asks for, down to where the cord breaks (~11 kg per cord)
+// bundles thinner than the weight asks for, down to where the cord breaks (10.5 to 11 kg per cord)
 const THIN = [100, 75, 50, 40, 30, 20, 15, 10];
 const BREAK_KG = 11;
 const EXPOSURE = 0.62;
@@ -153,7 +153,8 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     const w = Number(kgIn.value), n = chosen(w), each = w / n;
     $('bkv').textContent = `${w} kg`;
     bunSel.options[0].textContent = `ağırlığa göre (${cordsFor(w)} kordon)`;
-    $('bw').innerHTML = each >= BREAK_KG ? `<span style="color:#f77">Kordon başına ${num(each)} kg: <b>bu demet kopar</b>.</span>`
+    $('bw').innerHTML = each > 10.3 && each <= BREAK_KG ? `<span style="color:#f77">Kordon başına ${num(each)} kg: <b>kopma sınırında</b>.</span>`
+      : each > BREAK_KG ? `<span style="color:#f77">Kordon başına ${num(each)} kg: <b>bu demet kopar</b>.</span>`
       : each > 1.6 ? `<span style="color:#fc6">Kordon başına ${num(each)} kg: ağırlığa göre ince demet. Kopma yaklaşık ${BREAK_KG} kg'da (${Math.ceil(BREAK_KG * n)} kg atlayan).</span>`
         : `<span style="color:#999">Kordon başına ${num(each)} kg. Kopmayı görmek için demeti incelt: 10 kordon yaklaşık ${BREAK_KG * 10} kg'da kopar.</span>`;
   }

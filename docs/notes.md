@@ -1735,7 +1735,10 @@ camera as the cord tightened, and asked whether the bounces are those of a real 
   amount that depended on the frame time (15 cm at 18 m/s between 16 and 33 ms); now exact.
 - **Past the trained range, to the break.** NOT learned (`lockedCord`): the fibre pulls up to 185 %,
   then a straight line to the maker's 1.11 kN per cord. The bundle can be made thinner than the
-  weight asks for; it breaks from ~10.7 kg per cord (10 cords: 110 kg).
+  weight asks for; it breaks from 10.5-11 kg per cord (10 cords: 110 kg), for four strength seeds
+  and at 60 and 240 Hz. The one cord's weakest segment is set to the mean break load: it stands for
+  the bundle, where the cords' scatter averages out. With a single cord's random strength the same
+  bundle broke under anything from 60 to 110 kg, depending on the seed.
 
 `tools/bungee_scene.ts`, 60 Hz (the demo's step):
 
@@ -1745,10 +1748,10 @@ camera as the cord tightened, and asked whether the bounces are those of a real 
 | 75 kg / 50 | 136 % | 18.8 m | 2.77 kN, 3.8 g |
 | 110 kg / 75 | 133 % | 19.0 m | 4.11 kN, 3.8 g |
 | 200 kg / 130 | 140 % | 18.3 m | 7.36 kN, 3.8 g |
-| 105 kg / 10 | 213 % | 3.2 m | 10.9 kN, 10.6 g, holds |
-| 110 kg / 10 | 215 % | breaks at 3.0 m | 10.9 kN |
+| 100 kg / 10 | 212 % | 3.4 m | 10.6 kN, 10.8 g, holds |
+| 111 kg / 10 | - | breaks | - |
 | 150 kg / 15 | 213 % | 3.3 m | 16.0 kN, 10.9 g, holds |
-| 160 kg / 15 | 214 % | breaks at 3.0 m | 16.5 kN |
+| 165 kg / 15 | - | breaks | - |
 
 **Still not compared with a measured jump.** No height or acceleration record of a real jump was
 found (2026-12-22). Published figures for all-rubber cords are ~200 % stretch and ~3 times the body

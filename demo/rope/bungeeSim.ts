@@ -69,6 +69,12 @@ export class BungeeSim {
     this.e = c.n - 1;
     rigBungee(c, kg, cords);
     c.drag = 0;
+    // The one cord stands for the whole bundle, where the cords' scatter averages out: its weakest
+    // segment breaks at the mean break load. (With one cord's own random strength, 10 cords broke
+    // under anything from 60 to 110 kg.) Where it breaks stays random.
+    let weak = Infinity;
+    for (const f of c.strength) weak = Math.min(weak, f);
+    for (let k = 0; k < c.strength.length; k++) c.strength[k] *= mat.mbl / weak;
     c.grab(this.e);
   }
 
