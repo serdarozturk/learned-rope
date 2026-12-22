@@ -271,6 +271,47 @@ Derived energy check: the Cobra fall puts mg(h + ymax) ≈ 4.5 kJ into the rope.
 - the softer Joker pair (8.1 kN / 1.36 m) as a second point;
 - the second longitudinal mode near 580 rad/s, as a check of mass and wave-speed discretization.
 
+### Measured drop tables: static curve plus drops, and repeated drops (added 2026-12-22)
+
+Second search for measurements that can test the simulator without experiments of our own. Values below were read from the documents' own text and tables; metric values are converted. None of the ropes is one of our four products, so compare behaviour (static curve to peak force, stretch, change from drop to drop), not absolute values.
+
+**PMI, ITRS 2001** ([report](https://web.mit.edu/sp255/www/reference_vault/ITRS_01_FF_report.pdf), TECH, by a rope maker). 162 drops, a new piece of rope each time, figure-8 knots at both ends, load cell at 1 kHz, 176 lb = 79.8 kg. The same ropes have a slow-pull curve, which makes this the best input-to-output test found so far: calibrate the law on the slow pull, then predict the drop. The report does not name the fibre.
+
+| Slow pull, gauge length | 0.78 kN | 2.22 kN | 4.45 kN | 6.67 kN | 8.90 kN | 13.3 kN | Failure |
+|---|---|---|---|---|---|---|---|
+| 10.6 mm dynamic | 8.2 % | 18.0 % | 28.0 % | 34.0 % | - | - | - |
+| 11 mm static | 1.4 % | 3.6 % | 6.4 % | 8.0 % | 9.4 % | 11.2 % | 23.1 kN |
+| 10 mm static | 1.6 % | 4.0 % | 7.4 % | 9.2 % | 10.0 % | 12.2 % | 20.0 kN |
+
+| Drop, 79.8 kg, rope 6.1 m | Fall factor 0.25 | 0.5 | 1.0 |
+|---|---|---|---|
+| 10.6 mm dynamic, peak / max stretch with knots | 2.77 kN / 11.0 % | 3.97 kN / 16.2 % | 5.84 kN / 24.1 % (5.8 m rope) |
+| 11 mm static | 4.88 kN / 5.7 % | 8.80 kN / 8.5 % | 13.8 and 14.7 kN / 11.4 and 13.0 % |
+
+Limits: knots take up a large share of the energy and must be modelled (the report has separate knot curves); stretch read to +2/-0 inch; peak force only, no force-time curve.
+
+**Virginia Tech drop tower** (TECH, theses): [Pearson 2002](https://vtechworks.lib.vt.edu/handle/10919/30925) ran the drops; [Hennessey 2003](https://vtechworks.lib.vt.edu/handle/10919/9616) re-tabulated them (appendix A) and added sequences of 20 equal drops. Spliced ropes, 5 kHz.
+
+| Rope | Drops in order | Peak force | Loaded phase |
+|---|---|---|---|
+| 3/4 in polyester round plait, 2.7 m, precycled | 20.4 kg from 1.37 m, three times | 5.43, 5.52, 4.98 kN | 119, 112, 115 ms |
+| 3/8 in polyester double braid (XLS), 2.1 m, precycled | 1.22 m with 47.6, 38.6, 29.5, 20.4 kg | 4.40, 5.34, 4.18, 3.34 kN | 150, 144, 137, 124 ms |
+| 3/4 in "Ultra Blue", new | 29.5 kg from 1.35 m, five times | 4.2, 5.5, 6.0, 6.9, 5.9 kN | 114, 100, 120, 126, 95 ms |
+| 1/2 in HMPE (Amsteel II), precycled | 38.6 kg from 1.42 m, six times | 14.2, 18.1, 19.4, 17.6, 18.7, 19.1 kN | 43-47 ms |
+
+- 20 equal drops on 1/2 in HMPE: peak force rises over the first few drops and then stays nearly constant (tight braid), or rises more slowly (loose braid). Energy loss is largest in the first drops and falls to a steady value.
+- **Use for learned versus classic:** a law whose peak keeps climbing drop after drop at constant mass and height is suspect. Our 1 m, 81 kg, 0.5 m scene gives four-drop series of 5.88 to 10.12 kN (learned nylon) and 5.84 to 8.35 kN (classic nylon). The test to run is whether each law levels off by about the fifth drop. These data do not decide it for nylon: the 3/8 in double-braid nylon has static cycles in appendix A but no drop table.
+- Limits: guide-rod friction slowed the falling plate by an amount the authors corrected with an average factor, so nominal height overstates impact speed; loads are low relative to rope strength.
+- **Labelling error in the source:** Hennessey table A.17.1 calls drops 10-16 at 53 in "RP Polyester - New". Table A.11.1 lists the same seven rows as Ultra Blue, and the polyester rope's own table (A.10.1) has only five drops. They are Ultra Blue; do not use them as polyester.
+
+**Smith, crevasse-fall drops** ([PDF](https://mra.org/wp-content/uploads/2016/05/Using_low_stretch_ropesFinal.pdf), TECH): 100 kg, 6 m in service, over a steel pipe edge: 8 mm low-stretch 6.6 kN, 11 mm high-stretch 5.0 kN. Edge friction not measured, so plausibility only.
+
+**Student bungee cord** ([PDF](https://bungeejournal.academic.wlu.edu/files/2014/11/Bungee-Cord-Characteristics-with-Emphasis-on-Elasticity.pdf), EDU, unnamed thin cord, knots, 0.93 m): 0.98 N at 49 % and 1.76 N at 129 %. Loading only; shape check only.
+
+**Found but not readable, so not used:** Nylon Highway 58 (search summary: repeated drops on 10 mm nylon and polyester, including laid nylon, which would be the closest match to our nylon) and the Hennessey, Pearson & Plaut 2005 paper (sites refuse automated reading); the NBS personal fall-safety study (file too large for the reader); Beverly's MRA paper on stiffening under repeated impacts (no extractable text). Halabi et al. 2023 ([Sci. Rep.](https://doi.org/10.1038/s41598-023-44816-x)) tested about 200 polyester, polypropylene and nylon ropes, mostly 3-strand, 4-20 mm, including 8 mm nylon with 3-5 load cycles; its curves are images and the database is offered by the authors on request.
+
+**Still missing:** load-unload curve of an 8 mm sheathed shock cord, force record of a real bungee jump, drop tests on thin steel strand.
+
 ### Bungee: design strain of 2–3 with peak tension near 3× body weight
 
 | Quantity | Value | Conditions | Source | Quality |
