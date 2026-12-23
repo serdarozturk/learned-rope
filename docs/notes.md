@@ -1411,6 +1411,29 @@ unchanged. Regression and gpu-check rows unchanged (cantilevers, drops, settle, 
 bars, capstan). In the demo a dragged-back cord ends in a small round hook instead of lying
 doubled.
 
+### The fold rule ate the rebound (2026-12-23)
+
+Against nine measured drops ([literature.md](literature.md), "Nine drops") the learned nylon gave
+back 4-6 % of the first drop's energy (measured 35 %) and a third too little later. The law alone,
+without the chain (`tools/redrop_law.ts`), was right (46, 73, 97-101 %), and so was the chain with
+bending off. The cause was `foldStop` above: 2 rope diameters is a turn of ~145 deg only for
+segments of ~3 diameters or more. With 1 cm segments of 6 mm nylon it allowed 106 deg: three-node loops
+(~340 deg) of the falling slack rope could not open when it went taut, locked, and let the tension
+drop from 2.8 kN to 0 in mid-catch. The gap is now the smaller of 2 diameters and 0.64 segment
+lengths (`FOLD_GAP_SEG`, ~143 deg), CPU and GPU.
+
+- Energy back, drops 1-9 (33.8 kg, 0.8 m on 0.8 m, 480 Hz): 35, 63, 80, 86, 91, 94, 94, 91, 92 %.
+- Tried and dropped: the rule off or on the ground only (the lifted cord folds or is flung about),
+  the rule off for taut segments (no difference).
+- Same output as before, digit for digit: drop, hand, bar, lift, cantilever, capstan, osc, pole, cut and
+  bungee tools, the tow scene, and the drop scene at 0.25 and 0.5 m. At 1 m (80 kg on 1 m) nylon goes
+  from 8.58 to 8.60 kN and polyester from 12.42 to 11.17 kN (rope caught at speed: 11.62). The shock
+  cord's tow and drop scene runs time out, before and after the change (table builds past 140 %).
+  In `redrop` (81 kg, 0.5 m on 1 m) the first drop is the same; learned nylon drops 2-4: 8.00, 11.06,
+  10.61 kN, all past the break load after the second, so only the first two mean anything.
+- gpu-check had no slack start with short segments, which is why this went unseen; it has one now:
+  CPU 5.430 / GPU 5.429 kN, rebound 0.373 / 0.373 m.
+
 ### Showcase visuals and the compare scene (2026-12-19)
 
 - Rope drawn as one smooth tube (`demo/rope/ropeMesh.ts`): uniform Catmull-Rom through the
@@ -1488,8 +1511,8 @@ CPU chain with unbreakable segments (81 kg, 0.5 m on 1 m, 240 Hz, peaks of drops
 - On later drops the learned rope stiffens more (nylon +72 % by the fourth drop, classic +43 %);
   the classic law reloads on one straight line from the set. Checked on 2026-12-22 against nine
   measured drops on a 3-strand nylon rope ([literature.md](literature.md), "Nine drops"): the
-  classic law gives back the right share of the energy, the learned nylon loses far too much after
-  the first drop and is uneven from drop to drop (open); climbing ropes (UIAA multi
+  learned nylon matches the first drop's energy and the rise of the peak, the classic law gives back
+  too much on the first drop and rises too little, but is closer on the energy of the later drops; climbing ropes (UIAA multi
   drop) show the impact force rising over successive drops.
 - Steel: before the drop the classic rope hangs as a 6 cm hairpin (no bending stiffness), the
   learned one opens the loop to 25-35 cm (`loopshape` check, CPU, 0.8 s hold). The classic steel

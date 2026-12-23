@@ -7,6 +7,7 @@ import { ChainGPU } from '../src/gpu/chainGPU';
 import { Chain, G } from './rope/chain';
 import type { RopeMaterial } from './rope/materials';
 import { loadLearnedMaterials } from './rope/learned';
+import { dropShape } from './rope/dropShape';
 
 const out = document.getElementById('out')!;
 const lines: string[] = [];
@@ -105,15 +106,17 @@ result.batch = gpu.batch;
 const mats = await loadLearnedMaterials();
 const ROPE: Record<string, string> = { nylon_learned: 'rope3', polyester_learned: 'braid', steel_learned: 'steel', shockcord_learned: 'elastic' };
 
-function dropChain(mat: RopeMaterial, kg: number, fall: number, L: number) {
+// slack: from a loose loop (the drop scene's start) instead of a straight rope already at speed. With
+// short segments the falling slack rope folds; how the folds open decides the rebound (Chain.foldStop)
+function dropChain(mat: RopeMaterial, kg: number, fall: number, L: number, slack = false) {
   const N = 81, top = 4;   // the weight stays off the ground
-  const pts = Array.from({ length: N }, (_, i) => [0, top - (L * i) / (N - 1), 0]);
+  const pts = slack ? dropShape(0, top, L, fall, N) : Array.from({ length: N }, (_, i) => [0, top - (L * i) / (N - 1), 0]);
   const chain = new Chain(mat, pts, 7);
   chain.pin(0);
   chain.hang(N - 1, kg);
   chain.groundFriction = 0;
   for (let k = 0; k < N - 1; k++) chain.strength[k] = Infinity;
-  const v0 = Math.sqrt(2 * G * fall);
+  const v0 = slack ? 0 : Math.sqrt(2 * G * fall);
   for (let i = 0; i < N; i++) chain.v[3 * i + 1] = -v0 * (i / (N - 1));
   return chain;
 }
@@ -132,11 +135,12 @@ function summarize(T: number[], y: number[], dt: number): Trace {
 
 const dt = 1 / 600, steps = 900;
 const chainRes: Record<string, unknown> = {};
-for (const [key, kg, fall] of [['nylon_learned', 80, 1.3], ['steel_learned', 80, 0.05], ['polyester_learned', 80, 1.3]] as const) {
+for (const [key, kg, fall, L] of [['nylon_learned', 80, 1.3, 2.6], ['steel_learned', 80, 0.05, 2.6], ['polyester_learned', 80, 1.3, 2.6], ['nylon_learned', 43.6, 0.8, 0.8]] as const) {
+  const slack = L < 1;
   const mat = mats.find((m) => m.key === key)!;
-  const cpu = dropChain(mat, kg, fall, 2.6);
+  const cpu = dropChain(mat, kg, fall, L, slack);
   const N = cpu.n;
-  const gpuChain = new ChainGPU(device, gpu, dropChain(mat, kg, fall, 2.6), model.nets[ROPE[key]], {
+  const gpuChain = new ChainGPU(device, gpu, dropChain(mat, kg, fall, L, slack), model.nets[ROPE[key]], {
     ropes: 1, netKey: ROPE[key], family: model.index.families.indexOf(ROPE[key]),
   });
   const y0 = cpu.x[3 * (N - 1) + 1];
@@ -158,8 +162,8 @@ for (const [key, kg, fall] of [['nylon_learned', 80, 1.3], ['steel_learned', 80,
   // every step around the peaks
   const s0 = Math.max(0, Math.round(Math.min(a.tPeak, b.tPeak) / dt) - 25), s1 = Math.min(steps, Math.round(Math.max(a.tPeak, b.tPeak) / dt) + 15);
   const near = Array.from({ length: s1 - s0 }, (_, i) => [((s0 + i + 1) * dt * 1e3).toFixed(1), (Tc[s0 + i] / 1e3).toFixed(3), (Tg[s0 + i] / 1e3).toFixed(3), yc[s0 + i].toFixed(5), yg[s0 + i].toFixed(5)].join(' '));
-  chainRes[key] = { cpu: { ...a, T: undefined }, gpu: { ...b, T: undefined }, maxDiffT: dT, cpuMsPerStep: tCpu / steps, items, series, near };
-  log(`${key} ${kg} kg ${fall} m: peak CPU ${(a.peak / 1e3).toFixed(3)} kN @${(a.tPeak * 1e3).toFixed(0)} ms, GPU ${(b.peak / 1e3).toFixed(3)} kN @${(b.tPeak * 1e3).toFixed(0)} ms; drop ${a.yMax.toFixed(4)} / ${b.yMax.toFixed(4)} m; rebound ${a.rebound.toFixed(3)} / ${b.rebound.toFixed(3)} m; max |dT| ${(dT / 1e3).toFixed(3)} kN; CPU ${(tCpu / steps).toFixed(2)} ms/step; GPU net evaluations ${items} (${(items / steps / 24).toFixed(0)} per substep)`);
+  chainRes[slack ? key + '_slack' : key] = { cpu: { ...a, T: undefined }, gpu: { ...b, T: undefined }, maxDiffT: dT, cpuMsPerStep: tCpu / steps, items, series, near };
+  log(`${key} ${kg} kg ${fall} m${slack ? ` slack, ${L} m rope` : ''}: peak CPU ${(a.peak / 1e3).toFixed(3)} kN @${(a.tPeak * 1e3).toFixed(0)} ms, GPU ${(b.peak / 1e3).toFixed(3)} kN @${(b.tPeak * 1e3).toFixed(0)} ms; drop ${a.yMax.toFixed(4)} / ${b.yMax.toFixed(4)} m; rebound ${a.rebound.toFixed(3)} / ${b.rebound.toFixed(3)} m; max |dT| ${(dT / 1e3).toFixed(3)} kN; CPU ${(tCpu / steps).toFixed(2)} ms/step; GPU net evaluations ${items} (${(items / steps / 24).toFixed(0)} per substep)`);
   gpuChain.destroy();
 }
 result.chain = chainRes;

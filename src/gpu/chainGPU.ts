@@ -17,7 +17,7 @@
 // when the segment unloads or comes within half a band of it (the CPU builds it on first use),
 // so the first substep of an unloading leg can use the previous table; unloading points past the
 // trained strain continue with the smallest slope (0.5 break load per reference strain).
-import { BREAK_HOLD, type Chain, FOLD_GAP, stiffnessFloor } from '../../demo/rope/chain';
+import { BREAK_HOLD, type Chain, FOLD_GAP, FOLD_GAP_SEG, stiffnessFloor } from '../../demo/rope/chain';
 import { RATE_DECAY_TAU, RATE_T_MIN } from '../material/timeEffects';
 import type { RopeNet } from '../material/ropeNet';
 import { NET_OUT, RopeNetGPU } from './ropeNetGPU';
@@ -620,7 +620,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
                 putd(t - 1u, gd(t - 1u) - a * wa * dl);
                 putd(t + 1u, gd(t + 1u) - b * wb * dl);
                 // no hairpin at one node (Chain.foldStop)
-                let dMin = ${FOLD_GAP.toFixed(3)} * dia;
+                let dMin = min(${FOLD_GAP.toFixed(3)} * dia, ${FOLD_GAP_SEG.toFixed(3)} * lbar);
                 var nf = (gp(t + 1u) + gd(t + 1u)) - (gp(t - 1u) + gd(t - 1u));
                 let df = length(nf);
                 let ws = wa + wb;

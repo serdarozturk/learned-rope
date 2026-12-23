@@ -13,6 +13,7 @@ import { creepStep, RATE_T_MIN, rateFactorStep, stiffnessFactor } from '../../sr
 
 export const G = 9.81;
 export const FOLD_GAP = 2;   // rope diameters between the neighbours of a node (Chain.foldStop)
+export const FOLD_GAP_SEG = 0.64;   // at most this share of the segment length (a turn of ~143 deg)
 // s after a break in which the rest of the rope does not break (Chain.breakHold)
 export const BREAK_HOLD = 0.1;
 export const weightSide = (kg: number) => Math.cbrt(kg / 7850);   // steel block side (m)
@@ -544,15 +545,18 @@ export class Chain {
     }
   }
 
-  // No hairpin at one node: the two neighbours of node i stay foldGap rope diameters apart (a
-  // turn of at most ~145 deg at the demo's segment lengths). Near 180 deg the bending
+  // No hairpin at one node: the two neighbours of node i stay FOLD_GAP rope diameters apart, or
+  // FOLD_GAP_SEG segment lengths if that is less (a turn of up to ~143 deg stays free). In
+  // diameters alone the rule tightened with the segment length: 1 cm segments of 6 mm nylon could
+  // turn only 106 deg, small loops of a slack rope locked instead of opening when it went taut, and
+  // a caught weight lost most of its rebound (6 % of the energy back instead of 35 %). Near 180 deg the bending
   // correction points along the segments, so it cannot open a fold, and a slack shock cord
   // lifted off the ground lay folded flat onto itself at one node (open item 16). A hard,
   // one-sided projection along the neighbours' separation (in the ground plane, across the
   // rope, when they coincide). Ordinary bends never reach it.
   private foldStop(i: number) {
     const { x, w } = this;
-    const dMin = FOLD_GAP * this.mat.diameter;
+    const dMin = Math.min(FOLD_GAP * this.mat.diameter, FOLD_GAP_SEG * 0.5 * (this.L0[i - 1] + this.L0[i]));
     const o0 = 3 * (i - 1), o1 = 3 * (i + 1);
     let nx = x[o1] - x[o0], ny = x[o1 + 1] - x[o0 + 1], nz = x[o1 + 2] - x[o0 + 2];
     const dist = Math.hypot(nx, ny, nz);

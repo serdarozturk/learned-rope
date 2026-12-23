@@ -322,18 +322,20 @@ Our reading of figure 5 (traced from the image; the first peak reads 7.5 against
 |---|---|---|---|---|---|---|---|---|---|
 | Measured peak, kN | 7.5 | 10.6 | 11.7 | 12.3 | 12.6 | 12.7 | 12.9 | 13.3 | 13.0 |
 | Measured, relative to drop 1 | 1 | 1.40 | 1.55 | 1.63 | 1.67 | 1.69 | 1.71 | 1.76 | 1.73 |
-| Classic law, relative | 1 | 1.25 | 1.36 | 1.41 | 1.43 | 1.44 | 1.44 | 1.44 | 1.45 |
-| Learned law, relative | 1 | 1.28 | 1.37 | 1.55 | 1.33 | 1.56 | 1.61 | 1.64 | 1.53 |
+| Classic law, relative | 1 | 1.25 | 1.36 | 1.41 | 1.43 | 1.44 | 1.44 | 1.44 | 1.44 |
+| Learned law, relative | 1 | 1.32 | 1.48 | 1.57 | 1.66 | 1.67 | 1.64 | 1.65 | 1.68 |
 | Measured energy back, % | 35 | 79 | 95 | 96 | 106 | 106 | 108 | 116 | 110 |
-| Classic law, % | 46 | 80 | 94 | 101 | 104 | 106 | 106 | 106 | 107 |
-| Learned law, % | 4 | 6 | 48 | 63 | 11 | 64 | 68 | 71 | 63 |
+| Classic law, % | 46 | 78 | 92 | 99 | 102 | 103 | 104 | 104 | 104 |
+| Learned law, % | 35 | 63 | 80 | 86 | 91 | 94 | 94 | 91 | 92 |
 
-Simulation: `RD_PULSE=1 RD_RUN=1.2 RD_HZ=960 RD_ROPES=nylon,nylon_learned` `tools/redrop.ts 43.6 0.8 0.8 9` (6 mm nylon, unbreakable segments; mass scaled by break load; 33.8 kg, scaled by g/m, gives the same picture).
+Simulation: `RD_PULSE=1 RD_RUN=0.7 RD_HZ=480 RD_ROPES=nylon_learned` `tools/redrop.ts 33.8 0.8 0.8 9` (classic: 960 Hz, 1.2 s; 6 mm nylon, unbreakable segments; mass scaled by g/m, so the same strain history; learned at 960 Hz within 3 % for the first five drops). Scaled by break load (43.6 kg) the first four drops agree with these ratios, but from the fifth the learned rope passes its own break load, where the model has no data, and the series loses its meaning.
 
-- **Energy: the classic law is right and the learned one is wrong.** The real rope loses most of the energy only on the first drop and is nearly elastic from the third on. The learned nylon keeps losing about a third or more, and unevenly from drop to drop.
-- **Rise of the peak:** the real peak climbs by about 70-75 % and levels off by drop 5. Classic levels off at the right time but too low (45 %). Learned ends closer (53-64 %) but not smoothly.
-- **Force level: both are too stiff.** The real rope peaks at 37 % of its break load on the first drop and about 65 % at the end; ours at 61 and 88 % (classic), 53 and 81 % (learned), with a half-width of 63 to 51 ms (classic) against 96 to 68 ms measured. The knots on an 80 cm sample stretch a lot and are not in the simulation, so how much of this is the rope law is unknown.
+- **Learned law:** right on the first drop (35 % back, measured 35 %) and on the rise of the peak (64-68 % from drop 5 on, measured 67-76 %, level by drop 5). From drop 2 on it gives back 10-25 points less than measured.
+- **Classic law:** gives back too much on the first drop (46 %) and its peak climbs only 44 %, but its later energy is closer (within 6 points, 12 at drop 8).
+- So neither wins outright: the learned law is better at the first catch and the peaks, the classic one at the later rebounds. The late readings are biased high (above 100 %) for all three rows.
+- **Force level: both are too stiff.** The real rope peaks at 37 % of its break load on the first drop and about 65 % at the end; ours at 51 and 86 % (learned), 52 and 75 % (classic), with a half-width of 54 to 35 ms (learned) against 96 to 68 ms measured. The knots on an 80 cm sample stretch a lot and are not in the simulation, so how much of this is the rope law is unknown.
 - One sample of another maker's rope, so treat it as a strong hint, not proof.
+- The first version of this comparison (2026-12-22) blamed the learned law for losing far too much energy. The law was fine; the chain's fold rule was wrong (docs/notes.md, "The fold rule ate the rebound").
 
 ### Bungee: design strain of 2–3 with peak tension near 3× body weight
 
