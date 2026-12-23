@@ -1,59 +1,121 @@
 # learned-rope
 
-Rope, cable and elastic cord simulation on WebGPU (demo in three.js), with material
-behaviour (nonlinear stretch, bend/twist coupling, strand damage and breaking)
-learned from an offline fiber-level reference simulator.
+Rope, cable and elastic cord in real time in the browser (WebGPU, three.js). How each rope stretches,
+loses energy, takes a permanent set and breaks is learned from a simulation of the same rope fibre by
+fibre.
 
-Sibling project of [three-drape](https://github.com/serdarozturk/three-drape).
+![A bungee jump under a steel arch bridge](docs/media/bungee.jpg)
 
-## Layout
+> **Not a safety tool.** Do not use any result to decide whether a real rope, bungee or tow is safe.
 
-| Path | What |
-| --- | --- |
-| `ml/` | Python (uv, 3.12): reference simulator on Warp, dataset generation, PyTorch training, weight export |
-| `src/` | TypeScript library: rope solver (WGSL compute) and learned material model inference |
-| `demo/` | Interactive demo (grab, drag, hang weights, tension heatmap, breaking) |
-| `public/` | Learned weights (`model/`), recorded fiber-level pulls (`tensile/`), bungee scene (`bungee/`), laboratory workshop (`workshop/`) |
-| `docs/` | Notes and measurements |
+## The demo
 
-## Plan
+- **Bungee jump** (the page it opens with): a jointed body leaps 50 m above a river on a bundle of shock
+  cords. Choose the jumper's weight, the number of cords and the camera. Too few cords break, with a
+  close-up of the weakest spot in slow motion.
+- **Rope laboratory**: ten test scenes in a workshop. Weights caught by four ropes, towing with a slack
+  rope, cut ropes, ropes over a bar, round a bollard and between posts, a free rope on the floor, and the
+  learned law next to a classic one. In most scenes the rope can be grabbed, pulled and thrown.
+- **Fibre simulation**: recorded pulls to breaking, the kind of data the model learned from.
 
-1. **Reference simulator** — fiber-level rods (Cosserat / discrete elastic rods) with contact,
-   friction and per-fiber strength (Weibull). Materials: 7-wire steel cable, 3-strand twisted
-   rope, braided nylon, elastic (strain-stiffening) cord. Scenarios: tensile test, hanging load,
-   dragging, shock load.
-2. **Training** — a small network that maps rod strains (stretch, curvature, twist, damage
-   history) to energy and damage, so a single coarse rod reproduces the multi-strand behaviour.
-   Optional: a NeDO-style learned step solver.
-3. **WebGPU tool** — real-time rod solver that uses the learned material, with interaction
-   and a side-by-side comparison against the classical model.
+The interface is in Turkish.
 
-## Run
+![Four ropes after catching the same falling weight: nylon holds, polyester and steel broke, the shock cord let it down to the floor](docs/media/drop.jpg)
 
-The web demo needs only Node.js (20.19 or newer, or 22.12 or newer) and a browser with WebGPU: a current Chrome
-or Edge, or Safari 26. The learned weights and all scene files are in the repository; Python and an NVIDIA
-card are needed only to run the reference simulator or to train.
+*The same 81 kg dropped 0.5 m on 1 m of nylon, polyester, steel and shock cord. Steel carries the most in
+a slow pull and is the first to break here: it hardly stretches, so it has to stop the weight in a few
+milliseconds.*
+
+## Run it
+
+Needs Node.js (20.19 or newer, or 22.12 or newer) and a browser with WebGPU: a current Chrome or Edge, or
+Safari 26. The trained model and all scene files are in the repository.
 
 ```bash
 npm ci
 npm run dev        # then open http://localhost:5173 on the same computer
 ```
 
-Browsers offer WebGPU only on `localhost` or over https, so the network address that Vite also prints
-does not work from another device.
+Browsers offer WebGPU only on `localhost` or over https, so the network address that Vite also prints does
+not work from another device. The demo was developed on an RTX 4060 Ti; other graphics cards are untested.
+
+## How it works
+
+1. **Fibre-level reference** (`ml/rope_sim`, Python, NVIDIA Warp). Every wire, or bundle of fibres, is an
+   elastic rod with contact, friction, internal losses and its own random strength. Four ropes: 6 mm
+   3-strand nylon, 8 mm braided polyester, 5 mm 1x7 steel strand and 8 mm shock cord, fitted to
+   manufacturers' data sheets. They are pulled, cycled, bent over pins and cut, up to breaking.
+2. **Learned material** (`ml/scripts/train.py`, PyTorch). One small network per rope maps stretch, bending,
+   twist and loading history to an energy; the forces are its derivatives.
+3. **Real-time solver** (`src/`, `demo/rope`). A chain of 41 to 81 nodes, 1440 steps per second, asks the
+   learned material how each segment responds. Gravity, impact, friction, winding round a pole and contact
+   of the rope with itself come from the solver, not from training. It runs on the graphics card (WGSL
+   compute) or on the CPU; the two are checked against each other. The bungee jump uses the CPU.
+
+Added by hand, not learned: stiffening at high speed and creep, the strength lost in a sharp bend (a table
+from the fibre simulation), and in the bungee jump the cord's loss on later bounces and its force beyond
+the stretch it was trained on.
+
+## How accurate is it
+
+| Check | Result |
+| --- | --- |
+| Slow pull, fibre simulation against the data sheet's break load | steel +2 %, polyester +7 %, nylon +13 % (the sheet's value is for spliced ends) |
+| Learned model against fibre simulations it has not seen | force within about 1-2 % of the break load in straight pulls, 2-6 % over pins |
+| 39 measured drops of climbing and rescue ropes, predicted from their own slow pulls | peak force 14 % too high on average, 17 % with this project's speed rule |
+| 15 measured drops of spliced nylon and polyester lanyards, predicted from their own slow pulls | nylon 9-17 % too high, polyester 7 % too low |
+| Nine measured drops in a row on one nylon rope | peak force rises from drop to drop, as measured; it is too high throughout, mostly because the tested rope had knots |
+
+The two rows with predictions from slow pulls test the method, not these four ropes. Expect the peak forces
+of falling weights on the fibre ropes to come out roughly 15-20 % high.
+
+**What is not shown:** that the learned model is closer to reality than a classic one. It reproduces the
+fibre simulation, including set and energy loss, but no published test found so far can tell the two apart.
+No measured drop on thin steel rope and no force record of a real bungee jump was found either.
+
+Known gaps: no knots or splices, different ropes pass through each other, ropes do not touch the
+workshop's stands or the canyon walls, and no wear, fatigue, temperature or water. The shock cord is
+trained up to 140 % stretch.
+
+Details, sources and failed attempts: [calibration](docs/calibration.md), [literature](docs/literature.md),
+[working notes](docs/notes.md), [scope and roadmap](docs/roadmap.md).
+
+## Repository
+
+| Path | What |
+| --- | --- |
+| `demo/` | The demo: scenes, interface, CPU chain (`demo/rope/chain.ts`), bungee jump (`demo/bungee/`) |
+| `src/` | Learned material in TypeScript and the chain solver in WGSL |
+| `public/` | Trained model, recorded fibre pulls, scene files |
+| `ml/` | Python: fibre simulation, data generation, training, export |
+| `art/` | Blender scripts that generate every model and texture of the scenes |
+| `tools/` | Command-line tests and comparisons with measurements |
+| `docs/` | Calibration, literature, notes |
+
+`http://localhost:5173/gpu-check.html` runs the same cases on the CPU and the graphics card and compares
+them (about four minutes).
+
+## Train it again
+
+Needs an NVIDIA card and [uv](https://docs.astral.sh/uv/). The training data is not in the repository; it
+has to be generated first, which takes hours for nylon and steel and days for all four ropes.
 
 ```bash
-# python
 cd ml
 uv sync
 uv run python scripts/check_gpu.py
-
-# learned material for the browser: train (one network per rope), export to public/model/,
-# check the browser inference against PyTorch
-uv run python scripts/train.py                 # TR_OUT=runs/train_v8
-uv run python scripts/export_model.py runs/train_v8
-cd .. && node tools/check_model.ts
-# drop test on the demo chain (material, kg, fall m, rope m, mass scale, time|notime, seconds)
-npx esbuild tools/drop_test.ts --bundle --platform=node --format=esm --outfile=/tmp/drop.mjs \
-  --define:import.meta.env.BASE_URL='"/"' && node /tmp/drop.mjs nylon_learned 80 1.3 2.6
+uv run python scripts/dataset.py set 0 5 rope3 steel      # simulate; the script's header lists the options
+uv run python scripts/features.py build rope3 steel
+TR_OUT=runs/mine uv run python scripts/train.py rope3 steel
+uv run python scripts/export_model.py runs/mine           # writes public/model/ (all four ropes needed)
+cd .. && node tools/check_model.ts                        # browser inference against PyTorch
 ```
+
+The published model (v13) combines networks from several runs; [the notes](docs/notes.md) say which.
+
+## License
+
+[Apache License 2.0](LICENSE). Copyright 2026 Serdar Ozturk. All 3D models and textures were made for this
+project and are covered by the same license.
+
+Sibling project: [three-drape](https://github.com/serdarozturk/three-drape).

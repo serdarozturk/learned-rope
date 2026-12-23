@@ -310,7 +310,7 @@ Limits: knots take up a large share of the energy and must be modelled (the repo
 
 **Student bungee cord** ([PDF](https://bungeejournal.academic.wlu.edu/files/2014/11/Bungee-Cord-Characteristics-with-Emphasis-on-Elasticity.pdf), EDU, unnamed thin cord, knots, 0.93 m): 0.98 N at 49 % and 1.76 N at 129 %. Loading only; shape check only.
 
-**Found but not readable, so not used:** the Hennessey, Pearson & Plaut 2005 paper (site refuses automated reading); the NBS personal fall-safety study (file too large for the reader); Beverly's MRA paper on stiffening under repeated impacts (no extractable text). Halabi et al. 2023 ([Sci. Rep.](https://doi.org/10.1038/s41598-023-44816-x)) tested about 200 polyester, polypropylene and nylon ropes, mostly 3-strand, 4-20 mm, including 8 mm nylon with 3-5 load cycles; its curves are images and the database is offered by the authors on request.
+**Found but not readable, so not used:** the Hennessey, Pearson & Plaut 2005 paper (site refuses automated reading); Beverly's MRA paper on stiffening under repeated impacts (no extractable text). Halabi et al. 2023 ([Sci. Rep.](https://doi.org/10.1038/s41598-023-44816-x)) tested about 200 polyester, polypropylene and nylon ropes, mostly 3-strand, 4-20 mm, including 8 mm nylon with 3-5 load cycles; its curves are images and the database is offered by the authors on request.
 
 **Still missing:** load-unload curve of an 8 mm sheathed shock cord, force record of a real bungee jump, drop tests on thin steel strand.
 
