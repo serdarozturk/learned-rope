@@ -236,7 +236,7 @@ Creep (added 2026-12-16):
 | Polyester creep rate | 0.10 % per decade | sub-rope in water, load not stated where cited | same | PR (secondary) |
 | Gum natural rubber creep | 1-2 % of the deflection per decade | pure-gum vulcanizates | "Creep of Pure-Gum Rubber Vulcanizates from Indentation-Time Measurements" ([record](https://scilit.com/publications/17277b046719a4fd4a0e626d69f74afb)) | PR, **snippet only** |
 
-**How we use it:** *cyclic* and *dynamic/drop*. Target a weak stiffness rate dependence (derived: about 5–10% per decade for dry nylon) and rate-independent hysteresis. Do not add a Kelvin–Voigt dashpot active from t = 0, because it contradicts the drop-test data. The learned model's rate input should be low-sensitivity and regularized, since no rope-level break-strength-versus-strain-rate data exist to calibrate it.
+**How we use it (changed 2026-12-23: the drops of nylon ropes ask for more energy in the first fast loading, not for more stiffness; notes, "Nylon takes up more in its first fast loading"):** *cyclic* and *dynamic/drop*. Target a weak stiffness rate dependence (derived: about 5–10% per decade for dry nylon) and rate-independent hysteresis. Do not add a Kelvin–Voigt dashpot active from t = 0, because it contradicts the drop-test data. The learned model's rate input should be low-sensitivity and regularized, since no rope-level break-strength-versus-strain-rate data exist to calibrate it.
 
 ### Drop test: a 10.3 mm rope peaks at 9.2 kN after 160 ms
 

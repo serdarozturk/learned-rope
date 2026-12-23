@@ -22,7 +22,6 @@
 // so the first substep of an unloading leg can use the previous table; unloading points past the
 // trained strain continue with the smallest slope (0.5 break load per reference strain).
 import { ACTIVE_PASSES, BEND_LOSS, BREAK_HOLD, type Chain, FOLD_GAP, FOLD_GAP_SEG, SELF_BACK, SELF_MU, SELF_OPEN, SELF_RELAX, stiffnessFloor, WRAP_BEND, WRAP_EI, WRAP_LOSS_T, WRAP_STIFF_T } from '../../demo/rope/chain';
-import { RATE_DECAY_TAU, RATE_T_MIN } from '../material/timeEffects';
 import type { RopeNet } from '../material/ropeNet';
 import { NET_OUT, RopeNetGPU } from './ropeNetGPU';
 
@@ -36,7 +35,7 @@ const NF = 48, NU = 16, NIN = 23;
 // constant slots (uniform array of 256 floats)
 const C = {
   mbl: 0, ref: 1, eTop: 2, band: 3, q: 4, kMin: 5, tol: 6, tau: 7, drag: 8, massScale: 9,
-  massRelax: 10, groundMu: 11, iterations: 12, rateSlope: 13, rateMax: 14, creepLoad: 15,
+  massRelax: 10, groundMu: 11, iterations: 12, relaxGain: 13, relaxTau: 14, creepLoad: 15,
   creepStrain: 16, timeOn: 17, g: 18, nBars: 19, family: 20, nNodes: 21, setNT: 22, sMax: 23,
   setStep: 24, setN: 25, nRopes: 26, handK: 27, handMax: 28, diam: 29, weibullM: 30, bendOn: 31,
   setTab: 32, setExp: 100, bars: 164, bendTab: 232,
@@ -52,11 +51,11 @@ const WGSL_COMMON = /* wgsl */ `
 struct Seg {
   L0: f32, epsMax: f32, epsSet: f32, fMax: f32,
   kSec: f32, k0: f32, epsF: f32, epsExt: f32,
-  tExt: f32, dir: f32, epsRev: f32, legE0: f32,
-  legT0: f32, rateF: f32, creep: f32, tension: f32,
+  pad0: f32, dir: f32, epsRev: f32, relax: f32,   // relax, lawMax: timeEffects.relaxForce
+  lawMax: f32, pad2: f32, creep: f32, tension: f32,
   strength: f32, broken: f32, over: f32, firstKey: f32,
   uEm: f32, uEr: f32, uDir: f32, uLo: f32,
-  uSpan: f32, rate: f32, aE: f32, aF: f32,       // anchoring of the unloading table (see
+  uSpan: f32, pad1: f32, aE: f32, aF: f32,       // anchoring of the unloading table (see
   aDa: f32, aD1: f32, aPend: f32, bend: f32,    // demo/rope/learned.ts): strain, force, offsets;
                                                 // bend: strength factor over a bar (Chain.bend)
   wSide: f32, wBar: f32, wPhi: f32, wAng: f32,  // wrap round a bar (Chain.wrapSide): sense, bar,
@@ -258,6 +257,12 @@ fn firstLoading(gk: u32, eps: f32) -> f32 {
   return segs[gk].tab[i] + (segs[gk].tab[i + 1u] - segs[gk].tab[i]) * f;
 }
 
+// with the extra force of a first fast loading (timeEffects.relaxForce)
+fn withFast(k: u32, f: f32) -> f32 {
+  let gain = C(${C.relaxGain}u);
+  if (C(${C.timeOn}u) < 0.5 || gain <= 0.0 || f <= 0.0) { return f; }
+  return f + max(0.0, segs[k].relax + gain * (f - segs[k].lawMax));
+}
 fn lawTension(gk: u32, eps: f32) -> f32 {
   if (eps <= 0.0) { return 0.0; }
   let em = segs[gk].epsMax; let band = C(${C.band}u);
@@ -869,7 +874,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
         // secant at the current strain (Chain.solve): a lagged one creates energy on a
         // stiffening curve
         let dd = max(d, 1e-4);
-        kk = max(segs[gk].rateF * lawTension(gk, segs[gk].epsSet + dd) / (dd * L0), segs[gk].k0);
+        kk = max(withFast(gk, lawTension(gk, segs[gk].epsSet + dd)) / (dd * L0), segs[gk].k0);
         let alpha = 1.0 / (kk * h * h);
         let tauK = min(C(${C.tau}u), 1.0 / sqrt(kk * (sw[t] + sw[t + 1u] + 1e-12)));
         gam = tauK / h;
@@ -1072,35 +1077,31 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       let es = sg.epsSet;
       var Fl = 0.0;
       if (eps > es) { Fl = lawTension(gk, eps); }
-      var F = sg.rateF * Fl;
-      let em = sg.epsMax;
+      var F = withFast(gk, Fl);
+      let em = sg.epsMax; let raw = eps;
+      let gain = C(${C.relaxGain}u);
       if (eps > em) {
         if (F > T && F > sg.fMax) { eps = em + (eps - em) * max(0.0, (T - sg.fMax) / (F - sg.fMax)); }
-        if (eps > em) { sg.epsMax = eps; sg.fMax = min(F, T); sg.epsSet = setStrain(eps); }
+        if (eps > em) {
+          sg.epsMax = eps; sg.fMax = min(F, T); sg.epsSet = setStrain(eps);
+          let dF = max(0.0, (Fl - sg.lawMax) * (eps - em) / (raw - em));
+          sg.lawMax += dF; sg.relax += gain * dF;
+        }
       }
+      if (C(${C.timeOn}u) > 0.5) { sg.relax /= 1.0 + h / C(${C.relaxTau}u); }
       sg.kSec = max(F / (max(eps - es, 1e-4) * sg.L0), sg.k0);
       // reversals on the filtered strain, a slack segment at its set strain (Chain.updateTension)
       let ef = sg.epsF + (max(eps, sg.epsSet) - sg.epsF) * min(1.0, h / 0.01);
       sg.epsF = ef;
       let tol = C(${C.tol}u);
       if (sg.dir > 0.0) {
-        if (ef > sg.epsExt) { sg.epsExt = ef; sg.tExt = time; }
-        else if (ef < sg.epsExt - tol) { sg.dir = -1.0; sg.epsRev = sg.epsExt; sg.epsExt = ef; sg.tExt = time; }
+        if (ef > sg.epsExt) { sg.epsExt = ef; }
+        else if (ef < sg.epsExt - tol) { sg.dir = -1.0; sg.epsRev = sg.epsExt; sg.epsExt = ef; }
       } else {
-        if (ef < sg.epsExt) { sg.epsExt = ef; sg.tExt = time; }
-        else if (ef > sg.epsExt + tol) {
-          sg.dir = 1.0; sg.epsRev = sg.epsExt; sg.legE0 = sg.epsExt; sg.legT0 = sg.tExt;
-          sg.epsExt = ef; sg.tExt = time;
-        }
+        if (ef < sg.epsExt) { sg.epsExt = ef; }
+        else if (ef > sg.epsExt + tol) { sg.dir = 1.0; sg.epsRev = sg.epsExt; sg.epsExt = ef; }
       }
       if (C(${C.timeOn}u) > 0.5) {
-        let amp = select(sg.epsRev, ef, sg.dir > 0.0) - sg.legE0;
-        sg.rate = max(amp, 0.0) / max(max(time - sg.legT0, h), ${RATE_T_MIN.toFixed(4)});
-        let slope = C(${C.rateSlope}u);
-        var rfTgt = 1.0;
-        if (sg.rate > 1e-3 && slope > 0.0) { rfTgt = 1.0 + min(slope * log2(sg.rate / 1e-3) * 0.30103, C(${C.rateMax}u)); }
-        // up at once, down slowly (timeEffects.rateFactorStep)
-        sg.rateF = select(sg.rateF + (rfTgt - sg.rateF) * min(1.0, h / ${RATE_DECAY_TAU.toFixed(4)}), rfTgt, rfTgt >= sg.rateF);
         // creep once per frame (strain-hardening form: exact over the longer step; float32
         // increments per substep would vanish against the creep strain within minutes)
         if (s + 1u == S) {
@@ -1321,7 +1322,7 @@ export class ChainGPU {
     c[C.selfGap] = cpu.selfGap; c[C.selfSkip] = cpu.selfSkip();
     const te = mat.time;
     c[C.timeOn] = te ? 1 : 0;
-    if (te) { c[C.rateSlope] = te.rateSlope; c[C.rateMax] = te.rateMax; c[C.creepLoad] = te.creepLoad; c[C.creepStrain] = te.creepStrain; }
+    if (te) { c[C.relaxGain] = te.relaxGain; c[C.relaxTau] = te.relaxTau; c[C.creepLoad] = te.creepLoad; c[C.creepStrain] = te.creepStrain; }
     c[C.g] = 9.81; c[C.family] = family; c[C.nNodes] = N; c[C.nRopes] = R;
     c[C.nParts] = this.parts; c[C.first] = n0; c[C.partN] = cpu.n; c.set(this.first, C.starts);
     c[C.handK] = cpu.handStiffness; c[C.handMax] = cpu.handMaxForce;
@@ -1363,17 +1364,17 @@ export class ChainGPU {
       for (let k = 0; k < cpu.n - 1; k++) {
         const o = (r * m + n0 + k) * SEG_FLOATS;
         const k0 = k1 / cpu.L0[k];
-        // L0 epsMax epsSet fMax kSec k0 epsF epsExt tExt dir epsRev legE0 legT0 rateF creep tension
-        // strength broken over firstKey uEm uEr uDir uLo uSpan rate aE aF aDa aD1 aPend bend
+        // L0 epsMax epsSet fMax kSec k0 epsF epsExt - dir epsRev relax lawMax - creep tension
+        // strength broken over firstKey uEm uEr uDir uLo uSpan - aE aF aDa aD1 aPend bend
         // wSide wBar wPhi wAng
-        segData.set([cpu.L0[k], 0, 0, 0, k0, k0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0,
+        segData.set([cpu.L0[k], 0, 0, 0, k0, k0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
           cpu.strength[k], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
           cpu.wrapSide[k], cpu.wrapBar[k], cpu.wrapPhi[k], cpu.wrapAng[k]], o);
         segData.set(first, o + 36);
       }
-      if (part + 1 < this.parts) {   // the broken segment to the next part: L0, kSec, k0, rateF, strength, broken, bend
+      if (part + 1 < this.parts) {   // the broken segment to the next part: L0, kSec, k0, strength, broken, bend
         const o = (r * m + n0 + cpu.n - 1) * SEG_FLOATS;
-        for (const w of [0, 4, 5, 13, 16, 17, 31]) segData[o + w] = 1;
+        for (const w of [0, 4, 5, 16, 17, 31]) segData[o + w] = 1;
       }
     }
   }
@@ -1481,18 +1482,18 @@ export class ChainGPU {
     rd.unmap(); rd.destroy();
     const args = new Uint32Array(all.buffer, nb + sb + rb, ARG_WORDS);
     return this.count.map((n, part) => {
-      const x = new Float64Array(3 * n), tension = new Float64Array(n - 1), broken = new Uint8Array(n - 1), creep = new Float64Array(n - 1), rateF = new Float64Array(n - 1);
+      const x = new Float64Array(3 * n), tension = new Float64Array(n - 1), broken = new Uint8Array(n - 1), creep = new Float64Array(n - 1);
       const bend = new Float64Array(n - 1);
       const n0 = this.first[part] * NODE_FLOATS, s0 = N * NODE_FLOATS + this.first[part] * SEG_FLOATS;
       for (let i = 0; i < n; i++) for (let d = 0; d < 3; d++) x[3 * i + d] = all[n0 + i * NODE_FLOATS + d];
       for (let k = 0; k < n - 1; k++) {
         const o = s0 + k * SEG_FLOATS;
-        tension[k] = all[o + 15]; broken[k] = all[o + 17]; creep[k] = all[o + 14]; rateF[k] = all[o + 13];
+        tension[k] = all[o + 15]; broken[k] = all[o + 17]; creep[k] = all[o + 14];
         bend[k] = all[o + 31];
       }
       const ro = N * NODE_FLOATS + m * SEG_FLOATS + part * ROPE_WORDS;
       const seg = (k: number) => all.slice(s0 + k * SEG_FLOATS, s0 + (k + 1) * SEG_FLOATS);
-      return { x, tension, broken, creep, rateF, bend, time: all[ro + 8], peak: all[ro + 11], itemsTotal: args[8 * part + 7], seg };
+      return { x, tension, broken, creep, bend, time: all[ro + 8], peak: all[ro + 11], itemsTotal: args[8 * part + 7], seg };
     });
   }
 

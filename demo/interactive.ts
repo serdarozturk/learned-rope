@@ -728,7 +728,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   function classicStats() {
     const weightN = kgNow * G, key = ropes[0].mat.key;
     note('Klasik model aynı ürüne ayarlı, elle yazılmış bir kuvvet eğrisi: kalıcı uzama tepe uzamanın sabit bir oranı, eğilme sertliği ve hız etkisi yok. ' +
-      'Öğrenilmiş model lif simülasyonundan eğitildi; yükleme geçmişi, kalıcı uzama, yeniden yüklemede sertleşme, hız etkisi ve eğilme sertliği ondan geliyor. ' +
+      'Öğrenilmiş model lif simülasyonundan eğitildi; yükleme geçmişi, kalıcı uzama, yeniden yüklemede sertleşme ve eğilme sertliği ondan geliyor. Naylonun ilk hızlı yüklenmedeki ek direnci ve sünme elle eklendi. ' +
       'İlk düşmede tepeler yakın, çünkü ikisi de aynı ürüne ayarlı. Fark, ağırlık tekrar bırakıldıkça çıkar.' +
       (key === 'steel' ? ' Çelikte bırakmadan önce kamerayı yana çevir: klasik çelik zincir gibi dar bir halka olarak sarkar, öğrenilmiş çeliğin eğilme sertliği halkayı açar.' : '') +
       (key === 'shockcord' ? ' Kordonda klasik eğri %150 uzamanın üstünde elle eklenmiş bir kılıf kilitlenmesi içeriyor; öğrenilmiş modelde %140 üstü bilinen bir boşluk, bu yüzden ağırlık yere kadar iniyor.' : ''));

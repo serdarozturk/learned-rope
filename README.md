@@ -52,7 +52,7 @@ not work from another device. The demo was developed on an RTX 4060 Ti; other gr
    of ropes with themselves and each other come from the solver, not from training. It runs on the graphics card (WGSL
    compute) or on the CPU; the two are checked against each other. The bungee jump uses the CPU.
 
-Added by hand, not learned: stiffening at high speed and creep, the strength lost in a sharp bend (a table
+Added by hand, not learned: the extra force of nylon in its first fast loading, creep, the strength lost in a sharp bend (a table
 from the fibre simulation), and in the bungee jump the cord's loss on later bounces and its force beyond
 the stretch it was trained on.
 
@@ -62,12 +62,12 @@ the stretch it was trained on.
 | --- | --- |
 | Slow pull, fibre simulation against the data sheet's break load | steel +2 %, polyester +7 %, nylon +13 % (the sheet's value is for spliced ends) |
 | Learned model against fibre simulations it has not seen | force within about 1-2 % of the break load in straight pulls, 2-6 % over pins |
-| 39 measured drops of climbing and rescue ropes, predicted from their own slow pulls | peak force 14 % too high on average, 17 % with this project's speed rule |
-| 15 measured drops of spliced nylon and polyester lanyards, predicted from their own slow pulls | nylon 9-17 % too high, polyester 7 % too low |
+| 39 measured drops of climbing and rescue ropes, predicted from their own slow pulls | peak force 14 % too high on average; 0-2 % off with this project's rule for fast loading, which was fitted to these drops (0 % on ropes left out of the fit) |
+| 15 measured drops of spliced nylon and polyester lanyards, predicted from their own slow pulls | nylon 9-17 % too high, about 5 % with the rule, unchanged; polyester 7 % too low (no rule) |
 | Nine measured drops in a row on one nylon rope | peak force rises from drop to drop, as measured; it is too high throughout, mostly because the tested rope had knots |
 
-The two rows with predictions from slow pulls test the method, not these four ropes. Expect the peak forces
-of falling weights on the fibre ropes to come out roughly 15-20 % high.
+The two rows with predictions from slow pulls test the method, not these four ropes. The rule for fast
+loading applies to nylon only.
 
 **What is not shown:** that the learned model is closer to reality than a classic one. It reproduces the
 fibre simulation, including set and energy loss, but no published test found so far can tell the two apart.

@@ -47,12 +47,11 @@ const dt = 1 / 600;
 let peak = 0, tPeak = 0, yMax = 0, t = 0;
 const series: string[] = [];
 const yStart = chain.x[3 * (N - 1) + 1];
-let rebound = -Infinity, passedPeak = false, yAtTurn = 0, rateMax = 0;
+let rebound = -Infinity, passedPeak = false, yAtTurn = 0;
 for (let s = 0; s < duration / dt; s++) {
   chain.step(dt);
   t += dt;
   const T = chain.tension[0];
-  for (let k = 0; k < N - 1; k++) rateMax = Math.max(rateMax, chain.rate[k]);
   const y = yStart - chain.x[3 * (N - 1) + 1];   // drop of the mass since the catch
   if (T > peak) { peak = T; tPeak = t; }
   if (y > yMax) yMax = y;
@@ -68,13 +67,11 @@ const Ein = kg * G * (fall + yMax);
 // m g rebound of the energy is given back (of m g (fall + yMax) taken in)
 console.log(`${mat.label}: ${kg} kg, fall ${fall} m, rope ${L} m (f ${(fall / L).toFixed(2)}), massScale ${massScale}, mbl ${(mat.mbl / 1e3).toFixed(1)} kN, time effects ${mat.time ? 'on' : 'off'}`);
 console.log(`peak anchor force ${(peak / 1e3).toFixed(2)} kN at ${(tPeak * 1e3).toFixed(0)} ms after the catch; largest drop ${yMax.toFixed(3)} m (${(100 * yMax / L).toFixed(1)} %)`);
-if (mat.time) console.log(`largest strain rate ${rateMax.toFixed(2)} /s`);
 console.log(`quasi-static energy balance (no rate effect): ${(fStatic / 1e3).toFixed(2)} kN at ${(100 * e).toFixed(1)} % (${(L * e).toFixed(3)} m)`);
 console.log(`rebound ${rebound.toFixed(3)} m above the lowest point: returns ${(100 * kg * G * rebound / Ein).toFixed(0)} % of the energy, loses ${(100 - 100 * kg * G * rebound / Ein).toFixed(0)} %`);
 if (mat.time) {
-  let c = 0, f = 0;
-  for (let k = 0; k < N - 1; k++) { c += chain.creep[k] / (N - 1); f = Math.max(f, chain.rateFactor[k]); }
-  console.log(`after ${duration} s: largest rate factor ${f.toFixed(3)}`);
+  let c = 0;
+  for (let k = 0; k < N - 1; k++) { c += chain.creep[k] / (N - 1); }
   const yEnd = yStart - chain.x[3 * (N - 1) + 1];
   console.log(`after ${duration} s: mean creep strain ${(100 * c).toFixed(3)} %, drop ${yEnd.toFixed(4)} m, tension ${(chain.tension[0] / 1e3).toFixed(3)} kN`);
 }

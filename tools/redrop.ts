@@ -4,7 +4,7 @@
 // weight has settled (mean over the last 0.5 s).
 //   node /tmp/e_redrop.mjs [kg] [rope length m] [fall m] [drops]
 // env RD_ROPES (keys, default the four ropes, classic and learned), RD_HZ (default 240), RD_RUN
-// (seconds simulated after the release, default 3), RD_PULSE=1: also the first catch as a load cell
+// (seconds simulated after the release, default 3), RD_SELF=0 (the rope may pass through itself), RD_PULSE=1: also the first catch as a load cell
 // sees it (rise time, half width, and from its impulse the share of the impact energy given back;
 // the same reading as of the measured curves in docs/literature.md, "Nine drops")
 import { readFile } from 'node:fs/promises';
@@ -29,6 +29,7 @@ for (const key of ROPES) {
   const start = dropShape(0, top, L, fall, N);
   const c = new Chain(mat, start, 7);
   for (let k = 0; k < N - 1; k++) c.strength[k] = Infinity;   // peaks without breaking
+  if (process.env.RD_SELF === '0') c.selfGap = 0;             // may pass through itself: no tangles
   c.pin(0);
   c.hang(N - 1, kg);
   const row: string[] = [];

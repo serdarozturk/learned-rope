@@ -1389,6 +1389,7 @@ time effects off):
 - Cause: when a block had nearly settled, the segment-scale jitter made legs of a few ms just
   above the reversal band; the leg-mean rate read up to 0.2 /s and the factor jumped to 1.15 at
   a fixed strain (the kick), and from then on the factor swung with every cycle.
+- (The factor was removed on 2026-12-23: "Nylon takes up more in its first fast loading".)
 - Fix: the mean strain rate is taken over at least `RATE_T_MIN` = 0.1 s, and the factor
   follows a higher target at once but a lower one only with `RATE_DECAY_TAU` = 2 s
   (`rateFactorStep`; CPU and GPU). Stepping it up only at a cycle's start (passive on paper)
@@ -2716,7 +2717,7 @@ rope with a knot at each end, all on their measured slow-pull curves, nothing fi
 - **Rate forms tried, one constant each:** factor by the logarithm of the momentary rate (best 0.20 per
   decade: stretch 1.01, peak still 1.10), factor linear in the rate (0.2 s: peak 1.01, stretch 1.19), a
   viscous force (0.02 of the curve's top load per 1/s: 1.04, 1.23). None gets both. A part of the energy may also go into the rig, which
-  the report puts at "no appreciable drag". **The rate factor stays as it is**: the data do not single out
+  the report puts at "no appreciable drag". (Two-constant forms do get both, and the rate factor is gone: next section.) **The rate factor stays as it is**: the data do not single out
   another form, there is no force-time curve or rebound in them, and the momentary-rate form was dropped
   before for its effect on the loss.
 - Assumed: a knot stretches 10 % up to 176 lbf, where the report's knot curves start (0 to 25 % moves the
@@ -2725,6 +2726,79 @@ rope with a knot at each end, all on their measured slow-pull curves, nothing fi
 - **Nine-drop test, stiffness question answered:** mostly knots (docs/literature.md, "Nine drops",
   `tools/knot_drop.py`). It also means that test does not say which law is better, the learned or the
   classic one. A test that could: repeated drops or load cycles on spliced or clamped rope.
+
+## Nylon takes up more in its first fast loading (2026-12-23)
+
+Measured drops of nylon ropes show a lower peak **and** a smaller stretch than their slow-pull curve predicts: the rope
+takes up more energy than the slow curve holds. Our rate factor (stiffer by up to 24 %) got the stretch
+a little better and the peak worse. `tools/pmi_rate_forms.py` fits two-constant forms to peak and stretch of the 39
+PMI drops and judges each on the rope left out:
+
+| form (S: slow curve, r: strain rate) | peak, stretch / measured, left-out rope | rms % |
+|---|---|---|
+| slow curve | 1.14, 1.29 | 15, 28 |
+| S (1 + 0.2 log10 r) | 1.10, 1.01 | 11, 12 |
+| S (1 + 0.63 r^0.5) | 0.99, 1.00 | 7, 11 |
+| **S + a relaxing part (1.05 dS, 46 ms)** | **1.00, 1.03** | **7, 11** |
+| relaxing part from the strain, not from S | 0.98, 1.04 | 8, 12 |
+| 1.15 S + constant friction | 1.02, 1.01 | 9, 13 |
+
+Those ropes have knots, which could be the cause. So the forms went unchanged onto ropes with spliced eyes
+(`tools/lanyard_rate_forms.py`; the slow curves are rebuilt as power laws from the sources' own numbers):
+
+| | measured | slow curve | old rate factor | relaxing part |
+|---|---|---|---|---|
+| 1976 nylon lanyards, peak / measured (four curves) | 1 | 1.20 0.99 1.16 1.18 | 1.24 1.03 1.21 1.23 | 1.10 0.90 1.08 1.11 |
+| 1945 nylon, weight that breaks it, 5 / 10 ft, lb | from 278 / 298, up to 328 | 247 / 249 | 231 / 233 | 254 / 269 |
+| 1976 polyester, peak / measured | 1 | 0.92 0.93 | 0.96 0.97 | 0.88 0.89 |
+
+- **Kept: the relaxing part, nylon only, instead of the rate factor** (`src/material/timeEffects.ts`, Chain.updateTension,
+  chainGPU). The power form fits as well, but follows the momentary rate, which jitters in the chain.
+- **Only past the largest load so far.** A plain relaxing branch would also damp every later cycle; the measured
+  nine-drop rope gives back nearly all of the later drops' energy. Below the largest load the rest of the
+  extra force falls and rises with the law's force and keeps dying away, so no cycle gains energy from it.
+- What the old factor was made for (a stiffer rope at 3 s than at 100 s periods, at 0.4-1.5 % of the break load;
+  almost nothing at higher loads) is no longer in the model.
+- **In the chain:** 80 kg, factor 1 on 1.3 m: peak 9.27 -> 8.31 kN, stretch 27.1 -> 23.6 %. 1976 lanyards on our
+  nylon, weight scaled by break load: 1.21 -> 1.13 and 1.36 -> 1.33 (other products, stretchier than ours).
+  300 kg settles to +-0.03 kN (was +-0.09), 225 kg to +-0.03 (was +-0.01).
+- **The extra force is taken at the strain of the moment.** The first version carried it as a factor on the law's
+  force from the substep before. That late factor fed small swings: a nylon rope over the 3 cm bar with
+  weights 1.5 : 1 (friction holds up to 1.87 : 1) swung on and crept 12 mm/s for good. Now `Chain.withFast` /
+  `withFast` (GPU) works it out from the law's force of each evaluation: the swing dies out (+-1 N after
+  10 s, +-45 N with the old rate factor) and the rope holds. On the pole at 4 : 1 nylon slips 12-19 mm in 2 s
+  (was 32).
+- **Not better: the energy given back after the first catch.** Nine-drop rope: 35 % measured, 44 % before,
+  24 % now. Its knots take more than half of the energy, so it does not decide it.
+- Same as before for steel, polyester, shock cord and the bungee jump, to the last digit printed. GPU = CPU.
+- **Found on the way: the learned nylon loses its set above 27 % strain** (next section). It spoils the later drops of the
+  nine-drop test: from the fourth on they mean nothing, before this change too.
+
+## Retraining: what it would fix and what not (2026-12-23)
+
+Set and loss after a first loading, learned law against the fibre data it was trained on:
+
+| | in the data | learned law | gap |
+|---|---|---|---|
+| nylon | nine full unloads: 2.5-6.8 % and 20.3-24.2 % strain, set 11.4-13.6 % at the top | set 9.9 % at 20 %, 10.6 % at 25 %, **2 % at 28 %, 0 above** | nothing between 7 and 20 % and above 24.2 % |
+| polyester | twelve, up to 9.0 % | within 0.4 % strain | none that shows |
+| steel | "Near-break cycles" | set grows steadily | none that shows |
+| shock cord | five; dataset ends at 140 % strain | nearly no loss on a repeated full cycle (fibre model 17 %) | past 140 %; repeated cycles (by hand in the bungee scene) |
+
+Plan, in order; each step is one round, kept only if every rope's old tests hold:
+
+1. **Nylon near the break.** About 25 more straight cases spread over 2-24 % and 15 that unload from 24-30 %,
+   then train nylon alone. 1.5 min a case, ~15 min of training, then the checks: 2-3 h together. The last attempt
+   (five near-break cases) fixed the top and lost the set at small strain: hence the cases at small strain,
+   and both ends are the test. Shows in repeated drops above ~85 % of the break load.
+2. **Shock cord to 175 %.** The fibre simulation is converged up to there at 4 iterations. Straight cases again
+   with the limit at 175 % and more repeated cycles; 30-45 min a case at 140 %, so 9 cases take a night (8-10 h).
+   Then the warning moves to 175 % and the hand-made loss can go if the law has it. Beyond 175 % training does not help:
+   the fibre simulation itself breaks at the clamp there, so the way to the break load stays by hand.
+3. **Bending under tension**, all ropes (the bending table is taken at zero tension). No visible error: not planned.
+
+Retraining would not help: drop peaks (the fibre simulation has no rate effect; the measured drops above
+are the only source), rope against rope, knots, steel's impact peaks.
 
 ## Automatic resolution (2026-12-23)
 

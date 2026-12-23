@@ -1,40 +1,24 @@
-// Rope-level rate and creep terms on top of the rate-independent learned material, as in
-// ml/rope_sim/time_effects.py (same constants and formulas; sources there and in docs/notes.md,
-// "Rate and creep as rope-level terms"). Inertia is not here: the solver has the masses.
+// Rope-level rate and creep terms on top of the rate-independent learned material (creep as in
+// ml/rope_sim/time_effects.py; sources in docs/notes.md, "Rate and creep as rope-level terms" and
+// "Nylon takes up more in its first fast loading"). Inertia is not here: the solver has the masses.
 
 const LN10 = Math.log(10);
-export const REF_STRAIN_RATE = 1e-3;   // 1/s, about a datasheet tensile test
 const CREEP_T0 = 1.0;                  // s
-// Shortest loading leg the mean strain rate is taken over. The solver's segment-scale jitter
-// (a few ms, amplitude just above the reversal band) read as rates up to 0.2 /s and set a
-// rate factor of 1.15 at a fixed strain: a settled 300 kg block on nylon was kicked back into
-// a +-0.25 kN oscillation that never died (notes, open item 17). A drop catch takes ~150 ms.
-export const RATE_T_MIN = 0.1;         // s
-// The rate factor follows a higher target at once (a drop catch stiffens within its ~150 ms),
-// a lower one only with this time constant. Following the leg-mean rate both ways, the factor
-// swung within each cycle (up while loading, carried into unloading, down at the next leg) and
-// a settled block was kicked back into an oscillation that never died: nylon 225 kg +-0.19 kN,
-// 300 kg +-0.26 kN (open item 17). Held, it is nearly constant within a cycle: 225 kg settles to
-// +-0.01 kN, 300 kg decays (+-0.08 kN after 15 s); 100 kg keeps +-0.05 kN (it settled before).
-// Stepping up only at the bottom of a cycle (passive on paper) left +-0.05-0.08 kN at all three.
-export const RATE_DECAY_TAU = 2.0;     // s
-
-/** Next rate factor: at once up to a higher target, down to a lower one with RATE_DECAY_TAU. */
-export function rateFactorStep(current: number, target: number, dt: number) {
-  return target >= current ? target : current + (target - current) * Math.min(1, dt / RATE_DECAY_TAU);
-}
-
 export interface TimeEffects {
-  rateSlope: number;     // relative stiffness increase per decade of strain rate
-  rateMax: number;       // cap of that increase (the largest one measured)
+  // First fast loading: past the largest load so far the rope carries an extra force that grows
+  // with the law's force (relaxGain times its increase) and dies away with relaxTau (s).
+  relaxGain: number;
+  relaxTau: number;
   creepLoad: number;     // creep strain per decade of time / (load / break load)
   creepStrain: number;   // creep strain per decade of time / current strain (rubber)
 }
 
-/** Force multiplier at fixed strain; 1 at or below the reference rate (and when unloading). */
-export function stiffnessFactor(t: TimeEffects, strainRate: number) {
-  if (strainRate <= REF_STRAIN_RATE || t.rateSlope === 0) return 1;
-  return 1 + Math.min(t.rateSlope * Math.log10(strainRate / REF_STRAIN_RATE), t.rateMax);
+/** The extra force of the first fast loading (N). `relax`: what is left of it at the largest load so
+ *  far (law force `lawMax`), F: the law's force now. Below lawMax it falls as the rope unloads and comes
+ *  back, less what has died away, as it is loaded again, so no cycle can gain energy from it. It must be
+ *  taken at the strain of the moment: one substep late it fed every small swing (nylon crept over a bar). */
+export function relaxForce(t: TimeEffects, relax: number, lawMax: number, F: number) {
+  return Math.max(0, relax + t.relaxGain * (F - lawMax));
 }
 
 /** Advance the creep strain by dt (strain-hardening form: exactly c log10(1 + t / t0) at a
@@ -47,11 +31,13 @@ export function creepStep(t: TimeEffects, creep: number, loadFraction: number, s
   return Math.log(Math.exp(u) + dt / CREEP_T0) / a;
 }
 
-const NONE: TimeEffects = { rateSlope: 0, rateMax: 0, creepLoad: 0, creepStrain: 0 };
+const NONE: TimeEffects = { relaxGain: 0, relaxTau: 1, creepLoad: 0, creepStrain: 0 };
 
-// by rope key of the demo materials (time_effects.py TIME_EFFECTS)
+// by rope key of the demo materials (time_effects.py TIME_EFFECTS). Nylon's relaxation: fitted to 39
+// measured drops (tools/pmi_rate_forms.py), checked on others (tools/lanyard_rate_forms.py). The one
+// polyester test found goes the other way (a slow pull predicts 7 % too little), so it has none.
 export const TIME_EFFECTS: Record<string, TimeEffects> = {
-  nylon: { ...NONE, rateSlope: 0.07, rateMax: 0.24, creepLoad: 0.006 },
+  nylon: { ...NONE, relaxGain: 1.05, relaxTau: 0.046, creepLoad: 0.006 },
   polyester: { ...NONE, creepLoad: 0.0033 },
   steel: NONE,
   shockcord: { ...NONE, creepStrain: 0.015 },
