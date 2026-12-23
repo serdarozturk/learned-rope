@@ -16,6 +16,10 @@ export const FOLD_GAP = 2;   // rope diameters between the neighbours of a node 
 export const FOLD_GAP_SEG = 0.64;   // at most this share of the segment length (a turn of ~143 deg)
 // s after a break in which the rest of the rope does not break (Chain.breakHold)
 export const BREAK_HOLD = 0.1;
+export const BEND_LOSS = 0.02;   // s, damping time of the bending moment (Chain.damp; assumed)
+export const WRAP_BEND = [1.3, 2.1];   // rad, see Chain.wrapBend
+export const WRAP_EI = 0.05;     // N m^2, a stiffer rope (steel) has no bending next to a bar (same)
+export const WRAP_LOSS_T = 20;   // N, tension above which the bending loss is off next to a bar (Chain.damp)
 // The rope against itself (Chain.selfContacts)
 export const SELF_RELAX = 0.8;   // share of a contact's correction applied per pass (Jacobi)
 export const SELF_OPEN = 0.2;    // m/s at which an overlap already there opens, at least
@@ -373,6 +377,7 @@ export class Chain {
       }
       this.kickNext.length = 0;
       this.startContacts();
+      this.selfContacts(h, true);
       for (let i = 0; i < n; i++) {
         const o = 3 * i;
         p[o] = x[o]; p[o + 1] = x[o + 1]; p[o + 2] = x[o + 2];
@@ -514,14 +519,35 @@ export class Chain {
     }
   }
 
+  // Share of the bending stiffness kept at a node next to a wrapped segment: all of it while the
+  // segment turns by less than WRAP_BEND[0] round its bar, none past WRAP_BEND[1] (its chord says
+  // nothing about the bend there). With no bending at all next to a wrapped segment a slack rope
+  // folded by 60-70 deg where it left a pole; when that segment unwrapped the full stiffness came
+  // back at once and flung the node at 1-3 m/s, over and over: a slack coil trembled for ever.
+  // Only while slack (T below Tc = EI / R^2, what it takes to bend the rope onto the bar), and only
+  // for ropes soft enough to lie on the bar (WRAP_EI; nylon 0.0015, polyester 0.018 N m^2). A steel
+  // rope (0.34) fought the bar contact: thrown off a 2 cm bar (40-100 kN, wrong break point), stuck
+  // on a 3 cm one where friction lets it slide, 44 kN in a coil put round a 10 cm pole.
+  private EI0 = 0;
+  private wrapBend(k: number) {
+    if (this.wrapSide[k] === 0) return 1;
+    if (this.EI0 > WRAP_EI) return 0;
+    const R = this.bars[this.wrapBar[k]].r + this.radius, T = this.tension[k], Tc = this.EI0 / (R * R);
+    return Math.min(1, Math.max(0, (WRAP_BEND[1] - this.wrapPhi[k]) / (WRAP_BEND[1] - WRAP_BEND[0])))
+      * (T > Tc ? (Tc / T) ** 2 : 1);
+  }
+
   /** Bending constraints, one pass over the three node colours (see bendOn). */
   private bendSolve(h: number) {
     const { x, w, L0, broken, wrapSide, lamB } = this;
     const tab = this.mat.bendM!, d = this.mat.diameter, n = this.n;
     const kd1 = tab.kdMax / (tab.M.length - 1) ** 2, EI0 = tab.M[1] / (kd1 / d);   // first interval
+    this.EI0 = EI0;
     for (let col = 0; col < 3; col++) {
       for (let i = 1 + col; i < n - 1; i += 3) {
-        if (broken[i - 1] || broken[i] || wrapSide[i - 1] || wrapSide[i]) continue;
+        if (broken[i - 1] || broken[i]) continue;
+        const onBar = this.wrapBend(i - 1) * this.wrapBend(i);
+        if (onBar === 0) continue;
         const o = 3 * i;
         const e1x = x[o] - x[o - 3], e1y = x[o + 1] - x[o - 2], e1z = x[o + 2] - x[o - 1];
         const e2x = x[o + 3] - x[o], e2y = x[o + 4] - x[o + 1], e2z = x[o + 5] - x[o + 2];
@@ -539,7 +565,7 @@ export class Chain {
         // ones the stiffness grows as 1 / l^2 when a slack segment shortens, and a steel rope
         // rebounding after a catch collapsed its segments to zero length (636 kN)
         const c = (L0[i - 1] + L0[i]) / (L0[i - 1] * L0[i]);
-        const K = EI / lbar * c * c;
+        const K = onBar * EI / lbar * c * c;
         if (!(K > 0)) continue;
         const al = 1 / (K * h * h);
         // the force on each node is along C (momentum and angular momentum kept); C has a
@@ -664,7 +690,8 @@ export class Chain {
       // segment then points backwards, a 180 deg fold the bending term cannot open, a shock cord
       // recoiling on the ground kept a Z fold)
       this.pushOnly[k] = this.bendOn && d < -1e-3 && this.wrapSide[k] === 0 ? (d < -0.5 ? 2 : 1) : 0;
-      if (this.pushOnly[k]) target = Math.min(target, this.segLen[k] + this.unbuckleSpeed * h);
+      // on a bar too, for the ropes that keep their bending there (wrapBend)
+      if (this.bendOn && d < -1e-3 && (this.wrapSide[k] === 0 || this.EI0 <= WRAP_EI)) target = Math.min(target, this.segLen[k] + this.unbuckleSpeed * h);
       R[k] = -(len - target) - alpha * lam[k] - g * rate;
     }
     // coupling of rows k and k+1 through node k+1 (row k is scaled by its own 1 + gamma)
@@ -939,20 +966,21 @@ export class Chain {
   // points, with Coulomb friction. All contacts of a pass are taken from the same positions and
   // applied together, SELF_RELAX of each (Jacobi: the GPU chain does the same in parallel, and
   // equal and opposite corrections keep the momentum). As with the boxes (startContacts), only what
-  // the substep's motion pushed in is a contact: an overlap the substep starts with opens at
-  // SELF_OPEN / SELF_BACK, or it would come out as a velocity of m/s (at 0.2 m/s alone the parts of
-  // a tight knot crept through each other). The side is that of the substep start, so
+  // the substep's motion pushed in is a contact. An overlap the substep starts with is opened
+  // before the prediction (open: SELF_OPEN / SELF_BACK), without a velocity: opened as part of the
+  // contact it gave the rope energy every substep, and a slack shock cord never came to rest (at
+  // 0.2 m/s alone the parts of a tight knot crept through each other). The side is that of the substep start, so
   // two parts that crossed within the substep go back. Two segments wrapped round the same bar lie
   // on its surface, their chords do not: they are compared along the bar where their arcs overlap.
   // Turns that cross each other on a bar are left alone (in a real rope one rides over the other).
-  private selfContacts(h: number) {
+  private selfContacts(h: number, open = false) {
     const { x, p, w, selfD: D, selfGap: gap } = this;
     if (this.nPairs === 0) return;
     let any = false;
     const sn = [0, 0, 0, 0, 0], s0 = [0, 0, 0, 0, 0];
     for (let c = 0; c < this.nPairs; c++) {
       const i = this.pairs[2 * c], j = this.pairs[2 * c + 1], a = 3 * i, b = 3 * j;
-      let s = 0, t = 0, nx = 0, ny = 0, nz = 0, sep = 0, sep0 = 0, mu = SELF_MU;
+      let s = 0, t = 0, nx = 0, ny = 0, nz = 0, sep = 0, sep0 = 0, mu = open ? 0 : SELF_MU;
       if (this.wrapSide[i] !== 0 && this.wrapSide[j] !== 0 && this.wrapBar[i] === this.wrapBar[j]) {
         const B = this.bars[this.wrapBar[i]], [V, A] = barAxes(B);
         // angles round the bar: each segment from its lower to its upper end
@@ -968,7 +996,7 @@ export class Chain {
         if (at(x, lo) * at(x, hi) < 0) continue;   // crossing
         const mid = 0.5 * (lo + hi);
         s = (mid - ai) / f; t = (mid - aj) / g;
-        sep0 = at(p, mid); sep = at(x, mid);
+        sep0 = at(open ? x : p, mid); sep = at(x, mid);
         const sg = sep0 >= 0 ? 1 : -1;
         sep0 *= sg; sep *= sg; mu = 0;   // (the bar holds them along its surface: contacts())
         if (A === 1) ny = sg; else nz = sg;
@@ -978,7 +1006,7 @@ export class Chain {
           // apart now; crossed within the substep only if the side changed (below)
           if (!(sn[0] > 0 && sn[0] < 1 && sn[1] > 0 && sn[1] < 1)) continue;
         }
-        closest(p, a, b, s0);
+        closest(open ? x : p, a, b, s0);
         s = sn[0]; t = sn[1];
         const d = Math.hypot(sn[2], sn[3], sn[4]), d0 = Math.hypot(s0[2], s0[3], s0[4]);
         const inner = s > 0 && s < 1 && t > 0 && t < 1;
@@ -997,7 +1025,8 @@ export class Chain {
         else if (d0 > 1e-7) { nx = s0[2] / d0; ny = s0[3] / d0; nz = s0[4] / d0; }
         else ny = 1;
       }
-      const pen = Math.min(gap, sep0 + Math.max(SELF_OPEN * h, SELF_BACK * (gap - sep0))) - sep;
+      // (open: the overlap itself, opened a step; else no closer than the substep started)
+      const pen = Math.min(gap, open ? sep0 + Math.max(SELF_OPEN * h, SELF_BACK * (gap - sep0)) : sep0) - sep;
       if (pen <= 0) continue;
       const b0 = 1 - s, b1 = s, b2 = 1 - t, b3 = t;
       const W = w[i] * b0 * b0 + w[i + 1] * b1 * b1 + w[j] * b2 * b2 + w[j + 1] * b3 * b3;
@@ -1133,7 +1162,36 @@ export class Chain {
   private damp(h: number) {
     const { v, n } = this;
     const air = Math.exp(-this.drag * h);
-    for (let i = 0; i < 3 * n; i++) v[i] *= air;
+    for (let i = 0; i < n; i++) {
+      // The drag stands in for the losses of a rope that carries something: a weight feels it only
+      // as far as the rope holds it (from half its weight up). In free fall it took 8 % of the
+      // energy out of a 0.5 m drop, where the air really takes nothing from a steel block.
+      let f = air;
+      if (this.nodeR[i] > 1.01 * this.radius) {
+        const T = Math.max(i > 0 ? this.tension[i - 1] : 0, i < n - 1 ? this.tension[i] : 0);
+        f = Math.exp(-this.drag * h * Math.min(1, 2 * T / (this.mass[i] * G)));
+      }
+      v[3 * i] *= f; v[3 * i + 1] *= f; v[3 * i + 2] *= f;
+    }
+    if (!this.bendOn) return;
+    // Bending loss (Kelvin-Voigt, moment BEND_LOSS EI d(curvature)/dt), implicit, node by node on
+    // the velocities: fibres rub as a rope bends, and without it nothing but the air took the
+    // energy out of a kink's flicker. Momentum is kept; long waves and swings hardly feel it.
+    const { w, L0, broken } = this, tab = this.mat.bendM!;
+    const EI = tab.M[1] / (tab.kdMax / (tab.M.length - 1) ** 2 / this.mat.diameter);
+    for (let col = 0; col < 3; col++) for (let i = 1 + col; i < n - 1; i += 3) {
+      if (broken[i - 1] || broken[i]) continue;
+      // a taut rope running over a bar is bent by the bar, not by its nodes' turning
+      if ((this.wrapSide[i - 1] || this.wrapSide[i]) && Math.max(this.tension[i - 1], this.tension[i]) > WRAP_LOSS_T) continue;
+      const l1 = L0[i - 1], l2 = L0[i], a = l2 / (l1 + l2), b = 1 - a, c = (l1 + l2) / (l1 * l2);
+      const weff = w[i] + a * a * w[i - 1] + b * b * w[i + 1];
+      if (weff === 0) continue;
+      const g = 1 / (weff + 1 / (BEND_LOSS * h * EI / (0.5 * (l1 + l2)) * c * c));
+      for (let q = 3 * i; q < 3 * i + 3; q++) {
+        const l = -(a * (v[q] - v[q - 3]) - b * (v[q + 3] - v[q])) * g;
+        v[q] += w[i] * l; v[q - 3] -= a * w[i - 1] * l; v[q + 3] -= b * w[i + 1] * l;
+      }
+    }
   }
 
   // tension of segment k at strain eps (net of creep): first loading above the largest strain

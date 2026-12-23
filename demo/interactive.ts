@@ -41,7 +41,13 @@ const DROP_HOLD = 0.8;   // s
 // against 8.6 converged, a steel rope 66 kN against ~30). A quarter of the frame per frame gives
 // the converged peaks (tools/drop_scene.ts at 240 / 1200 Hz: nylon 5.88 / 5.86, polyester
 // 8.58 / 8.58 kN) at the same cost per frame.
+// The drop ropes have half the segments of the others. The mass a taut node is given to keep the
+// chain stable (Chain.scaleMasses) grows as 1 / L0 per segment: with 81 nodes a caught steel rope
+// carried 21 kg of it beside its 81 kg weight, and its peak wandered from 21 to 28 kN with the way
+// the slack hung (at 60 Hz: 344 kg, 23-42 kN); with 41 nodes 6 kg and 29.5-31 kN, against 29-33 of
+// far finer steps without it. Nylon 5.9 and polyester 8.6 kN either way.
 const DROP_SLOW = 4;
+const DROP_N = 41;
 // the compare scene, left to right
 const COMPARE: [string, string][] = [
   ['nylon_learned', 'naylon'], ['polyester_learned', 'polyester'], ['steel_learned', 'çelik'], ['shockcord_learned', 'kordon'],
@@ -162,13 +168,13 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   // ropes: a pool of smooth tubes and weight blocks (one in use, four in the compare scene)
   const massPlates = new MassPlates(), plainBox = new THREE.BoxGeometry(1, 1, 1), plainMat = new THREE.MeshStandardMaterial({ color: 0x3a4048 });
   const pool = COMPARE.map(() => {
-    const mesh = new RopeMesh(N - 1);
+    const mesh = new RopeMesh(N - 1), dropMesh = new RopeMesh(DROP_N - 1);   // one of them shows
     const weight = new THREE.Group();        // fills a 1 m cube, scaled to the block's side
     weight.add(new THREE.Mesh(plainBox, plainMat));
-    mesh.mesh.visible = weight.visible = false;
+    mesh.mesh.visible = dropMesh.mesh.visible = weight.visible = false;
     const fray = new Fray();
-    scene.add(mesh.mesh, weight, fray.group);
-    return { mesh, weight, fray };
+    scene.add(mesh.mesh, dropMesh.mesh, weight, fray.group);
+    return { mesh, dropMesh, weight, fray };
   });
   // the workshop: loaded with the first scene that shows it (the bungee jump does without)
   let shop: Workshop | null = null, shopLoading = false;
@@ -277,7 +283,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const heatIn = ui.querySelector<HTMLInputElement>('#heat')!;
   const legend = ui.querySelector<HTMLDivElement>('#legend')!;
   heatIn.onchange = () => {
-    for (const p of pool) p.mesh.setHeat(heatIn.checked);
+    for (const p of pool) for (const q of [p.mesh, p.dropMesh]) q.setHeat(heatIn.checked);
     legend.style.display = heatIn.checked ? '' : 'none';
   };
 
@@ -296,7 +302,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     cpu.selfGap = 2 * visR;                       // and kept that far from itself, so its turns do not sink into each other
     setup(cpu);
     const chain = gpuCtx && gpuIn.checked && mat.branch ? new GpuChain(gpuCtx, cpu) : cpu;
-    const { mesh, weight, fray } = pool[slot];
+    const { weight, fray } = pool[slot], mesh = pts.length === DROP_N ? pool[slot].dropMesh : pool[slot].mesh;
     mesh.setLook(lookOf(mat.key), visR / (mat.diameter / 2));
     mesh.mesh.visible = true;
     fray.setLook(lookOf(mat.key));
@@ -305,9 +311,9 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
 
   // a drop rope: hanging in the slack start shape at x0, the weight held until dropIn runs out
   function makeDropRope(mat: RopeMaterial, x0: number, slot: number, name: string) {
-    const start = dropShape(x0, BEAM_Y, DROP_LENGTH, Number(fallSel.value), N);
-    const r = makeRope(mat, start, slot, name, DROP_LENGTH, N - 1, (c) => {
-      c.pin(0); c.pin(N - 1); c.hang(N - 1, kgNow);
+    const start = dropShape(x0, BEAM_Y, DROP_LENGTH, Number(fallSel.value), DROP_N);
+    const r = makeRope(mat, start, slot, name, DROP_LENGTH, DROP_N - 1, (c) => {
+      c.pin(0); c.pin(DROP_N - 1); c.hang(DROP_N - 1, kgNow);
     });
     r.start = start;
     return r;
@@ -393,7 +399,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   }
   function rebuild() {
     for (const r of ropes) if (r.chain instanceof GpuChain) r.chain.destroy();
-    for (const p of pool) { p.mesh.mesh.visible = false; p.weight.visible = false; p.fray.group.visible = false; }
+    for (const p of pool) { p.mesh.mesh.visible = p.dropMesh.mesh.visible = false; p.weight.visible = false; p.fray.group.visible = false; }
     closeup.show(false); near = 0; slowBy = 1; broke = null; brokeFor = 0; known.clear(); tied.clear();
     scenario = scnSel.value as Scenario;
     showBungee(scenario === 'bungee');

@@ -1422,7 +1422,9 @@ doubled.
 - Turns wrapped round the same bar are compared along the bar over the arc they share. Turns that already
   cross on a bar are left alone.
 - An overlap that a substep starts with opens at 0.2 m/s or 20 % per substep, whichever is faster. At
-  0.2 m/s alone the parts of a tight knot crept through each other.
+  0.2 m/s alone the parts of a tight knot crept through each other (at 5-10 % per substep a nylon knot
+  with 8.3 mm segments fell out). It opens before the prediction, without a velocity: see "A coil let go
+  comes to rest".
 - Neighbours closer along the rope than half a circle of one gap are skipped.
 - `Chain.selfGap` is the distance kept: one diameter by default. The demo uses the drawn thickness (thin
   ropes are drawn at twice their size); the bungee has it off (its slack loop is metres wide).
@@ -1453,13 +1455,72 @@ above the weight head on. It used to pass through; now it hooked there (nylon, 0
 instead of 5.4 kN). The two legs now hang 4 cm apart sideways, and the loop goes by. Up to 0.5 m the
 result is then the same with contact on and off.
 
-- **The steel peak in this scene is not a prediction.** With offsets of 0-5 cm it reads 22-44 kN at 60 Hz
-  and 21-33 kN at 240 Hz (energy estimate 37.6, MBL 23.1), with contact on or off: steel is so stiff
-  that the last centimetres of slack decide. 4 cm was picked because it is nearest the energy estimate
-  at both rates. Whether steel breaks at 81 kg and 0.5 m is thus partly the choice of start shape.
-  Nylon (5.4-5.6 kN) barely depends on it, polyester (6.8-7.9 at 60 Hz, 8.5-8.6 at 240 Hz) somewhat.
+- The steel peak then read 21-44 kN depending on that offset. That was an error, not steel: see "Drop
+  forces: the mass that was not there".
 - Nine drops on learned nylon, 240 Hz: energy back 34, 68, 81, 92, 100 % for drops 1-5 (measured 35 and
   96 % for drops 1 and 4). From the sixth on the peaks are past the break load and mean nothing.
+
+### A coil let go comes to rest (2026-12-23)
+
+Wound round the pole and let go, the rope trembled on the ground for ever (nylon, 2.5 turns: nodes at
+0.7-0.9 m/s, hops of 4-7 mm). Partly there before, made worse by the self-contact. Four causes:
+
+- An overlap opened as part of the contact became a velocity, every substep. It is now opened before the
+  prediction (`selfContacts(h, true)`).
+- **The main one:** bending was off at every node next to a segment wrapped on a bar. A slack rope folded
+  60-70 deg where it left the pole; when that segment unwrapped the full stiffness came back at once and
+  flung the node at 1-3 m/s. Bending now stays on there (`Chain.wrapBend`) while the rope is slack
+  (T < EI / R^2) and the segment's arc is short (1.3-2.1 rad).
+- A shortened segment on the bar sprang back to its length in one substep; it is now held to
+  `unbuckleSpeed` like the free ones.
+- Nothing but air took energy out of a bend. `BEND_LOSS`: Kelvin-Voigt on the curvature, 0.02 s
+  (assumed); off next to a bar when the rope is taut (over 20 N), where it braked a sliding rope.
+
+**Not for steel** (`WRAP_EI`): the second and third rule are for nylon, polyester and shock cord. With
+bending on at the bar, steel was thrown off a 2 cm bar (40-100 kN), stuck at 2.1 : 1 on a 3 cm bar where
+friction (1.87) lets it slide, and read 44 kN in a coil put round the pole. A limit by EI / R^2 instead of
+EI passed the bar and rest tests but not the last two, which only gpu-check has.
+
+`tools/rest_test.ts`, 1.25-4 turns, 7-8 s after the release: mean node speed 0-8 mm/s in all four ropes,
+but for **steel with 1.5 turns, which keeps moving at 50-70 mm/s (nodes at up to 1 m/s)**; it did before
+too (90-190 mm/s). Single nylon nodes flicker at up to 60 mm/s (one hop of 7 mm seen). In the demo (GPU), 5 s
+after the release: nylon, polyester and shock cord 0.5-3.3 mm/s, steel 0.2 (1.75 turns) and 16 mm/s (2.5
+turns, one node still at 0.7 m/s). gpu-check has a row for it. Tried and dropped: sharing node mass among contacts, lower relaxation, bending along the
+bar's tangent, bringing the bending back slowly, five times the bending loss.
+
+### Drop forces: the mass that was not there (2026-12-23)
+
+Two errors, found by refining the step and by an energy balance (work of the segment tensions up to the
+lowest point against the weight's lost height).
+
+1. **Mass scaling.** `scaleMasses` gives a taut node enough mass to stay stable, as T h^2 / L0. With 81 nodes
+   on 1 m, a caught steel rope carried 21 kg of it at the scene's step (240 Hz) and 344 kg at 60 Hz, next
+   to an 81 kg weight. The drop scene's ropes now have 41 nodes (`DROP_N`): 6 kg for steel, 1-2 for the rest.
+   Adding the mass across the rope only, with the real one along it, was unstable and is dropped.
+2. **Drag on the falling weight.** The chain's velocity drag (0.3 /s, a stand-in for losses of a loaded
+   rope) also braked the weight in free fall: 8 % of its energy at 0.5 m. A weight now feels it only as far
+   as the rope holds it (`Chain.damp`, GPU the same). The bungee had it off already.
+
+| 81 kg, 0.5 m on 1 m, 240 Hz, unbreakable | peak before | peak now, slack offsets 0-5 cm | energy accounted for | breaks (10 strength draws) |
+|---|---|---|---|---|
+| nylon | 5.4-5.9 kN | 6.1 | 92 -> 96 % | 0 |
+| polyester | 8.5-8.6 | 8.9 | 92 -> 96 % | 6 |
+| steel | 21-33 | 30-33 | 63 -> 84 % | 10 |
+
+- Steel without any added mass (960 Hz, 81 nodes, old drag): 29.3-31.6 kN. The slow curve integrated to
+  the fall energy gives 28.0; the 37.6 quoted before is not from the rope's own curve.
+- So steel (MBL 23.1) breaks at 81 kg and 0.5 m whatever the start shape. At 0.25 m it is a toss-up: 22.2 kN,
+  4 of 10.
+- Every peak past the MBL is what an unbreakable rope would see: the law is extrapolated there.
+- 1 m falls: nylon 9.2 (7 of 10 break), polyester 11.5 kN (10 of 10). With the legs in one plane (offset 0)
+  polyester hooked on itself there (1400 kN); the scene uses 4 cm.
+- Steel's missing 16 % goes with the momentum rule of `scaleMasses` and the whip of the slack (less at a
+  finer step). Other scenes keep 81 nodes; the tow scene's steel peak (4 m rope) is 25-28 kN for 41 or 81
+  nodes, 60 or 240 Hz.
+- Nine measured drops again, energy back in drops 1-4: learned 44, 73, 97, 109 %, classic 55, 94, 106, 117 %
+  (measured 35 and 96 % in drops 1 and 4). **The earlier exact match of drop 1 (35 %) was the drag.**
+- No measured drop on thin steel rope found. Three candidates could not be read (two behind a robot check;
+  NBSIR 76-1146 and J. Res. NBS 35, 417 are over the reader's size limit).
 
 ### The fold rule ate the rebound (2026-12-23)
 

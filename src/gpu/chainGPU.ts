@@ -17,7 +17,7 @@
 // when the segment unloads or comes within half a band of it (the CPU builds it on first use),
 // so the first substep of an unloading leg can use the previous table; unloading points past the
 // trained strain continue with the smallest slope (0.5 break load per reference strain).
-import { BREAK_HOLD, type Chain, FOLD_GAP, FOLD_GAP_SEG, SELF_BACK, SELF_MU, SELF_OPEN, SELF_RELAX, stiffnessFloor } from '../../demo/rope/chain';
+import { BEND_LOSS, BREAK_HOLD, type Chain, FOLD_GAP, FOLD_GAP_SEG, SELF_BACK, SELF_MU, SELF_OPEN, SELF_RELAX, stiffnessFloor, WRAP_BEND, WRAP_EI, WRAP_LOSS_T } from '../../demo/rope/chain';
 import { RATE_DECAY_TAU, RATE_T_MIN } from '../material/timeEffects';
 import type { RopeNet } from '../material/ropeNet';
 import { NET_OUT, RopeNetGPU } from './ropeNetGPU';
@@ -186,6 +186,30 @@ fn geom(t: u32, s: f32, b: u32, ph0: f32) -> vec2f {
   return vec2f(len, 0.0);
 }
 
+// length of segment t at the substep start (positions gp only)
+fn len0(t: u32, s: f32, b: u32, ph0: f32) -> f32 {
+  let e = gp(t + 1u) - gp(t);
+  if (s != 0.0) {
+    let R = barRc(b);
+    let p = inP(gp(t), b) - barC(b); let q = inP(gp(t + 1u), b) - barC(b);
+    let dP = max(length(p), R * (1.0 + 1e-6)); let dQ = max(length(q), R * (1.0 + 1e-6));
+    let phi = ph0 + wrapPi(s * (atan2(q.y, q.x) - atan2(p.y, p.x)) - ph0);
+    let th = phi - acos(min(R / dP, 1.0)) - acos(min(R / dQ, 1.0));
+    if (th > 0.0) {
+      return length(vec2f(sqrt(max(dP * dP - R * R, 0.0)) + sqrt(max(dQ * dQ - R * R, 0.0)) + R * th, axP(e, b)));
+    }
+  }
+  return length(e);
+}
+// share of the bending stiffness kept next to segment k (Chain.wrapBend)
+fn wrapBend(k: u32, T: f32) -> f32 {
+  if (sBar[k] == 0) { return 1.0; }
+  let EI = C(${C.bmEI0}u); let R = C(${C.bars}u + 8u * u32(sBar[k] - 1) + 2u) + 0.5 * C(${C.diam}u);
+  if (EI > ${WRAP_EI.toFixed(4)}) { return 0.0; }
+  let q = min(1.0, EI / (R * R * max(T, 1e-6)));
+  return clamp((${WRAP_BEND[1].toFixed(4)} - abs(sAng[k])) / ${(WRAP_BEND[1] - WRAP_BEND[0]).toFixed(4)}, 0.0, 1.0) * q * q;
+}
+
 // chain's set strain at the largest strain em (zero-force point of the unloading branch)
 fn setStrain(em: f32) -> f32 {
   let nt = C(${C.setNT}u);
@@ -345,10 +369,11 @@ fn axAt(i: u32, j: u32, b: u32, u: f32, v: f32, now: f32) -> f32 {
   let p0 = axP(gp(j) - gp(i), b) + v * axP(gp(j + 1u) - gp(j), b) - u * axP(gp(i + 1u) - gp(i), b);
   return p0 + now * ((1.0 - v) * axP(gd(j), b) + v * axP(gd(j + 1u), b) - (1.0 - u) * axP(gd(i), b) - u * axP(gd(i + 1u), b));
 }
-// correction of the contact between segments i < j, to be applied to node n (one of their four)
-fn selfPush(i: u32, j: u32, n: u32, h: f32) -> vec3f {
-  let gap = C(${C.selfGap}u);
-  var s = 0.0; var t = 0.0; var nn = vec3f(0.0); var sep = 0.0; var sep0 = 0.0; var mu = ${SELF_MU.toFixed(4)};
+// correction of the contact between segments i < j, to be applied to node n (one of their four);
+// open: the overlap the substep starts with, opened a step at the start positions
+fn selfPush(i: u32, j: u32, n: u32, h: f32, open: bool) -> vec3f {
+  let gap = C(${C.selfGap}u); let now = select(1.0, 0.0, open);
+  var s = 0.0; var t = 0.0; var nn = vec3f(0.0); var sep = 0.0; var sep0 = 0.0; var mu = select(${SELF_MU.toFixed(4)}, 0.0, open);
   if (sBar[i] > 0 && sBar[i] == sBar[j]) {   // both wrapped round the same bar: along it
     let b = u32(sBar[i] - 1);
     let f = sAng[i]; let g = sAng[j];
@@ -358,16 +383,16 @@ fn selfPush(i: u32, j: u32, n: u32, h: f32) -> vec3f {
     let aj = ai + 0.5 * f + wrapPi(atan2(pj.y, pj.x) + 0.5 * g - ai - 0.5 * f) - 0.5 * g;
     let lo = max(min(ai, ai + f), min(aj, aj + g)); let hi = min(max(ai, ai + f), max(aj, aj + g));
     if (hi <= lo) { return vec3f(0.0); }
-    if (axAt(i, j, b, (lo - ai) / f, (lo - aj) / g, 1.0) * axAt(i, j, b, (hi - ai) / f, (hi - aj) / g, 1.0) < 0.0) { return vec3f(0.0); }
+    if (axAt(i, j, b, (lo - ai) / f, (lo - aj) / g, now) * axAt(i, j, b, (hi - ai) / f, (hi - aj) / g, now) < 0.0) { return vec3f(0.0); }
     let mid = 0.5 * (lo + hi);
     s = (mid - ai) / f; t = (mid - aj) / g;
-    sep0 = axAt(i, j, b, s, t, 0.0); sep = axAt(i, j, b, s, t, 1.0);
+    sep0 = axAt(i, j, b, s, t, 0.0); sep = axAt(i, j, b, s, t, now);
     let sg = select(-1.0, 1.0, sep0 >= 0.0);
     sep0 *= sg; sep *= sg; mu = 0.0;
     nn = fromP(vec2f(0.0), sg, b);
   } else {
     let u0 = gp(i + 1u) - gp(i); let v0 = gp(j + 1u) - gp(j); let r0 = gp(i) - gp(j);
-    let q = closest(u0 + (gd(i + 1u) - gd(i)), v0 + (gd(j + 1u) - gd(j)), r0 + (gd(i) - gd(j)));
+    let q = closest(u0 + now * (gd(i + 1u) - gd(i)), v0 + now * (gd(j + 1u) - gd(j)), r0 + now * (gd(i) - gd(j)));
     let d = length(q.v);
     if (d >= gap && !inner(q)) { return vec3f(0.0); }
     let q0 = closest(u0, v0, r0);
@@ -383,7 +408,7 @@ fn selfPush(i: u32, j: u32, n: u32, h: f32) -> vec3f {
     sep0 = d0; sep = sg * d;
     if (d > 1e-6) { nn = q.v * (sg / d); } else if (d0 > 1e-6) { nn = q0.v / d0; } else { nn = vec3f(0.0, 1.0, 0.0); }
   }
-  let pen = min(gap, sep0 + max(${SELF_OPEN.toFixed(4)} * h, ${SELF_BACK.toFixed(4)} * (gap - sep0))) - sep;
+  let pen = min(gap, sep0 + select(0.0, max(${SELF_OPEN.toFixed(4)} * h, ${SELF_BACK.toFixed(4)} * (gap - sep0)), open)) - sep;
   if (pen <= 0.0) { return vec3f(0.0); }
   let b0 = 1.0 - s; let b2 = 1.0 - t;
   let W = sw[i] * b0 * b0 + sw[i + 1u] * s * s + sw[j] * b2 * b2 + sw[j + 1u] * t * t;
@@ -642,6 +667,27 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     }
   }
   workgroupBarrier();
+  // overlaps the substep starts with open without a velocity: the start position moves, the
+  // predicted displacement stays (Chain.selfContacts, open)
+  if (selfOn) {
+    var push = vec3f(0.0);
+    if (isNode && w > 0.0) {
+      for (var q2 = 0u; q2 < 2u; q2++) {
+        for (var a = 0u; a < 8u; a++) {
+          var bits = near[q2][a];
+          while (bits != 0u) {
+            let j = 32u * a + firstTrailingBit(bits);
+            bits &= bits - 1u;
+            let e = t + q2 - 1u;
+            push += selfPush(min(e, j), max(e, j), t, h, true);
+          }
+        }
+      }
+    }
+    workgroupBarrier();
+    if (dot(push, push) > 0.0) { putp(t, gp(t) + push); }
+    workgroupBarrier();
+  }
   for (var it = 0u; it < iters; it++) {
     if (it > 0u) {   // the weight's box where it is at the start of the contact pass (Chain.ground)
       // centre (Chain.boxDrop: half the side and the rope radius under the knot), half the side
@@ -693,14 +739,15 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       for (var sw2 = 0u; sw2 < sweeps; sw2++) {
         for (var col = 0u; col < 3u; col++) {
           if (isNode && t >= 1u && t + 1u < N && (t - 1u) % 3u == col
-              && sbrk[t - 1u] < 0.5 && sbrk[t] < 0.5 && sBar[t - 1u] == 0 && sBar[t] == 0) {
+              && sbrk[t - 1u] < 0.5 && sbrk[t] < 0.5) {
+            let onBar = wrapBend(t - 1u, segs[gk - 1u].tension) * wrapBend(t, segs[gk].tension);
             let e1 = (gp(t) - gp(t - 1u)) + (gd(t) - gd(t - 1u));
             let e2 = (gp(t + 1u) - gp(t)) + (gd(t + 1u) - gd(t));
             let l1 = length(e1); let l2 = length(e2);
             let wa = sw[t - 1u]; let wb = sw[t + 1u];
             let a = l2 / (l1 + l2); let b = l1 / (l1 + l2);
             let weff = w + a * a * wa + b * b * wb;
-            if (l1 > 1e-9 && l2 > 1e-9 && weff > 0.0) {
+            if (onBar > 0.0 && l1 > 1e-9 && l2 > 1e-9 && weff > 0.0) {
               let th = atan2(length(cross(e1, e2)), dot(e1, e2));
               let lbar = 0.5 * (segs[gk - 1u].L0 + segs[gk].L0);
               let kap = th / lbar; let dia = C(${C.diam}u);
@@ -708,7 +755,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
               let EI = select(C(${C.bmEI0}u), bendMom(kap * dia) / kap, kap * dia > kd1);
               let La = segs[gk - 1u].L0; let Lb = segs[gk].L0;
               let cc = (La + Lb) / (La * Lb);   // at the rest lengths (Chain.bendSolve)
-              let K = EI / lbar * cc * cc;
+              let K = onBar * EI / lbar * cc * cc;
               if (K > 0.0) {
                 let al = 1.0 / (K * h * h);
                 let Cv = a * e1 - b * e2;
@@ -752,7 +799,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
               let j = 32u * a + firstTrailingBit(bits);
               bits &= bits - 1u;
               let e = t + q2 - 1u;
-              push += selfPush(min(e, j), max(e, j), t, h);
+              push += selfPush(min(e, j), max(e, j), t, h, false);
             }
           }
         }
@@ -787,7 +834,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       pushO = bmOn && d < -1e-3 && wSide == 0.0;
       if (pushO && d < -0.5) { capL = 1e30; }   // no Euler cap under half its length
       var lTgt = L0 * (1.0 + es);
-      if (pushO) { lTgt = min(lTgt, length(gp(t + 1u) - gp(t)) + 0.1 * h); }
+      if (bmOn && d < -1e-3 && (wSide == 0.0 || C(${C.bmEI0}u) <= ${WRAP_EI.toFixed(4)})) { lTgt = min(lTgt, len0(t, wSide, wBar, wPhi) + 0.1 * h); }
       gam = 0.0;
       if (!brk && act) {
         // secant at the current strain (Chain.solve): a lagged one creates energy on a
@@ -881,7 +928,41 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
   // ---- velocities, drag ----
   if (isNode) {
     let dd = gd(t);
-    v = dd / h * exp(-C(${C.drag}u) * h);
+    // a weight feels the drag as far as the rope holds it (Chain.damp)
+    var share = 1.0;
+    let nq = nodes[gi].q;
+    if (nq.z > 1.01 * 0.5 * C(${C.diam}u)) {
+      let Tl = select(0.0, segs[max(gk, 1u) - 1u].tension, t > 0u); let Tr = select(0.0, segs[gk].tension, t < m);
+      share = min(1.0, 2.0 * max(Tl, Tr) / (nq.x * 9.81));
+    }
+    v = dd / h * exp(-C(${C.drag}u) * h * share);
+    sA[t] = v.x; sB[t] = v.y; sC[t] = v.z;
+  }
+  workgroupBarrier();
+  if (bmOn) {   // bending loss (Chain.damp), in the colours of the bending pass
+    for (var col = 0u; col < 3u; col++) {
+      if (isNode && t >= 1u && t + 1u < N && (t - 1u) % 3u == col && sbrk[t - 1u] < 0.5 && sbrk[t] < 0.5
+          && ((sBar[t - 1u] == 0 && sBar[t] == 0) || max(segs[gk - 1u].tension, segs[gk].tension) <= ${WRAP_LOSS_T.toFixed(4)})) {
+        let l1 = segs[gk - 1u].L0; let l2 = segs[gk].L0;
+        let a = l2 / (l1 + l2); let b = 1.0 - a; let cc = (l1 + l2) / (l1 * l2);
+        let wa = sw[t - 1u]; let wb = sw[t + 1u];
+        let weff = sw[t] + a * a * wa + b * b * wb;
+        if (weff > 0.0) {
+          let g = 1.0 / (weff + 1.0 / (${BEND_LOSS.toFixed(4)} * h * C(${C.bmEI0}u) / (0.5 * (l1 + l2)) * cc * cc));
+          let v0 = vec3f(sA[t - 1u], sB[t - 1u], sC[t - 1u]); let v1 = vec3f(sA[t], sB[t], sC[t]); let v2 = vec3f(sA[t + 1u], sB[t + 1u], sC[t + 1u]);
+          let l = -(a * (v1 - v0) - b * (v2 - v1)) * g;
+          let n0 = v0 - a * wa * l; let n1 = v1 + sw[t] * l; let n2 = v2 - b * wb * l;
+          sA[t - 1u] = n0.x; sB[t - 1u] = n0.y; sC[t - 1u] = n0.z;
+          sA[t] = n1.x; sB[t] = n1.y; sC[t] = n1.z;
+          sA[t + 1u] = n2.x; sB[t + 1u] = n2.y; sC[t + 1u] = n2.z;
+        }
+      }
+      workgroupBarrier();
+    }
+  }
+  if (isNode) {
+    let dd = gd(t);
+    v = vec3f(sA[t], sB[t], sC[t]);
     nodes[gi].x = vec4f(gp(t) + dd, clr);
     nodes[gi].v = vec4f(v, cst);
     nodes[gi].q = q;

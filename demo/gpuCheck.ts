@@ -424,6 +424,45 @@ for (const [key, gapF] of [['nylon_learned', 1], ['nylon_learned', 2], ['shockco
 }
 result.self = selfRes;
 
+// does a rope come to rest (tools/rest_test.ts): wound 2.5 turns round a pole by its free end, let go
+// and left for 5 s; the mean node speed over the 5th second (a coil that trembles by itself: 20-400
+// mm/s; which way the slack coil falls is chaotic, so the two chains are not compared node by node)
+const restRes: Record<string, number[]> = {};
+for (const key of ['nylon_learned', 'polyester_learned', 'steel_learned', 'shockcord_learned']) {
+  const mat = mats.find((m) => m.key === key)!, h = 1 / 60, N = 81, TURNS = 2.5, WIND = 3.75;
+  const mk = () => {
+    const c = new Chain(mat, Array.from({ length: N }, (_, i) => [-1 + i * 3 / (N - 1), mat.diameter / 2 + 0.002, 0.25]), 1);
+    c.addBar({ x: 0, y: 0, r: 0.05, z0: 0, z1: 1.2, mu: 0.25, vertical: true });
+    c.pin(0);
+    c.selfGap = 2 * Math.max(mat.diameter, 0.006);
+    return c;
+  };
+  const cpu = mk();
+  const g = new ChainGPU(device, gpu, mk(), model.nets[ROPE[key]], { ropes: 1, netKey: ROPE[key], family: model.index.families.indexOf(ROPE[key]) });
+  cpu.grab(N - 1);
+  const x0 = [...cpu.heldTarget], a0 = Math.atan2(x0[2], x0[0]), r0 = Math.hypot(x0[0], x0[2]);
+  g.hold(N - 1, x0, true);
+  const go = Math.round(WIND / h), end = go + 300, last: ArrayLike<number>[] = [], mean = [0, 0];
+  for (let s = 0; s < end; s++) {
+    if (s < go) {
+      const t = s * h, a = a0 + 2 * Math.PI * TURNS * t / WIND, r = 0.45 + (1 - Math.min(t / 1.5, 1)) * (r0 - 0.45);
+      const q = [r * Math.cos(a), x0[1] + (0.5 - x0[1]) * Math.min(t / 0.5, 1), r * Math.sin(a)];
+      cpu.heldTarget = q; g.hold(N - 1, q);
+    } else if (s === go) { cpu.release(); g.hold(-1, x0); }
+    cpu.step(h); g.step(h);
+    if (s < end - 61) continue;
+    const now = [Float64Array.from(cpu.x), (await g.read()).x];
+    if (last.length) for (const q of [0, 1]) for (let i = 1; i < N; i++) {
+      mean[q] += Math.hypot(now[q][3 * i] - last[q][3 * i], now[q][3 * i + 1] - last[q][3 * i + 1], now[q][3 * i + 2] - last[q][3 * i + 2]) / h / 60 / (N - 1);
+    }
+    last[0] = now[0]; last[1] = now[1];
+  }
+  restRes[key] = mean;
+  log(`${key} wound 2.5 turns round a pole and let go: mean node speed after 4-5 s CPU ${(mean[0] * 1e3).toFixed(1)}, GPU ${(mean[1] * 1e3).toFixed(1)} mm/s`);
+  g.destroy();
+}
+result.rest = restRes;
+
 // speed: many ropes, one step of 1/60 s with the chain's substeps (24)
 const perf: Record<number, number> = {};
 const nylon = mats.find((m) => m.key === 'nylon_learned')!;

@@ -16,7 +16,7 @@ const mats = [...MATERIALS, ...await loadLearnedMaterials(async (name) => {
 })];
 const kg = Number(process.argv[2] ?? 80), L = Number(process.argv[3] ?? 1);
 const falls = process.argv.slice(4).map(Number);
-const N = 81, top = 3.2, dt = 1 / Number(process.env.DS_HZ ?? 600);   // the demo steps at 60 Hz
+const N = Number(process.env.DS_N ?? 41), top = 3.2, dt = 1 / Number(process.env.DS_HZ ?? 240);   // as the demo (DROP_N, DROP_SLOW)
 const ROPES = (process.env.DS_ROPES ?? 'nylon_learned,polyester_learned,steel_learned,shockcord_learned').split(',');
 
 function run(key: string, fall: number, slack: boolean, breakable: boolean) {
