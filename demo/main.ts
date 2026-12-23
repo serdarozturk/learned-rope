@@ -3,7 +3,8 @@ import { startTensileViewer } from './tensile';
 import { startInteractive } from './interactive';
 import { FIBRE } from './labels';
 import { hashKey, navigation } from './nav';
-import { speedReadout } from './perf';
+import { perf, speedReadout } from './perf';
+import { AutoResolution } from './resolution';
 
 const hud = document.getElementById('hud')!;
 const panel = document.getElementById('panel')!;
@@ -33,9 +34,17 @@ if (fibres) nav.set(FIBRE.key);
 const viewer = fibres ? await startTensileViewer(renderer, panel) : await startInteractive(renderer, panel, nav);
 const clock = new THREE.Clock();
 
+// fewer pixels where the machine cannot keep up
+const auto = new AutoResolution(() => devicePixelRatio, (r) => { renderer.setPixelRatio(r); perf.scale = auto.scale; });
+auto.restart(performance.now());
+addEventListener('hashchange', () => auto.restart(performance.now()));
+addEventListener('visibilitychange', () => auto.restart(performance.now(), 1000));
+
 addEventListener('resize', () => {
+  auto.restart(performance.now(), 1000);
+  renderer.setPixelRatio(devicePixelRatio * auto.scale);
   renderer.setSize(innerWidth, innerHeight);
   viewer.resize();
 });
 const speed = speedReadout(hud.querySelector('.fps')!);
-renderer.setAnimationLoop(() => { viewer.render(Math.min(clock.getDelta(), 0.1)); speed(); });
+renderer.setAnimationLoop(() => { viewer.render(Math.min(clock.getDelta(), 0.1)); speed(); auto.frame(performance.now()); });
