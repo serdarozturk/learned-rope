@@ -4,7 +4,7 @@
 import { loadRopeModel } from '../src/material/ropeNet';
 import { NET_OUT, RopeNetGPU } from '../src/gpu/ropeNetGPU';
 import { ChainGPU } from '../src/gpu/chainGPU';
-import { Chain, G } from './rope/chain';
+import { Chain, G, closest } from './rope/chain';
 import type { RopeMaterial } from './rope/materials';
 import { loadLearnedMaterials } from './rope/learned';
 import { dropShape } from './rope/dropShape';
@@ -384,6 +384,45 @@ for (const [key, ratio] of [['steel_learned', 4], ['steel_learned', 9], ['nylon_
   g.destroy();
 }
 result.pole = poleRes;
+
+// the rope against itself (Chain.selfContacts, tools/self_test.ts): a 2 m rope let go upright falls
+// into a heap. A heap is chaotic, so the two chains end in different ones; compared are the
+// nearest approach of the rope to itself (in units of the gap, 1: they touch; over the frames), and
+// how many parts touch at the end. Without the contact the rope lies in itself (nearest ~0).
+const selfRes: Record<string, number[]> = {};
+for (const [key, gapF] of [['nylon_learned', 1], ['nylon_learned', 2], ['shockcord_learned', 1], ['nylon_learned', 0]] as const) {
+  const mat = mats.find((m) => m.key === key)!;
+  const N = 81, gap = (gapF || 1) * mat.diameter;
+  const mk = () => {
+    const c = new Chain(mat, Array.from({ length: N }, (_, i) => {
+      const u = i / (N - 1), th = 2 * Math.PI * u;
+      return [0.02 * Math.sin(3 * th), 0.05 + 2 * (1 - u), 0.02 * Math.cos(2 * th)];
+    }), 3);
+    c.selfGap = gapF * mat.diameter;
+    return c;
+  };
+  const cpu = mk(), skip = Math.max(2, cpu.selfSkip()), o = [0, 0, 0, 0, 0];
+  const g = new ChainGPU(device, gpu, mk(), model.nets[ROPE[key]], { ropes: 1, netKey: ROPE[key], family: model.index.families.indexOf(ROPE[key]) });
+  const near = (x: ArrayLike<number>) => {
+    let d = Infinity, touch = 0;
+    for (let i = 0; i < N - 1; i++) for (let j = i + skip; j < N - 1; j++) {
+      closest(x, 3 * i, 3 * j, o);
+      const q = Math.hypot(o[2], o[3], o[4]) / gap;
+      d = Math.min(d, q); if (q < 1.1) touch++;
+    }
+    return [d, touch];
+  };
+  const lo = [Infinity, Infinity], n = [0, 0];
+  for (let s = 0; s < 180; s++) {
+    cpu.step(1 / 60); g.step(1 / 60);
+    const r = await g.read();
+    for (const [q, x] of [[0, cpu.x], [1, r.x]] as const) { const [d, c] = near(x); lo[q] = Math.min(lo[q], d); n[q] = c; }
+  }
+  selfRes[`${key}_${gapF}`] = [...lo, ...n];
+  log(`${key} falling into a heap, ${gapF ? `keeps ${gapF} d from itself` : 'no self-contact'}: nearest CPU ${lo[0].toFixed(2)}, GPU ${lo[1].toFixed(2)} of the gap; parts touching at the end ${n[0]} / ${n[1]}`);
+  g.destroy();
+}
+result.self = selfRes;
 
 // speed: many ropes, one step of 1/60 s with the chain's substeps (24)
 const perf: Record<number, number> = {};

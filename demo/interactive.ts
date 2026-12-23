@@ -61,7 +61,7 @@ const POLE_HAND_Y = 0.5;
 const POLE_FRAME = [[POLE_STAKE[0], 0.3, POLE_STAKE[1]], [0.75, 0, 0.3], [0.3, 0, 0.75], [0, 1.0, 0]];   // to be seen at the start
 const COIL_X = 0.3;   // the coil's middle, x
 /** The rope as it lies at the start: from the stake past the pole into a flat coil, whose turns do not
- *  touch (ropes do not collide with themselves), the free end inside. Points x, z.
+ *  touch, the free end inside. Points x, z.
  *  The ropes are straight at rest, so a loose coil springs open (steel jumped 2.5 m). The coil is
  *  held on the ground, as if tied, until the rope is taken (untie). */
 function poleCoil(): number[][] {
@@ -292,10 +292,11 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   function makeRope(mat: RopeMaterial, pts: number[][], slot: number, name: string, len: number, weightNode: number,
     setup: (c: Chain) => void): Rope {
     const cpu = new Chain(mat, pts, seed++);
+    const visR = Math.max(mat.diameter, 0.006);   // drawn at 2x the real radius so thin ropes stay visible
+    cpu.selfGap = 2 * visR;                       // and kept that far from itself, so its turns do not sink into each other
     setup(cpu);
     const chain = gpuCtx && gpuIn.checked && mat.branch ? new GpuChain(gpuCtx, cpu) : cpu;
     const { mesh, weight, fray } = pool[slot];
-    const visR = Math.max(mat.diameter, 0.006);   // drawn at 2x the real radius so thin ropes stay visible
     mesh.setLook(lookOf(mat.key), visR / (mat.diameter / 2));
     mesh.mesh.visible = true;
     fray.setLook(lookOf(mat.key));

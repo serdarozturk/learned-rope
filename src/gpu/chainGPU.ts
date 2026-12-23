@@ -17,7 +17,7 @@
 // when the segment unloads or comes within half a band of it (the CPU builds it on first use),
 // so the first substep of an unloading leg can use the previous table; unloading points past the
 // trained strain continue with the smallest slope (0.5 break load per reference strain).
-import { BREAK_HOLD, type Chain, FOLD_GAP, FOLD_GAP_SEG, stiffnessFloor } from '../../demo/rope/chain';
+import { BREAK_HOLD, type Chain, FOLD_GAP, FOLD_GAP_SEG, SELF_BACK, SELF_MU, SELF_OPEN, SELF_RELAX, stiffnessFloor } from '../../demo/rope/chain';
 import { RATE_DECAY_TAU, RATE_T_MIN } from '../material/timeEffects';
 import type { RopeNet } from '../material/ropeNet';
 import { NET_OUT, RopeNetGPU } from './ropeNetGPU';
@@ -36,7 +36,7 @@ const C = {
   creepStrain: 16, timeOn: 17, g: 18, nBars: 19, family: 20, nNodes: 21, setNT: 22, sMax: 23,
   setStep: 24, setN: 25, nRopes: 26, handK: 27, handMax: 28, diam: 29, weibullM: 30, bendOn: 31,
   setTab: 32, setExp: 100, bars: 164, bendTab: 232,
-  bmOn: 239, bmKdMax: 240, bmEI0: 241, bmSweeps: 242, bmTab: 243, breakJ: 256,
+  bmOn: 239, bmKdMax: 240, bmEI0: 241, bmSweeps: 242, bmTab: 243, breakJ: 256, selfGap: 257, selfSkip: 258,
 } as const;
 const N_CONST = 288;   // floats in the constants uniform (72 vec4)
 const BEND_N = 7;   // bend efficiencies at D/d = 1, 2, 4, ..., 64 (RopeMaterial.bendEff)
@@ -102,7 +102,8 @@ var<workgroup> sCP: array<f32, 256>;
 var<workgroup> sdl: array<f32, 256>;
 var<workgroup> sbrk: array<f32, 256>;
 var<workgroup> sT: array<f32, 256>;
-var<workgroup> sAng: array<f32, 256>;   // turning angle at each node (bend factors)
+var<workgroup> sAng: array<f32, 256>;   // turning angle at each node (bend factors); during the
+                                        // constraints: signed angle of each wrapped segment
 var<workgroup> sBar: array<i32, 256>;   // bar each segment lies on, -1: none (during the
                                         // constraints: 1 + the bar it is wrapped round, 0: none)
 var<workgroup> sQ: array<f32, 256>;     // capstan friction (Chain.contacts): tension ratio across a
@@ -322,6 +323,82 @@ fn bendEff(Dd: f32, wrap: f32) -> f32 {
   let i = u32(min(floor(u), ${BEND_N - 2}.0)); let f = u - f32(i);
   let a = C(${C.bendTab}u + i); let b = C(${C.bendTab}u + i + 1u);
   return 1.0 - (1.0 - (a + (b - a) * f)) * min(1.0, max(wrap, 0.0) / 3.14159265);
+}
+
+// ---- the rope against itself (Chain.selfContacts) ----
+struct Near { s: f32, t: f32, v: vec3f }
+// nearest points of the segments a0 + s u and a0 - r + t v (Chain.closest): fractions, and the
+// vector from the first to the second
+fn closest(u: vec3f, v: vec3f, r: vec3f) -> Near {
+  let A = max(dot(u, u), 1e-12); let E = max(dot(v, v), 1e-12);
+  let B = dot(u, v); let c = dot(u, r); let f = dot(v, r);
+  let den = A * E - B * B;
+  var s = 0.5;   // parallel: the middle
+  if (den > 1e-5 * A * E) { s = clamp((B * f - c * E) / den, 0.0, 1.0); }
+  let t = clamp((B * s + f) / E, 0.0, 1.0);
+  s = clamp((B * t - c) / A, 0.0, 1.0);
+  return Near(s, t, t * v - s * u - r);
+}
+fn inner(n: Near) -> bool { return n.s > 0.0 && n.s < 1.0 && n.t > 0.0 && n.t < 1.0; }
+// axial distance of wrapped segment j from i at the angle th round their bar b
+fn axAt(i: u32, j: u32, b: u32, u: f32, v: f32, now: f32) -> f32 {
+  let p0 = axP(gp(j) - gp(i), b) + v * axP(gp(j + 1u) - gp(j), b) - u * axP(gp(i + 1u) - gp(i), b);
+  return p0 + now * ((1.0 - v) * axP(gd(j), b) + v * axP(gd(j + 1u), b) - (1.0 - u) * axP(gd(i), b) - u * axP(gd(i + 1u), b));
+}
+// correction of the contact between segments i < j, to be applied to node n (one of their four)
+fn selfPush(i: u32, j: u32, n: u32, h: f32) -> vec3f {
+  let gap = C(${C.selfGap}u);
+  var s = 0.0; var t = 0.0; var nn = vec3f(0.0); var sep = 0.0; var sep0 = 0.0; var mu = ${SELF_MU.toFixed(4)};
+  if (sBar[i] > 0 && sBar[i] == sBar[j]) {   // both wrapped round the same bar: along it
+    let b = u32(sBar[i] - 1);
+    let f = sAng[i]; let g = sAng[j];
+    if (abs(f) < 1e-6 || abs(g) < 1e-6) { return vec3f(0.0); }
+    let pi = relBar(i, b); let pj = relBar(j, b);
+    let ai = atan2(pi.y, pi.x);
+    let aj = ai + 0.5 * f + wrapPi(atan2(pj.y, pj.x) + 0.5 * g - ai - 0.5 * f) - 0.5 * g;
+    let lo = max(min(ai, ai + f), min(aj, aj + g)); let hi = min(max(ai, ai + f), max(aj, aj + g));
+    if (hi <= lo) { return vec3f(0.0); }
+    if (axAt(i, j, b, (lo - ai) / f, (lo - aj) / g, 1.0) * axAt(i, j, b, (hi - ai) / f, (hi - aj) / g, 1.0) < 0.0) { return vec3f(0.0); }
+    let mid = 0.5 * (lo + hi);
+    s = (mid - ai) / f; t = (mid - aj) / g;
+    sep0 = axAt(i, j, b, s, t, 0.0); sep = axAt(i, j, b, s, t, 1.0);
+    let sg = select(-1.0, 1.0, sep0 >= 0.0);
+    sep0 *= sg; sep *= sg; mu = 0.0;
+    nn = fromP(vec2f(0.0), sg, b);
+  } else {
+    let u0 = gp(i + 1u) - gp(i); let v0 = gp(j + 1u) - gp(j); let r0 = gp(i) - gp(j);
+    let q = closest(u0 + (gd(i + 1u) - gd(i)), v0 + (gd(j + 1u) - gd(j)), r0 + (gd(i) - gd(j)));
+    let d = length(q.v);
+    if (d >= gap && !inner(q)) { return vec3f(0.0); }
+    let q0 = closest(u0, v0, r0);
+    let d0 = length(q0.v);
+    s = q.s; t = q.t;
+    var crossed = inner(q) && inner(q0) && dot(q.v, q0.v) < 0.0;
+    if (crossed) {   // by motion through each other, not by turning through parallel
+      let m = mix(gd(j), gd(j + 1u), t) - mix(gd(i), gd(i + 1u), s);
+      crossed = dot(m, q0.v) < -0.5 * (d + d0) * d0;
+    }
+    if (d >= gap && !crossed) { return vec3f(0.0); }
+    let sg = select(1.0, -1.0, crossed);
+    sep0 = d0; sep = sg * d;
+    if (d > 1e-6) { nn = q.v * (sg / d); } else if (d0 > 1e-6) { nn = q0.v / d0; } else { nn = vec3f(0.0, 1.0, 0.0); }
+  }
+  let pen = min(gap, sep0 + max(${SELF_OPEN.toFixed(4)} * h, ${SELF_BACK.toFixed(4)} * (gap - sep0))) - sep;
+  if (pen <= 0.0) { return vec3f(0.0); }
+  let b0 = 1.0 - s; let b2 = 1.0 - t;
+  let W = sw[i] * b0 * b0 + sw[i + 1u] * s * s + sw[j] * b2 * b2 + sw[j + 1u] * t * t;
+  if (W == 0.0) { return vec3f(0.0); }
+  var tg = vec3f(0.0);
+  if (mu > 0.0) {   // tangential motion in this substep, cut by mu x depth
+    tg = mix(gd(j), gd(j + 1u), t) - mix(gd(i), gd(i + 1u), s);
+    tg -= dot(tg, nn) * nn;
+    let dt = length(tg);
+    tg *= select(0.0, min(1.0, mu * pen / dt), dt > 1e-12);
+  }
+  let c = (nn * pen - tg) * (${SELF_RELAX.toFixed(4)} / W);
+  var f = 0.0;
+  if (n == i) { f = -b0; } else if (n == i + 1u) { f = -s; } else if (n == j) { f = b2; } else { f = t; }
+  return c * (f * sw[n]);
 }
 
 @compute @workgroup_size(256)
@@ -544,6 +621,27 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
   let bmOn = C(${C.bmOn}u) > 0.5;
   let sweeps = u32(C(${C.bmSweeps}u));
   let iters = u32(C(${C.iterations}u));
+  // the segments that may touch this node's two segments in this substep (Chain.findPairs), as bits
+  let selfOn = C(${C.selfGap}u) > 0.0;
+  var near: array<array<u32, 8>, 2>;
+  if (isSeg) { sAng[t] = wSide * wPhi; }
+  if (selfOn && isNode && w > 0.0) {
+    let skip = u32(C(${C.selfSkip}u)); let g2 = 2.0 * (C(${C.selfGap}u) + 0.01);
+    for (var q2 = 0u; q2 < 2u; q2++) {
+      if (t + q2 < 1u || t + q2 > m) { continue; }
+      let e = t + q2 - 1u;
+      if (sbrk[e] > 0.5) { continue; }
+      let ve = segVec(e); let le = length(ve) + g2;
+      for (var j = 0u; j < m; j++) {
+        if (max(j, e) - min(j, e) < skip || sbrk[j] > 0.5) { continue; }
+        let vj = segVec(j);
+        let md = 2.0 * ((gp(j) - gp(e)) + (gd(j) - gd(e))) + vj - ve;
+        let rr = le + length(vj);
+        if (dot(md, md) <= rr * rr) { near[q2][j / 32u] |= 1u << (j % 32u); }
+      }
+    }
+  }
+  workgroupBarrier();
   for (var it = 0u; it < iters; it++) {
     if (it > 0u) {   // the weight's box where it is at the start of the contact pass (Chain.ground)
       // centre (Chain.boxDrop: half the side and the rope radius under the knot), half the side
@@ -640,6 +738,28 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
           workgroupBarrier();
         }
       }
+    }
+
+    // the rope against itself (Chain.selfContacts): every node sums the corrections of its two
+    // segments' contacts, all from the same positions
+    if (selfOn) {
+      var push = vec3f(0.0);
+      if (isNode && w > 0.0) {
+        for (var q2 = 0u; q2 < 2u; q2++) {
+          for (var a = 0u; a < 8u; a++) {
+            var bits = near[q2][a];
+            while (bits != 0u) {
+              let j = 32u * a + firstTrailingBit(bits);
+              bits &= bits - 1u;
+              let e = t + q2 - 1u;
+              push += selfPush(min(e, j), max(e, j), t, h);
+            }
+          }
+        }
+      }
+      workgroupBarrier();
+      if (dot(push, push) > 0.0) { putd(t, gd(t) + push); }
+      workgroupBarrier();
     }
 
     // a stuck node does not move in its slip direction (Chain.solve), from the last geometry
@@ -1002,6 +1122,7 @@ export class ChainGPU {
     c[C.kMin] = 0.5 * info.mbl / ref; c[C.tol] = mat.reversalTol ?? 2e-4;
     c[C.tau] = cpu.tau; c[C.drag] = cpu.drag; c[C.massScale] = cpu.massScale; c[C.massRelax] = cpu.massRelax;
     c[C.groundMu] = cpu.groundFriction; c[C.iterations] = cpu.iterations; c[C.breakJ] = cpu.breakSeed * mat.mu;
+    c[C.selfGap] = cpu.selfGap; c[C.selfSkip] = cpu.selfSkip();
     const te = mat.time;
     c[C.timeOn] = te ? 1 : 0;
     if (te) { c[C.rateSlope] = te.rateSlope; c[C.rateMax] = te.rateMax; c[C.creepLoad] = te.creepLoad; c[C.creepStrain] = te.creepStrain; }

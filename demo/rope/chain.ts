@@ -16,6 +16,11 @@ export const FOLD_GAP = 2;   // rope diameters between the neighbours of a node 
 export const FOLD_GAP_SEG = 0.64;   // at most this share of the segment length (a turn of ~143 deg)
 // s after a break in which the rest of the rope does not break (Chain.breakHold)
 export const BREAK_HOLD = 0.1;
+// The rope against itself (Chain.selfContacts)
+export const SELF_RELAX = 0.8;   // share of a contact's correction applied per pass (Jacobi)
+export const SELF_OPEN = 0.2;    // m/s at which an overlap already there opens, at least
+export const SELF_BACK = 0.2;    // share of it that opens per substep, if that is faster
+export const SELF_MU = 0.25;     // rope on rope friction (assumed: as polyester-covered rope on metal)
 export const weightSide = (kg: number) => Math.cbrt(kg / 7850);   // steel block side (m)
 /** A round bar: along z (x, y its axis, z0..z1 its extent), or with `vertical` a pole along y
  *  (then x, y are its axis in x and z, and z0..z1 its extent in y). All bar code works in the
@@ -120,6 +125,11 @@ export class Chain {
   // Fixed solids the rope keeps out of (CPU only; the bungee's bridge, bungeeSim.ts), called with
   // the other contacts.
   solids: ((x: Float64Array, p: Float64Array, w: Float64Array) => void) | null = null;
+  // Centre distance (m) two parts of the rope keep from each other, 0: they pass through each
+  // other. The rope's diameter; a preview that draws the rope thicker sets the drawn one.
+  selfGap: number;
+  private pairs = new Int32Array(512); private nPairs = 0;   // segment pairs near each other
+  private selfD: Float64Array;                               // node corrections of one pass
   // Damping (placeholder for the rope hysteresis of the learned model):
   //  * Kelvin-Voigt time constant (s), capped per segment at critical damping, so it mostly
   //    calms the short stretch waves between neighbouring nodes;
@@ -228,6 +238,7 @@ export class Chain {
     this.lenTmp = new Float64Array(m); this.vSlip = new Float64Array(3 * n);
     for (let k = 0; k < m; k++) this.segLen[k] = this.L0[k];
     this.radius = mat.diameter / 2;
+    this.selfGap = mat.diameter; this.selfD = new Float64Array(3 * n);
     this.nodeR = new Float64Array(n).fill(this.radius);
     this.boxClear = new Uint8Array(n);
     // weakest link: segment strengths Weibull(scale s, shape M), scaled so that the expected
@@ -384,11 +395,13 @@ export class Chain {
       this.lam.fill(0);
       this.lamB.fill(0);
       this.wraps();
+      this.findPairs();
       // contacts between the constraint passes, the rope constraints last: projecting contacts
       // after the solve leaves sub-mm length errors that a stiff (steel) rope reads as kN
       for (let it = 0; it < this.iterations; it++) {
         if (it > 0) this.ground();
         if (this.bendOn) for (let sw = 0; sw < this.bendSweeps; sw++) this.bendSolve(h);
+        this.selfContacts(h);   // after the bending, whose moments press a knot's parts together
         this.solve(h, it);
       }
       for (let i = 0; i < 3 * n; i++) v[i] = (x[i] - p[i]) / h;
@@ -895,6 +908,119 @@ export class Chain {
     this.solids?.(this.x, this.p, this.w);
   }
 
+  /** Segments this far apart along the rope can touch: a U-turn whose legs are selfGap apart takes
+   *  half a circle of rope between them. (Nearer ones: foldStop.) */
+  selfSkip() {
+    let L = 0;
+    for (let k = 0; k < this.n - 1; k++) L += this.L0[k];
+    return 1 + Math.max(1, Math.ceil(0.5 * Math.PI * this.selfGap / (L / (this.n - 1))));
+  }
+
+  // Segment pairs that may touch in this substep: midpoints nearer than their half lengths, the gap
+  // and 1 cm of motion.
+  private findPairs() {
+    this.nPairs = 0;
+    if (this.selfGap <= 0) return;
+    const { x, segLen, broken } = this, m = this.n - 1, skip = this.selfSkip(), g = this.selfGap + 0.01;
+    for (let i = 0; i + skip < m; i++) {
+      if (broken[i]) continue;
+      const o = 3 * i, ax = x[o] + x[o + 3], ay = x[o + 1] + x[o + 4], az = x[o + 2] + x[o + 5], la = segLen[i] + 2 * g;
+      for (let j = i + skip; j < m; j++) {
+        const q = 3 * j, r = la + segLen[j];
+        const dx = x[q] + x[q + 3] - ax, dy = x[q + 1] + x[q + 4] - ay, dz = x[q + 2] + x[q + 5] - az;
+        if (dx * dx + dy * dy + dz * dz > r * r || broken[j]) continue;
+        if (2 * this.nPairs + 2 > this.pairs.length) { const b = new Int32Array(2 * this.pairs.length); b.set(this.pairs); this.pairs = b; }
+        this.pairs[2 * this.nPairs] = i; this.pairs[2 * this.nPairs + 1] = j; this.nPairs++;
+      }
+    }
+  }
+
+  // The rope against itself: every two segments (capsules) keep selfGap between their nearest
+  // points, with Coulomb friction. All contacts of a pass are taken from the same positions and
+  // applied together, SELF_RELAX of each (Jacobi: the GPU chain does the same in parallel, and
+  // equal and opposite corrections keep the momentum). As with the boxes (startContacts), only what
+  // the substep's motion pushed in is a contact: an overlap the substep starts with opens at
+  // SELF_OPEN / SELF_BACK, or it would come out as a velocity of m/s (at 0.2 m/s alone the parts of
+  // a tight knot crept through each other). The side is that of the substep start, so
+  // two parts that crossed within the substep go back. Two segments wrapped round the same bar lie
+  // on its surface, their chords do not: they are compared along the bar where their arcs overlap.
+  // Turns that cross each other on a bar are left alone (in a real rope one rides over the other).
+  private selfContacts(h: number) {
+    const { x, p, w, selfD: D, selfGap: gap } = this;
+    if (this.nPairs === 0) return;
+    let any = false;
+    const sn = [0, 0, 0, 0, 0], s0 = [0, 0, 0, 0, 0];
+    for (let c = 0; c < this.nPairs; c++) {
+      const i = this.pairs[2 * c], j = this.pairs[2 * c + 1], a = 3 * i, b = 3 * j;
+      let s = 0, t = 0, nx = 0, ny = 0, nz = 0, sep = 0, sep0 = 0, mu = SELF_MU;
+      if (this.wrapSide[i] !== 0 && this.wrapSide[j] !== 0 && this.wrapBar[i] === this.wrapBar[j]) {
+        const B = this.bars[this.wrapBar[i]], [V, A] = barAxes(B);
+        // angles round the bar: each segment from its lower to its upper end
+        const f = this.wrapSide[i] * this.wrapPhi[i], g = this.wrapSide[j] * this.wrapPhi[j];
+        const ai = Math.atan2(x[a + V] - B.y, x[a] - B.x), aj0 = Math.atan2(x[b + V] - B.y, x[b] - B.x);
+        const aj = ai + 0.5 * f + wrapPi(aj0 + 0.5 * g - ai - 0.5 * f) - 0.5 * g;
+        const lo = Math.max(Math.min(ai, ai + f), Math.min(aj, aj + g)), hi = Math.min(Math.max(ai, ai + f), Math.max(aj, aj + g));
+        if (hi <= lo || Math.abs(f) < 1e-6 || Math.abs(g) < 1e-6) continue;
+        const at = (q: Float64Array, th: number) => {
+          const u = (th - ai) / f, v = (th - aj) / g;
+          return (1 - v) * q[b + A] + v * q[b + 3 + A] - (1 - u) * q[a + A] - u * q[a + 3 + A];
+        };
+        if (at(x, lo) * at(x, hi) < 0) continue;   // crossing
+        const mid = 0.5 * (lo + hi);
+        s = (mid - ai) / f; t = (mid - aj) / g;
+        sep0 = at(p, mid); sep = at(x, mid);
+        const sg = sep0 >= 0 ? 1 : -1;
+        sep0 *= sg; sep *= sg; mu = 0;   // (the bar holds them along its surface: contacts())
+        if (A === 1) ny = sg; else nz = sg;
+      } else {
+        closest(x, a, b, sn);
+        if (sn[2] ** 2 + sn[3] ** 2 + sn[4] ** 2 >= gap * gap) {
+          // apart now; crossed within the substep only if the side changed (below)
+          if (!(sn[0] > 0 && sn[0] < 1 && sn[1] > 0 && sn[1] < 1)) continue;
+        }
+        closest(p, a, b, s0);
+        s = sn[0]; t = sn[1];
+        const d = Math.hypot(sn[2], sn[3], sn[4]), d0 = Math.hypot(s0[2], s0[3], s0[4]);
+        const inner = s > 0 && s < 1 && t > 0 && t < 1;
+        let crossed = inner && s0[0] > 0 && s0[0] < 1 && s0[1] > 0 && s0[1] < 1 && sn[2] * s0[2] + sn[3] * s0[3] + sn[4] * s0[4] < 0;
+        if (crossed) {   // by motion through each other, not by turning through parallel
+          let m = 0;
+          for (let q = 0; q < 3; q++) {
+            m += s0[2 + q] * ((1 - t) * (x[b + q] - p[b + q]) + t * (x[b + 3 + q] - p[b + 3 + q])
+              - (1 - s) * (x[a + q] - p[a + q]) - s * (x[a + 3 + q] - p[a + 3 + q]));
+          }
+          crossed = m < -0.5 * (d + d0) * d0;
+        }
+        if (d >= gap && !crossed) continue;
+        sep0 = d0; sep = crossed ? -d : d;
+        if (d > 1e-7) { const f = (crossed ? -1 : 1) / d; nx = sn[2] * f; ny = sn[3] * f; nz = sn[4] * f; }
+        else if (d0 > 1e-7) { nx = s0[2] / d0; ny = s0[3] / d0; nz = s0[4] / d0; }
+        else ny = 1;
+      }
+      const pen = Math.min(gap, sep0 + Math.max(SELF_OPEN * h, SELF_BACK * (gap - sep0))) - sep;
+      if (pen <= 0) continue;
+      const b0 = 1 - s, b1 = s, b2 = 1 - t, b3 = t;
+      const W = w[i] * b0 * b0 + w[i + 1] * b1 * b1 + w[j] * b2 * b2 + w[j + 1] * b3 * b3;
+      if (W === 0) continue;
+      // tangential motion of j's point against i's in this substep, cut by mu x depth
+      let cx = 0, cy = 0, cz = 0;
+      if (mu > 0) {
+        const rel = (q: number) => b2 * (x[b + q] - p[b + q]) + b3 * (x[b + 3 + q] - p[b + 3 + q]) - b0 * (x[a + q] - p[a + q]) - b1 * (x[a + 3 + q] - p[a + 3 + q]);
+        cx = rel(0); cy = rel(1); cz = rel(2);
+        const dn = cx * nx + cy * ny + cz * nz;
+        cx -= dn * nx; cy -= dn * ny; cz -= dn * nz;
+        const dt = Math.hypot(cx, cy, cz), f = dt > 1e-12 ? Math.min(1, mu * pen / dt) : 0;
+        cx *= f; cy *= f; cz *= f;
+      }
+      const l = SELF_RELAX / W;
+      cx = (nx * pen - cx) * l; cy = (ny * pen - cy) * l; cz = (nz * pen - cz) * l;
+      if (!any) { D.fill(0); any = true; }
+      const add = (o: number, f: number) => { D[o] += f * cx; D[o + 1] += f * cy; D[o + 2] += f * cz; };
+      add(a, -w[i] * b0); add(a + 3, -w[i + 1] * b1); add(b, w[j] * b2); add(b + 3, w[j + 1] * b3);
+    }
+    if (any) for (let o = 0; o < 3 * this.n; o++) x[o] += D[o];
+  }
+
   // Penetration a substep starts with is removed without a velocity, before the prediction: only
   // what the motion of the substep pushes in is a contact. A weight's box grows with the weight
   // (hang), and a contact is a position correction: the few mm a frame of a rising weight came
@@ -1129,6 +1255,22 @@ export class Chain {
     for (let k = 0; k < this.n - 1; k++) L += this.geom(k);
     return L;
   }
+}
+
+/** Nearest points of the segments from node offsets a (a..a+3) and b in q: their fractions s, t and
+ *  the vector from the first to the second, into out. */
+export function closest(q: ArrayLike<number>, a: number, b: number, out: number[]) {
+  const ux = q[a + 3] - q[a], uy = q[a + 4] - q[a + 1], uz = q[a + 5] - q[a + 2];
+  const vx = q[b + 3] - q[b], vy = q[b + 4] - q[b + 1], vz = q[b + 5] - q[b + 2];
+  const rx = q[a] - q[b], ry = q[a + 1] - q[b + 1], rz = q[a + 2] - q[b + 2];
+  const A = Math.max(ux * ux + uy * uy + uz * uz, 1e-18), E = Math.max(vx * vx + vy * vy + vz * vz, 1e-18);
+  const B = ux * vx + uy * vy + uz * vz, c = ux * rx + uy * ry + uz * rz, f = vx * rx + vy * ry + vz * rz;
+  const den = A * E - B * B, cl = (y: number) => Math.min(1, Math.max(0, y));
+  let s = den > 1e-6 * A * E ? cl((B * f - c * E) / den) : 0.5;   // (parallel: the middle)
+  const t = cl((B * s + f) / E);
+  s = cl((B * t - c) / A);
+  out[0] = s; out[1] = t;
+  out[2] = t * vx - s * ux - rx; out[3] = t * vy - s * uy - ry; out[4] = t * vz - s * uz - rz;
 }
 
 /** The segment nearest to breaking: [segment, tension over local strength]. */

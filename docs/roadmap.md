@@ -197,6 +197,8 @@ scale with the full fiber simulation.
      ~50-85 % of the straight rope, [literature.md](literature.md));
    - a solver for a graph of ropes (several segments meet at a joint), not only a chain;
      the phase 4 WebGPU solver should be designed for it;
-   - self-contact and contact with objects caught in the net (shared with "throw at a pole").
+   - self-contact: done for one rope (2026-12-23, `Chain.selfContacts`; an overhand knot holds with
+     segments of about one diameter). Open: contact between different ropes and with objects caught
+     in the net (shared with "throw at a pole").
    A homogenised cloth-like net (as in three-drape) is the cheaper alternative but cannot
    show single meshes breaking.

@@ -72,6 +72,7 @@ export class BungeeSim {
     this.e = c.n - 1;
     rigBungee(c, kg, cords);
     c.drag = 0;
+    c.selfGap = 0;   // the bundle passes through itself (its slack loop is metres wide)
     // The one cord stands for the whole bundle, where the cords' scatter averages out: its weakest
     // segment breaks at the mean break load. (With one cord's own random strength, 10 cords broke
     // under anything from 60 to 110 kg.) Where it breaks stays random.

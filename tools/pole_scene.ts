@@ -9,9 +9,10 @@
 //   (grab time, s; default 1.5), PS_RELEASE (let go this many s after the pull starts),
 //   PS_DUMP=t,... (every segment's tension at these times; w wrapped, s stuck, l sliding),
 //   PS_SEED (the segments' strength draw), PS_GRAB (the node the hand takes; default the end),
+//   PS_GAP (distance the rope keeps from itself, in diameters; 0: passes through; default 1),
 //   PS_WRAP=i0,i1 (with PS_TRACE: nodes i0..i1 round the pole and their segments' wrap state)
 import { readFile } from 'node:fs/promises';
-import { type Bar, Chain } from '../demo/rope/chain';
+import { type Bar, Chain, closest } from '../demo/rope/chain';
 import { loadLearnedMaterials } from '../demo/rope/learned';
 
 const learned = await loadLearnedMaterials(async (name) => {
@@ -33,6 +34,11 @@ for (const mat of learned.filter((m) => m.key.includes(only))) {
   const rr = mat.diameter / 2;
   const c = new Chain(mat, Array.from({ length: N }, (_, i) => [STAKE[0] + i * LEN / (N - 1), rr + 0.002, STAKE[1]]), SEED);
   c.addBar(POLE); c.pin(0);
+  const GAP = Number(process.env.PS_GAP ?? 1), gap = (GAP || 1) * mat.diameter;
+  c.selfGap = gap;
+  const skip = c.selfSkip(), near = [0, 0, 0, 0, 0];
+  let dMin = Infinity, below = 0, frames = 0, ms = 0;
+  c.selfGap = GAP * mat.diameter;
   // the weight ramps in as in the demo (0.5 x max(5, kg) per s)
   let kg = 0;
   const steps: string[] = [];
@@ -73,7 +79,16 @@ for (const mat of learned.filter((m) => m.key.includes(only))) {
       c.heldTarget = [ht[0] + d[0] * f, ht[1] + d[1] * f, ht[2] + d[2] * f];
     }
     const pk0 = c.peak;
+    const ms0 = performance.now();
     c.step(h);
+    ms += performance.now() - ms0; frames++;
+    // the rope's nearest approach to itself (between chords; turns on the pole along it)
+    let dn = Infinity;
+    for (let i = 0; i < N - 1; i++) for (let j = i + skip; j < N - 1; j++) {
+      closest(c.x, 3 * i, 3 * j, near);
+      dn = Math.min(dn, Math.hypot(near[2], near[3], near[4]));
+    }
+    dMin = Math.min(dMin, dn); if (dn < 0.8 * gap) below++;
     if (process.env.PS_DUMP && process.env.PS_DUMP.split(',').some((d) => Math.abs(Number(d) - t) < h / 2)) {
       const cc = c as any;
       console.log(`  DUMP t ${t.toFixed(2)} T: ${Array.from(c.tension as Float64Array).map((T, k) => `${k}:${T.toFixed(0)}${cc.wrapSide[k] ? 'w' : ''}${cc.cState[k] === 2 ? 's' : cc.cState[k] ? 'l' : ''}`).join(' ')}`);
@@ -103,5 +118,7 @@ for (const mat of learned.filter((m) => m.key.includes(only))) {
         ` end (${c.x[3 * (N - 1)].toFixed(2)}, ${c.x[3 * (N - 1) + 1].toFixed(2)}, ${c.x[3 * (N - 1) + 2].toFixed(2)})${c.brokeAt >= 0 ? ' BROKE ' + c.brokeAt : ''}`);
     }
   }
+  console.log(`${mat.key}: rope to itself: nearest ${(dMin / gap).toFixed(2)} gap, below 0.8 in ${(100 * below / frames).toFixed(0)} % of the frames; peak ${c.peak.toFixed(0)} N, ` +
+    `turn ${(turn() * 180 / Math.PI).toFixed(0)} deg${c.brokeAt >= 0 ? ' BROKE' : ''}; ${(ms / frames).toFixed(2)} ms/frame`);
   console.log(`${mat.key}: peak jumps:\n  ${steps.join('\n  ')}`);
 }

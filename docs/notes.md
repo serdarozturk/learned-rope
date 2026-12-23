@@ -1411,6 +1411,56 @@ unchanged. Regression and gpu-check rows unchanged (cantilevers, drops, settle, 
 bars, capstan). In the demo a dragged-back cord ends in a small round hook instead of lying
 doubled.
 
+### The rope no longer passes through itself (2026-12-23)
+
+`Chain.selfContacts` (CPU) and `selfPush` in `src/gpu/chainGPU.ts` (the same rule, per node):
+
+- Every pair of segments is a pair of capsules (nearest points of the two chords). Pairs that may touch
+  are listed once per substep; the correction runs in every iteration, after the bending and before the
+  lengths, from one set of positions (Jacobi, factor 0.8), equal and opposite. Coulomb friction 0.25
+  (assumed: no rope-on-rope source).
+- Turns wrapped round the same bar are compared along the bar over the arc they share. Turns that already
+  cross on a bar are left alone.
+- An overlap that a substep starts with opens at 0.2 m/s or 20 % per substep, whichever is faster. At
+  0.2 m/s alone the parts of a tight knot crept through each other.
+- Neighbours closer along the rope than half a circle of one gap are skipped.
+- `Chain.selfGap` is the distance kept: one diameter by default. The demo uses the drawn thickness (thin
+  ropes are drawn at twice their size); the bungee has it off (its slack loop is metres wide).
+
+Checks (gap = nearest approach over the distance kept):
+
+- `tools/self_test.ts`, a 2 m rope falling into a heap: nylon 0.00 -> 1.00, shock cord 0.00 -> 0.95, no
+  crossings (54 and 4169 without contact).
+- `tools/pole_scene.ts`, 2.5 and 3.5 turns, and the rope taken in the middle: nearest 0.85-1.13, no
+  breaks, turn on the pole unchanged, peaks as before or lower (nylon 0.77-0.97, polyester 0.63-1.81,
+  steel 0.82-2.88 kN).
+- `tools/knot_test.ts`, an overhand knot pulled to 500 N: it holds for the 3.3 s simulated in nylon,
+  polyester and shock cord (54-110 mm of rope stay in it); without contact it falls out in all of them.
+  How far the parts press into each other depends on the segment length: polyester (8 mm) stays at
+  0.8-0.97 d; nylon (6 mm) at 0.78 d with 6.3 mm segments but 0.3 d with 8.3 mm. So a knot needs
+  segments no longer than about one diameter. A steel knot broke at once: the start curve is far too
+  tight for it, so it says nothing. No knot strength is claimed: that is phase 5.
+- gpu-check has rows for it: nearest approach CPU / GPU 1.00 / 1.00, 0.99 / 0.99, 0.87 / 0.94 (shock
+  cord). A heap is chaotic, so the heaps differ. The other rows still agree.
+- Old tools against the previous version: drop, hand, bar, lift, cantilever, osc, pole and tow the same
+  text; capstan within its usual scatter; the bungee differs only in its timing line; the cut scene was
+  cut off by the time limit before its last line, the lines before it are the same.
+- Cost: CPU 0-0.9 ms per 1/60 s frame. The GPU frame for 1 / 64 / 1024 ropes read 3.7 / 12.1 / 179 ms, but
+  with the demo open beside it. All laboratory scenes showed 60 fps on the development machine.
+
+**The slack drop had to change** (`dropShape`). Its loop lay in one plane, so the falling loop met the rope
+above the weight head on. It used to pass through; now it hooked there (nylon, 0.8 m on 0.8 m: peak 19.8
+instead of 5.4 kN). The two legs now hang 4 cm apart sideways, and the loop goes by. Up to 0.5 m the
+result is then the same with contact on and off.
+
+- **The steel peak in this scene is not a prediction.** With offsets of 0-5 cm it reads 22-44 kN at 60 Hz
+  and 21-33 kN at 240 Hz (energy estimate 37.6, MBL 23.1), with contact on or off: steel is so stiff
+  that the last centimetres of slack decide. 4 cm was picked because it is nearest the energy estimate
+  at both rates. Whether steel breaks at 81 kg and 0.5 m is thus partly the choice of start shape.
+  Nylon (5.4-5.6 kN) barely depends on it, polyester (6.8-7.9 at 60 Hz, 8.5-8.6 at 240 Hz) somewhat.
+- Nine drops on learned nylon, 240 Hz: energy back 34, 68, 81, 92, 100 % for drops 1-5 (measured 35 and
+  96 % for drops 1 and 4). From the sixth on the peaks are past the break load and mean nothing.
+
 ### The fold rule ate the rebound (2026-12-23)
 
 Against nine measured drops ([literature.md](literature.md), "Nine drops") the learned nylon gave
@@ -1882,8 +1932,7 @@ Scene: `demo/bungee/`, loaded when first picked (about 13 MB). Models and light:
     locked coils"), no run breaks. Open: short spikes where a wrapped segment sits between two
     stuck nodes (it moves almost only by its own stretch): steel at 1.25 turns 25 kN for two
     substeps, 114 kN for one (below the 3-substep break rule). Part of the 2-8 kN snatch peaks is
-    the mass scaling (~2.5x the wave force v sqrt(EA rho)). Also: the turns lie in one place (no
-    rope-rope contact), and a held weight block with the rope under it (above).
+    the mass scaling (~2.5x the wave force v sqrt(EA rho)). Also: a held weight block with the rope under it (above).
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 
@@ -2459,8 +2508,8 @@ Two views in place of the free camera (`moveCamera` in `demo/bungee/scene.ts`):
   wrapped round a bar is an arc in the solver, but it was drawn as the chord between its nodes, and thin
   ropes are drawn at twice their thickness. On the 10 cm pole the nylon rope sank 3.8 mm into the wood
   (219 of 807 surface points near it). It is now drawn on the same tangent-arc-tangent path at the drawn
-  radius: 0 points inside, on the pole and on the 6, 2 and 1 cm bars, all four ropes. Turns that lie on
-  top of each other still pass through each other: ropes do not collide with themselves.
+  radius: 0 points inside, on the pole and on the 6, 2 and 1 cm bars, all four ropes. Turns no
+  longer pass through each other either ("The rope no longer passes through itself").
 - The pole scene's camera backs off until the stake, the free end and the pole are in the free part of
   the picture (`fitView`), whatever the window's shape.
 - The pole scene's rope starts as a flat coil beside the pole, its free end marked. The ropes are straight
