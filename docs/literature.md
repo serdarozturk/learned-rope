@@ -288,7 +288,9 @@ Second search for measurements that can test the simulator without experiments o
 | 10.6 mm dynamic, peak / max stretch with knots | 2.77 kN / 11.0 % | 3.97 kN / 16.2 % | 5.84 kN / 24.1 % (5.8 m rope) |
 | 11 mm static | 4.88 kN / 5.7 % | 8.80 kN / 8.5 % | 13.8 and 14.7 kN / 11.4 and 13.0 % |
 
-Limits: knots take up a large share of the energy and must be modelled (the report has separate knot curves); stretch read to +2/-0 inch; peak force only, no force-time curve.
+Limits: knots take up a large share of the energy and must be modelled (the report has separate knot curves); stretch read to +2/-0 inch; peak force only, no force-time curve. Rope lengths and drop stretch are measured from the rope hanging with the weight on (checked: the report's own slow-pull column follows from its curves only that way), the slow-pull elongations from a 10 lbf load.
+
+**Result (2026-12-23, `tools/pmi_drops.py`, 39 drops of five ropes with peak and stretch in the report's table, nothing fitted):** slow curve plus energy balance gives peaks 14 % too high (+-8 %) and a stretch 30 % too large (+-15 %). At the measured lowest point the slow curve accounts for 64 % of the fall's energy: a fast-loaded rope takes up more than its slow pull says. With the demo's nylon rate factor: peak 17 % too high, stretch 17 %. See docs/notes.md, "Slow pull to drop".
 
 **Virginia Tech drop tower** (TECH, theses): [Pearson 2002](https://vtechworks.lib.vt.edu/handle/10919/30925) ran the drops; [Hennessey 2003](https://vtechworks.lib.vt.edu/handle/10919/9616) re-tabulated them (appendix A) and added sequences of 20 equal drops. Spliced ropes, 5 kHz.
 
@@ -334,6 +336,8 @@ Simulation: `RD_PULSE=1 RD_RUN=0.7 RD_HZ=480 RD_ROPES=nylon_learned` `tools/redr
 - **Classic law:** gives back too much on the first drop (46 %) and its peak climbs only 44 %, but its later energy is closer (within 6 points, 12 at drop 8).
 - So neither wins outright: the learned law is better at the first catch and the peaks, the classic one at the later rebounds. The late readings are biased high (above 100 %) for all three rows.
 - **Force level: both are too stiff.** The real rope peaks at 37 % of its break load on the first drop and about 65 % at the end; ours at 51 and 86 % (learned), 52 and 75 % (classic), with a half-width of 54 to 35 ms (learned) against 96 to 68 ms measured. The knots on an 80 cm sample stretch a lot and are not in the simulation, so how much of this is the rope law is unknown.
+- **The knots decide this test (2026-12-23, `tools/knot_drop.py`).** With the measured figure-8 knot of a rope of the same strength at each end, our nylon laws give 8.7-10.9 kN on the first drop, without knots 12.7-15.7 kN; measured 7.6. The knots take 52-69 % of the energy. So they explain most of the "too stiff" above, and the slow-pull bias of the PMI drops (14-17 %) much of the rest: no evidence left that the rope law itself is too stiff.
+- For the same reason the comparison of the two laws above is weak: the first-drop loss and the climb of the peak are largely the knots tightening (the article says so of the climb), and neither simulated row has knots. That the learned law matches both may be a coincidence.
 - One sample of another maker's rope, so treat it as a strong hint, not proof.
 - The first version of this comparison (2026-12-22) blamed the learned law for losing far too much energy. The law was fine; the chain's fold rule was wrong (docs/notes.md, "The fold rule ate the rebound").
 

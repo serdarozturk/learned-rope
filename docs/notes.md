@@ -2497,3 +2497,33 @@ bollard and ring bolt, cast weights with their mass on them, a tow tractor with 
   the workshop is up 4.3 s after opening a laboratory scene directly.
 - The camera is kept inside the room (`keepInside`).
 - Peaks in the drop scene as before (nylon 5.9 kN held; polyester 7.7 and steel 21.9 kN broke).
+
+## Slow pull to drop: the first check against measured drops (2026-12-23)
+
+Question: calibrated on a slow pull, as our ropes are, does the simulation predict a drop? Tested on
+ropes that have both (PMI, ITRS 2001; docs/literature.md, "Measured drop tables"). One mass on a massless
+rope with a knot at each end, all on their measured slow-pull curves, nothing fitted:
+`python3 tools/pmi_drops.py`. It tests the assumption the demo rests on, not our nets or our four ropes.
+
+| Mean of prediction / measured | drops | peak, slow curve | with nylon rate factor | stretch, slow curve | with rate factor |
+|---|---|---|---|---|---|
+| All | 39 | 1.14 | 1.17 | 1.30 | 1.17 |
+| Fall factor 0.25 | 14 | 1.15 | 1.17 | 1.34 | 1.19 |
+| 0.5 | 12 | 1.11 | 1.14 | 1.29 | 1.17 |
+| 1.0 | 11 | 1.19 | 1.22 | 1.23 | 1.13 |
+| 2.0 | 2 | 1.06 | 1.13 | 1.37 | 1.26 |
+
+- **Expect the demo's drop peaks of fibre ropes to be about 15-20 % high.** The order of the ropes and
+  the change with fall height come out right. Says nothing about steel wire rope.
+- **Rate forms tried, one constant each:** factor by the logarithm of the momentary rate (best 0.20 per
+  decade: stretch 1.01, peak still 1.10), factor linear in the rate (0.2 s: peak 1.01, stretch 1.19), a
+  viscous force (0.02 of the curve's top load per 1/s: 1.04, 1.23). None gets both. A part of the energy may also go into the rig, which
+  the report puts at "no appreciable drag". **The rate factor stays as it is**: the data do not single out
+  another form, there is no force-time curve or rebound in them, and the momentary-rate form was dropped
+  before for its effect on the loss.
+- Assumed: a knot stretches 10 % up to 176 lbf, where the report's knot curves start (0 to 25 % moves the
+  mean peak by 1 %); the fall is counted from the rest position with the weight on.
+- Beyond a curve's last point it is continued on its last slope (marked in the output).
+- **Nine-drop test, stiffness question answered:** mostly knots (docs/literature.md, "Nine drops",
+  `tools/knot_drop.py`). It also means that test does not say which law is better, the learned or the
+  classic one. A test that could: repeated drops or load cycles on spliced or clamped rope.
