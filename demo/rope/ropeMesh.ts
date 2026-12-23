@@ -66,7 +66,8 @@ function patternTextures(look: RopeLook) {
       fibre = 0.1 * Math.sin(2 * Math.PI * (over ? b : a) * 6);
     }
     const c = tracer ? tr : base;
-    const shade = Math.min(1, 0.45 + 0.55 * h + fibre);
+    // the grooves of a light rope are lit from its own strands: less dark, or white nylon reads as grey
+    const deep = look.pattern === 'twist3' ? 0.68 : 0.45, shade = Math.min(1, deep + (1 - deep) * h + (look.pattern === 'twist3' ? 0.6 : 1) * fibre);
     const o = 4 * (y * W + x);
     ci.data[o] = 255 * Math.pow(c.r, 1 / 2.2) * shade; ci.data[o + 1] = 255 * Math.pow(c.g, 1 / 2.2) * shade;
     ci.data[o + 2] = 255 * Math.pow(c.b, 1 / 2.2) * shade; ci.data[o + 3] = 255;

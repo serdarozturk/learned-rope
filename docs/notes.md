@@ -2478,3 +2478,22 @@ Two views in place of the free camera (`moveCamera` in `demo/bungee/scene.ts`):
   bungee worker's time includes the jumper's body, and it runs ahead, so a step over 16.7 ms while the
   cord tightens (19 ms seen) costs no picture. The GPU's own time is not measured.
 
+
+## The laboratory's workshop (2026-12-23)
+
+The test scenes stood in the dark with boxes for props. They now share one workshop, generated in Blender
+(`art/workshop/`, `demo/workshop.ts`): brick wall, bench, rope drums, pallet rack, a measuring board with a
+10 cm grid and heights in metres behind the ropes; a gantry with beam clamps, guyed posts, a bar stand, a
+bollard and ring bolt, cast weights with their mass on them, a tow tractor with turning wheels.
+
+- **The picture only.** No solver file changed; the props are fitted to the contact shapes the solver has
+  (cube, cylinder, ground). The gantry's legs, the posts and the tractor are not obstacles for a rope.
+- **Light:** the room's is path-traced and baked, the props' is real time. White nylon first read as grey:
+  the lamp gave the props about half the light the room was baked with, and the grooves in the nylon
+  texture were too dark. The props now get somewhat more light than the room, and board and floor mat are
+  dark, so that white, steel, navy and black ropes all stand out.
+- **Cost:** 0.7 ms per picture at 1920 x 1080 and 2.2 ms at 2940 x 1660 on the RTX 4060 Ti (four-rope
+  scene, without the close-up). 6.7 MB, loaded with the first laboratory scene, not with the bungee jump;
+  the workshop is up 4.3 s after opening a laboratory scene directly.
+- The camera is kept inside the room (`keepInside`).
+- Peaks in the drop scene as before (nylon 5.9 kN held; polyester 7.7 and steel 21.9 kN broke).

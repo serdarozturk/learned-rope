@@ -13,7 +13,7 @@ Sibling project of [three-drape](https://github.com/serdarozturk/three-drape).
 | `ml/` | Python (uv, 3.12): reference simulator on Warp, dataset generation, PyTorch training, weight export |
 | `src/` | TypeScript library: rope solver (WGSL compute) and learned material model inference |
 | `demo/` | Interactive demo (grab, drag, hang weights, tension heatmap, breaking) |
-| `public/` | Learned weights (`model/`), recorded fiber-level pulls (`tensile/`), bungee scene (`bungee/`) |
+| `public/` | Learned weights (`model/`), recorded fiber-level pulls (`tensile/`), bungee scene (`bungee/`), laboratory workshop (`workshop/`) |
 | `docs/` | Notes and measurements |
 
 ## Plan

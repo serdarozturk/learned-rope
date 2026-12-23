@@ -4,7 +4,6 @@
 // it allows). The "compare" scene hangs the four learned ropes side by side under one weight.
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Chain, G, weakest, weightSide } from './rope/chain';
 import { CUTS, MATERIALS, RopeMaterial, bendEfficiency } from './rope/materials';
 import { loadLearnedMaterials } from './rope/learned';
@@ -17,6 +16,7 @@ import { createBungee, type Bungee } from './bungee/scene';
 import { LABELS, type Scenario } from './labels';
 import { hashKey, type Nav } from './nav';
 import { perf } from './perf';
+import { MassPlates, keepInside, loadWorkshop, type Stand, type Workshop } from './workshop';
 import { chips, kv, loadBar, num, ropePicker, syncChips } from './ui';
 
 const N = 81;            // nodes
@@ -101,7 +101,7 @@ const NEAR_MAX = 4, BREAK_SHOW = 2.6;    // s on the screen
 
 type AnyChain = Chain | GpuChain;
 interface Rope {
-  chain: AnyChain; mat: RopeMaterial; fray: Fray; mesh: RopeMesh; weight: THREE.Mesh; weightNode: number;
+  chain: AnyChain; mat: RopeMaterial; fray: Fray; mesh: RopeMesh; weight: THREE.Object3D; weightNode: number;
   visR: number; len: number; name: string;
   // drop scenes: start shape, peaks of the earlier drops, and the rebound of this one (lowest
   // point of the catch, then the highest point after it)
@@ -116,48 +116,30 @@ interface Rope {
 export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLElement, nav: Nav) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x15171a);
-  scene.fog = new THREE.Fog(0x15171a, 9, 22);
   const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.01, 100);
   camera.position.set(2.2, 2.0, 4.8);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.zoomToCursor = true;
   controls.target.set(0, 1.5, 0);
   controls.update();
-  // lighting: a soft room environment (reflections on the steel), a sky / ground fill and one sun
-  // with shadows on the floor
+  // lighting: the workshop's baked light (demo/workshop.ts), what the props reflect of it, and one lamp
+  // with shadows on the floor and the board
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.35;
-  scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a3226, 0.8));
-  const sun = new THREE.DirectionalLight(0xfff3e2, 2.6);
-  sun.position.set(2.5, 6, 3.5);
+  const SUN_AT = [3.9, 6.1, 7.2] as const;      // from the lamp rig the room was baked with
+  const sun = new THREE.DirectionalLight(0xffecd2, 6.5);
+  sun.position.set(...SUN_AT);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -3.5, right: 3.5, top: 4.5, bottom: -2.5, near: 1, far: 16 });
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.01;
   scene.add(sun);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40),
-    new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.92 }));
+  // a plain floor until the workshop is loaded
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshBasicMaterial({ color: 0x1c1e21 }));
   floor.rotation.x = -Math.PI / 2;
-  floor.receiveShadow = true;
   scene.add(floor);
-  const grid = new THREE.GridHelper(8, 32, 0x4a5058, 0x34383e);
-  grid.position.y = 0.0005;
-  scene.add(grid);
 
-  // props (shown per scenario)
-  const metal = new THREE.MeshStandardMaterial({ color: 0x6a717b, metalness: 0.8, roughness: 0.4 });
-  const wood = new THREE.MeshStandardMaterial({ color: 0x7a5c3a, roughness: 0.8 });
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(1, 0.08, 0.08), metal);
-  beam.position.y = BEAM_Y + 0.04;
-  const gallows = new THREE.Mesh(new THREE.BoxGeometry(0.08, BEAM_Y + 0.08, 0.08), metal);
-  gallows.position.y = (BEAM_Y + 0.08) / 2;
-  const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 16), wood);
-  const postR = postL.clone();
-  postL.position.set(-0.9, 0.8, 0); postR.position.set(0.9, 0.8, 0);
   // bar scenario: rope tied to a post at ANCHOR, over the bar, weight on the other end; the
   // friction on the bar makes the two sides differ (capstan: T_high / T_low <= e^(mu theta)).
   // The anchor sits high so the hanging side is the longer one: with a ground anchor the
@@ -170,52 +152,38 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const BAR = { x: 0, y: 2.4, r: 0.03, z0: -0.6, z1: 0.6, mu: 0.25 };
   const ANCHOR = [-0.8, 2.0];
   const BAR_LENGTH = 2.6;
-  const bar = new THREE.Mesh(new THREE.CylinderGeometry(BAR.r, BAR.r, BAR.z1 - BAR.z0, 24), metal);
+  const POST_X = 0.9;     // span scenario: the posts
+  // the bar itself is drawn here, as its diameter changes; everything else comes with the workshop
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(BAR.r, BAR.r, 1.5, 40), new THREE.MeshStandardMaterial({ color: 0xb9babb, metalness: 1, roughness: 0.28 }));
   bar.rotation.x = Math.PI / 2; bar.position.set(BAR.x, BAR.y, 0);
-  const barLegs = [-0.6, 0.6].map((z) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, BAR.y, 0.05), metal);
-    m.position.set(0, BAR.y / 2, z); return m;
-  });
-  const anchor = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, ANCHOR[1] + 0.1, 16), wood);
-  anchor.position.set(ANCHOR[0], (ANCHOR[1] + 0.1) / 2, 0);
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(POLE.r, POLE.r, POLE.z1, 32), wood);
-  pole.position.set(POLE.x, POLE.z1 / 2, POLE.y);
-  const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 12), wood);
-  stake.position.set(POLE_STAKE[0], 0.15, POLE_STAKE[1]);
-  // tow scene: the vehicle, its rear (the hitches) at x = towX
-  const towW = 3 * COMPARE_DX + 0.4;
-  const truck = new THREE.Group();
-  const paint = new THREE.MeshStandardMaterial({ color: 0x9a3a2a, metalness: 0.3, roughness: 0.55 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, towW), paint);
-  body.position.set(1.15, 0.85, 0);
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.7, towW * 0.9), paint);
-  cab.position.set(1.7, 1.65, 0);
-  const hitchBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, towW), metal);
-  hitchBar.position.set(0.0, HITCH_Y, 0);
-  truck.add(body, cab, hitchBar);
-  for (const wx of [0.55, 1.9]) for (const s of [-1, 1]) {
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.25, 24), new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.9 }));
-    wheel.rotation.x = Math.PI / 2; wheel.position.set(wx, 0.4, s * (towW / 2 - 0.1));
-    truck.add(wheel);
-  }
-  truck.traverse((o) => { o.castShadow = o.receiveShadow = true; });
-  truck.visible = false;
-  scene.add(truck);
-  const props = [beam, gallows, postL, postR, bar, anchor, ...barLegs, pole, stake];
-  for (const m of props) m.castShadow = m.receiveShadow = true;
-  scene.add(...props);
+  bar.castShadow = bar.receiveShadow = true;
+  scene.add(bar);
 
   // ropes: a pool of smooth tubes and weight blocks (one in use, four in the compare scene)
-  const weightMat = new THREE.MeshStandardMaterial({ color: 0x8a8f96, metalness: 0.85, roughness: 0.35 });
+  const massPlates = new MassPlates(), plainBox = new THREE.BoxGeometry(1, 1, 1), plainMat = new THREE.MeshStandardMaterial({ color: 0x3a4048 });
   const pool = COMPARE.map(() => {
     const mesh = new RopeMesh(N - 1);
-    const weight = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), weightMat);
-    weight.castShadow = weight.receiveShadow = true;
+    const weight = new THREE.Group();        // fills a 1 m cube, scaled to the block's side
+    weight.add(new THREE.Mesh(plainBox, plainMat));
     mesh.mesh.visible = weight.visible = false;
     const fray = new Fray();
     scene.add(mesh.mesh, weight, fray.group);
     return { mesh, weight, fray };
   });
+  // the workshop: loaded with the first scene that shows it (the bungee jump does without)
+  let shop: Workshop | null = null, shopLoading = false;
+  let stand: Stand = null, tiedAt: number[] = [];
+  function needShop() {
+    shop?.show(stand, tiedAt); shop?.tug(towX);
+    if (shop || shopLoading) return;
+    shopLoading = true;
+    loadWorkshop(renderer, scene, { beamY: BEAM_Y, postX: POST_X, anchor: ANCHOR, stake: POLE_STAKE }).then((w) => {
+      shop = w;
+      scene.remove(floor);
+      for (const q of pool) { q.weight.clear(); q.weight.add(w.weight.clone(), massPlates.plates()); }
+      w.show(stand, tiedAt); w.tug(towX);
+    }).catch((e) => { console.error('workshop', e); });      // the ropes work without it
+  }
   const grabMark = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12),
     new THREE.MeshBasicMaterial({ color: 0xe0b060 }));
   grabMark.visible = false;
@@ -529,10 +497,12 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     }
 
     // camera: framed for the scene when the scene changes (a reset keeps the user's view)
-    const view = (s: Scenario) => (s === 'tow' ? 3 : s === 'pole' ? 2 : MULTI(s) ? 1 : 0);
+    const view = (s: Scenario) => (s === 'tow' ? 3 : s === 'free' ? 4 : s === 'pole' ? 2 : MULTI(s) ? 1 : 0);
     if (scenario !== lastScenario && view(scenario) !== view(lastScenario)) {
-      const [p, t] = [[[2.2, 2.0, 4.8], [0, 1.5, 0]], [[1.4, 2.3, 6.4], [0, 1.8, 0]], [[0.55, 1.15, 1.7], [0, 0.3, 0.15]],
-        [[-5.5, 4.0, 8.0], [TOW_VIEW_X, 0.3, 0]]][view(scenario)];
+      const [p, t] = [[[2.2, 2.0, 5.6], [0, 1.72, 0]], [[1.4, 2.3, 6.4], [0, 1.8, 0]], [[0.55, 1.15, 1.7], [0, 0.3, 0.15]],
+        [[-5.5, 3.6, 8.4], [TOW_VIEW_X, 0.3, 0]], [[0.7, 1.35, 2.9], [0, 0.25, 0]]][view(scenario)];
+      camera.fov = scenario === 'tow' ? 47 : 40;       // the whole tug in the picture; the room is no deeper
+      camera.updateProjectionMatrix();
       camera.position.set(p[0], p[1], p[2]);
       controls.target.set(t[0], t[1], t[2]);
       controls.update();
@@ -541,20 +511,16 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     lastScenario = scenario;
 
     const onBeam = scenario === 'hang' || (MULTI(scenario) && scenario !== 'tow');
-    truck.visible = scenario === 'tow';
-    truck.position.x = towX;
     // the tow scene moves the camera and the sun along with it; back to the start
-    sun.position.set(2.5, 6, 3.5); sun.target.position.set(0, 0, 0); sun.target.updateMatrixWorld();
+    sun.position.set(...SUN_AT); sun.target.position.set(0, 0, 0); sun.target.updateMatrixWorld();
+    const reach = scenario === 'tow' ? 6 : 3.5;
+    Object.assign(sun.shadow.camera, { left: -reach, right: reach }); sun.shadow.camera.updateProjectionMatrix();
     if (scenario === 'tow') { camera.position.x += TOW_VIEW_X - controls.target.x; controls.target.x = TOW_VIEW_X; }
     speedSel.style.display = scenario === 'tow' ? '' : 'none';
-    beam.visible = gallows.visible = onBeam;
-    const beamW = scenario === 'classic' || scenario === 'cut' ? 2 * CLASSIC_DX + 0.3 : MULTI(scenario) ? COMPARE.length * COMPARE_DX + 0.3 : 1.2;
-    beam.scale.x = beamW;
-    gallows.position.x = -beamW / 2;
-    postL.visible = postR.visible = scenario === 'span';
-    bar.visible = anchor.visible = scenario === 'bar';
-    barLegs.forEach((m) => (m.visible = scenario === 'bar'));
-    pole.visible = stake.visible = scenario === 'pole';
+    bar.visible = scenario === 'bar';
+    stand = onBeam ? 'beam' : scenario === 'span' ? 'posts' : scenario === 'bar' || scenario === 'pole' || scenario === 'tow' ? scenario : null;
+    tiedAt = onBeam ? ropes.map((r) => r.chain.x[0]) : [];
+    needShop();
     kgIn.disabled = ropes[0].weightNode < 0 || scenario === 'cut';   // the cut scene raises it itself
   }
 
@@ -669,7 +635,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       onStep(f: ((t: number) => void) | null) { stepHook = f; },
       get time() { return simT; },
       get slow() { return slowBy; },
-      closeup,
+      closeup, renderer, scene, camera, get shop() { return !!shop; },
     };
   }
 
@@ -684,10 +650,12 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     for (const r of ropes) if (r.chain.held >= 0) r.chain.heldTarget = [towX, HITCH_Y, r.lane ?? 0];
   }
 
+  const V = new THREE.Vector3();
   let acc = 0, simT = 0, frameSim = 0;   // frameSim: simulated time of this frame
   let stepHook: ((t: number) => void) | null = null;
 
   function draw() {
+    massPlates.write(kgNow);
     for (const r of ropes) {
       const { chain } = r;
       // heat colour of a segment: tension over its local strength, blue (0) to red (1)
@@ -928,7 +896,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         acc -= h; simT += hs;
       }
       if (scenario === 'tow') {
-        truck.position.x = towX;
+        shop?.tug(towX);
         // the camera follows along x: the middle between the vehicle and the blocks
         let bx = 0;
         for (const r of ropes) bx += r.chain.x[3 * r.weightNode] / ropes.length;
@@ -955,6 +923,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       draw();
       if (performance.now() > nextStats) { nextStats = performance.now() + 90; updateStats(); }
       controls.update();
+      V.copy(camera.position); keepInside(camera.position);
+      if (!V.equals(camera.position)) camera.lookAt(controls.target);
       renderer.render(scene, camera);
       drawCloseup(dt);
     },
