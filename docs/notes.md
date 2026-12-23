@@ -2885,9 +2885,10 @@ tests 1.03 / 0.73 / 0.68. The model file carries the v11 table for nylon (`cut_t
   `DS_PART=k/3 DS_SCENARIOS=axlk DS_START_UNTIL=23:15 DS_UNTIL=23:55 .venv/bin/python scripts/dataset.py gen 0 12 elastic`, k = 0, 1, 2.
 - **Force along the rope while it locks.** Even to 165 % (76-78 N at 161 %), then the sheath locks from the ends inwards: at 174 %
   137 N next to the ends (local strain 1.72), 95 N in the middle (1.83); even again on the way down (77 N at 165 %).
-  Tested from a saved state, second loading to 171 %: a third of the speed changes nothing (uneven 6 against 7 % at 169 %), holding
-  still takes it from 13 to 6 % and the mean from 90 to 96 N. So the speed is not the cause; the rest may be load that crosses
-  a plane through contacts, which the section sum does not count (not tested). The rows of single slabs do not give one force per
+  Tested from a saved state, second loading to 171 %: at a third of the speed it is uneven by 7 instead of 13 %, holding still
+  takes it from 13 to 6 %; the mean hardly depends on the speed (91 / 90 N; held 96 N). So about half is the pull speed; the
+  rest may be load that crosses a plane through contacts, which the section sum does not count (not tested). Slower pulls would
+  triple the run time for the same mean, so the speed stays. The rows of single slabs do not give one force per
   strain there (at a local 1.71: 94 +- 16 N): **use the means of force and strain over the free length** for these cases in `features.py`.
   Above ~170 % expect about +-10 %.
 - **Then:** add `axlk` to the straight scenarios of `train.py` (and to the shock cord's set table in `export_model.py`),
