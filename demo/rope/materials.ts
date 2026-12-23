@@ -45,12 +45,12 @@ export interface RopeMaterial {
 // Cuts offered per rope (load-weighted fraction, from the fibre-level cut tests, docs/notes.md
 // "Cut tests at the QS speed": its residual against it)
 export const CUTS: Record<string, { c: number; label: string; ref: number }[]> = {
-  nylon: [{ c: 0.049, label: '1 iplik (21\'de 1)', ref: 1.025 }, { c: 0.15, label: 'bir kolun 3 ipliği', ref: 0.731 },
-    { c: 0.334, label: 'bütün bir kol (3\'te 1)', ref: 0.675 }],
-  polyester: [{ c: 0.022, label: '1 kılıf demeti (8\'de 1)', ref: 0.991 }, { c: 0.044, label: '2 kılıf demeti', ref: 0.977 },
-    { c: 0.125, label: '1 çekirdek ipliği (7\'de 1)', ref: 0.899 }],
-  steel: [{ c: 0.143, label: '1 dış tel', ref: 0.835 }, { c: 0.285, label: '2 komşu dış tel', ref: 0.702 },
-    { c: 0.428, label: '3 komşu dış tel', ref: 0.528 }],
+  nylon: [{ c: 0.049, label: '1 yarn (1 of 21)', ref: 1.025 }, { c: 0.15, label: '3 yarns of one strand', ref: 0.731 },
+    { c: 0.334, label: 'a whole strand (1 of 3)', ref: 0.675 }],
+  polyester: [{ c: 0.022, label: '1 cover bundle (1 of 8)', ref: 0.991 }, { c: 0.044, label: '2 cover bundles', ref: 0.977 },
+    { c: 0.125, label: '1 core yarn (1 of 7)', ref: 0.899 }],
+  steel: [{ c: 0.143, label: '1 outer wire', ref: 0.835 }, { c: 0.285, label: '2 adjacent outer wires', ref: 0.702 },
+    { c: 0.428, label: '3 adjacent outer wires', ref: 0.528 }],
 };
 
 // classic rule for a cut: the uncut share of the fibres carries the load at the same strength
@@ -100,34 +100,34 @@ const steelT = (e: number) => {
 export const MATERIALS: RopeMaterial[] = [
   {
     // 6 mm 3-strand nylon (Marlow 8.3 kN, ~20 % at 50 % of break; sim: 18 % at 50 %, 29 % at break)
-    key: 'nylon', label: '6 mm 3 kollu naylon', diameter: 6e-3, mu: 0.023, mbl: 8340, weibullM: 15,
+    key: 'nylon', label: '6 mm 3-strand nylon', diameter: 6e-3, mu: 0.023, mbl: 8340, weibullM: 15,
     tension: (e) => 8340 * Math.pow(Math.max(e, 0) / 0.29, 1.5),
     // fiber sim, 0.4 -> 20 % MBL: ~9.5 % first range, ~5.6 % residual right after unloading
     setStrain: (em) => 0.55 * em,
     bendEff: BEND_NYLON,
-    cutEff: netShare, cutLabel: 'kesilmeyen lif payı',
+    cutEff: netShare, cutLabel: 'share of uncut fibres',
   },
   {
     // 8 mm polyester 8-plait (Marlow): 8.7 kN, 1.7 % at 10 %, 2.8 % at 20 %, 13 % at break
-    key: 'polyester', label: '8 mm örgü polyester', diameter: 8e-3, mu: 0.040, mbl: 8700, weibullM: 15,
+    key: 'polyester', label: '8 mm braided polyester', diameter: 8e-3, mu: 0.040, mbl: 8700, weibullM: 15,
     tension: (e) => 8700 * Math.pow(Math.max(e, 0) / 0.13, 1.05),
     setStrain: (em) => 0.3 * em,   // assumed (no cyclic data for polyester yet)
     bendEff: BEND_POLYESTER,
-    cutEff: netShare, cutLabel: 'kesilmeyen lif payı',
+    cutEff: netShare, cutLabel: 'share of uncut fibres',
   },
   {
     // 5 mm 1x7 steel guy strand (CSA G12 grade 1500): EA ~3.0 MN, yield ~0.9 MBL, ~22 kN
-    key: 'steel', label: '5 mm çelik halat (1x7)', diameter: 5e-3, mu: 0.130, mbl: 22000, weibullM: 25,
+    key: 'steel', label: '5 mm steel strand (1x7)', diameter: 5e-3, mu: 0.130, mbl: 22000, weibullM: 25,
     tension: steelT,
     // elastic unloading with the initial stiffness: set only after yielding
     setStrain: (em) => Math.max(0, em - steelT(em) / STEEL_EA),
     bendEff: BEND_STEEL,
-    cutEff: netShare, cutLabel: 'kesilmeyen lif payı',
+    cutEff: netShare, cutLabel: 'share of uncut fibres',
   },
   {
     // 8 mm shock cord (Marlow 48-70 N at 100 %, sim 54 N); the braided cover locks up past
     // ~150 % and the cord breaks near 3.2 kN at ~240 % (fiber-level sim, docs/shockcord_check.md)
-    key: 'shockcord', label: '8 mm bungee (şok kordonu)', diameter: 8e-3, mu: 0.048, mbl: 3200, weibullM: 8,
+    key: 'shockcord', label: '8 mm shock cord', diameter: 8e-3, mu: 0.048, mbl: 3200, weibullM: 8,
     tension: (e) => {
       const x = Math.max(e, 0);
       return 54 * x + 3425 * 0.1 * (softplus((x - 1.5) / 0.1) - softplus(-1.5 / 0.1));

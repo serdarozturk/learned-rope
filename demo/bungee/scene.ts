@@ -20,10 +20,12 @@ import { Jump } from './frames';
 import { Splash } from './splash';
 import type { FromWorker, ToWorker } from './worker';
 
-type View = 'film' | 'deck' | 'tele' | 'eyes' | 'selfie';
-const VIEWS: [View, string][] = [['film', 'Takip'], ['deck', 'Köprü'], ['tele', 'Tele'], ['eyes', 'Kask'], ['selfie', 'Selfie']];
+type View = 'film' | 'deck' | 'tele' | 'wide' | 'eyes' | 'selfie';
+const VIEWS: [View, string][] = [['film', 'Follow'], ['deck', 'Bridge'], ['tele', 'Tele'], ['wide', 'Wide'], ['eyes', 'Helmet'], ['selfie', 'Selfie']];
 // the long lens: over the canyon, higher than the bridge, ahead of the leap and to one side
 const TELE = new THREE.Vector3(33, 61, 37);
+// from the bridge down to the jumper, the whole cord in the picture
+const WIDE = new THREE.Vector3(34, 34, 22);
 const KG: [number, number] = [45, 200];
 // Bundles to choose from. What one cord carries in this leap was measured (tools/bungee_scene.ts):
 // every bundle held up to HOLDS kg per cord and broke from BREAKS kg on.
@@ -72,25 +74,25 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   scene.add(splash.group);
 
   ui.innerHTML = `
-    <span class="dim">Kamera</span><select id="bv"></select>
-    <div class="slide"><div><span class="dim">Atlayan</span><b id="bkv"></b></div><input id="bk" type="range" min="${KG[0]}" max="${KG[1]}" value="75" aria-label="Atlayanın ağırlığı"></div>
-    <span class="dim">Kordon demeti</span><select id="bb" style="width:100%;margin:4px 0 6px" aria-label="Kordon demeti"></select>
+    <span class="dim">Camera</span><select id="bv"></select>
+    <div class="slide"><div><span class="dim">Jumper</span><b id="bkv"></b></div><input id="bk" type="range" min="${KG[0]}" max="${KG[1]}" value="75" aria-label="The jumper's weight"></div>
+    <span class="dim">Bundle of cords</span><select id="bb" style="width:100%;margin:4px 0 6px" aria-label="Bundle of cords"></select>
     <div id="bw" style="line-height:1.35"></div>
-    <div class="act"><button id="bj" class="go" type="button">Atla</button></div>
+    <div class="act"><button id="bj" class="go" type="button">Jump</button><button id="bh" type="button" title="the end of the jump: the bounces have died out and the jumper hangs still">Hang still</button></div>
     <div id="bst"></div>
     <canvas id="bc" width="640" height="300" style="margin-top:10px"></canvas>
-    <details><summary>Görünüm</summary><div class="sw-list">
-      <label title="zamanı dörtte bir hızda oynatır; fizik adımı da aynı oranda incelir"><input id="bs" type="checkbox"> Ağır çekim ×4</label>
-      <label title="sağ üstte kordonun kopmaya en yakın noktası"><input id="bz" type="checkbox" checked> Yakın çekim</label>
-      <label title="kopma anında zaman 16 kat yavaşlar; fizik adımı da orada incelir"><input id="bx" type="checkbox" checked> Kopmada ağır çekim</label></div></details>
-    <details><summary>Nasıl hesaplanıyor?</summary><p id="bn"></p></details>`;
+    <details><summary>View</summary><div class="sw-list">
+      <label title="plays at a quarter of the speed"><input id="bs" type="checkbox"> Slow motion ×4</label>
+      <label title="at the top right: the cord's point nearest to breaking"><input id="bz" type="checkbox" checked> Close-up</label>
+      <label title="time runs 16 times slower round a break, with finer steps of the physics"><input id="bx" type="checkbox" checked> Slow motion at a break</label></div></details>
+    <details><summary>How is it computed?</summary><p id="bn"></p></details>`;
   const $ = <T extends HTMLElement>(id: string) => ui.querySelector<T>('#' + id)!;
   const viewSel = $<HTMLSelectElement>('bv'), kgIn = $<HTMLInputElement>('bk'), slowIn = $<HTMLInputElement>('bs'), closeIn = $<HTMLInputElement>('bz'), breakIn = $<HTMLInputElement>('bx'), bunSel = $<HTMLSelectElement>('bb');
   bunSel.add(new Option('', 'auto'));
   bunSel.add(new Option('', 'break'));
-  for (const n of BUNDLES) bunSel.add(new Option(`${n} kordon`, String(n)));
+  for (const n of BUNDLES) bunSel.add(new Option(`${n} cords`, String(n)));
   for (const [k, l] of VIEWS) viewSel.add(new Option(l, k));
-  chips(viewSel, 'Kamera');
+  chips(viewSel, 'Camera', 'wrap');
   const plot = $<HTMLCanvasElement>('bc').getContext('2d')!;
 
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -99,7 +101,8 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   worker.onmessage = (ev: MessageEvent<FromWorker>) => {
     const m = ev.data;
     if (m.type === 'failed') failed = true;
-    else if (m.type === 'frames' && m.id === jump.id) { jump.add(m.first, m.count, m.data); substeps = m.substeps; cost += ((m.ms / m.count) - cost) * (cost ? 0.1 : 1); }
+    const j = m.type === 'frames' ? (m.id === jump.id ? jump : m.id === rest?.id ? rest : null) : null;
+    if (j && m.type === 'frames') { j.add(m.first, m.count, m.data); substeps = m.substeps; cost += ((m.ms / m.count) - cost) * (cost ? 0.1 : 1); }
   };
   worker.onerror = () => { failed = true; };
   let substeps = 0, cost = 0;      // the worker's: solver steps per frame, ms per frame (running mean)
@@ -111,12 +114,27 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   let force = 0, moved = 0, slowBy = 1, cut = true;       // cut: the camera jumps to its view in the next frame
 
   const chosen = (w: number) => (bunSel.value === 'auto' ? cordsFor(w) : bunSel.value === 'break' ? cordsToBreak(w) : Number(bunSel.value));
+  // the jumper hanging still: made in the background while the old jump goes on, then shown in its place
+  let rest: Jump | null = null, resting = false, lastId = 0;
+  function hangStill() {
+    rest = new Jump(++lastId, BUNGEE.nodes);
+    send({ type: 'jump', id: rest.id, kg, cords, seed: seed++, stick, rest: true });
+    describe();
+  }
+  function showRest() {
+    jump = rest!; rest = null; resting = true; sent = 0;
+    viewSel.value = 'wide'; viewSel.onchange!(new Event('change')); syncChips();
+    describe();
+    begin();
+  }
   function restart() {
+    rest = null; resting = false;
     kg = Number(kgIn.value); cords = chosen(kg);
-    jump = new Jump(jump.id + 1, BUNGEE.nodes);
+    jump = new Jump(++lastId, BUNGEE.nodes);
     stick = viewSel.value === 'selfie';
     jumper.holdStick(stick, stick);
-    send({ type: 'jump', id: jump.id, kg, cords, seed: seed++, stick });
+    send({ type: 'jump', id: jump.id, kg, cords, seed: seed++, stick, rest: false });
+    describe();
     begun = false; sent = 0;
     visR = bundleRadius(cords);
     cord.setLook(LOOKS.bundle, 1);
@@ -148,7 +166,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   /** Shows the jump `s` seconds further on. */
   function play(s: number) {
     const at = jump.at, h = jump.advance(s);
-    perf.steps += (jump.at - at) * substeps; perf.where = 'işlemci'; perf.ms += cost; perf.timed++;
+    perf.steps += (jump.at - at) * substeps; perf.where = 'CPU'; perf.ms += cost; perf.timed++;
     moved = h;
     if (jump.at - sent > 20) { sent = jump.at; send({ type: 'played', id: jump.id, frame: Math.floor(sent) }); }
     if (h <= 0) return;
@@ -167,16 +185,18 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   /** What the chosen weight and bundle will do, before the jump. */
   function describe() {
     const w = Number(kgIn.value), n = chosen(w);
-    const fate = (c: number) => (w / c <= HOLDS ? 'tutar' : w / c >= BREAKS ? 'KOPAR' : 'sınırda');
+    const fate = (c: number) => (w / c <= HOLDS ? 'holds' : w / c >= BREAKS ? 'BREAKS' : 'borderline');
     $('bkv').textContent = `${w} kg`;
     for (const o of Array.from(bunSel.options)) {
-      o.textContent = o.value === 'auto' ? `güvenli: ${cordsFor(w)} kordon` : o.value === 'break' ? `kopacak kadar ince: ${cordsToBreak(w)} kordon` : `${o.value} kordon: ${fate(Number(o.value))}`;
+      o.textContent = o.value === 'auto' ? `safe: ${cordsFor(w)} cords` : o.value === 'break' ? `thin enough to break: ${cordsToBreak(w)} cords` : `${o.value} cords: ${fate(Number(o.value))}`;
     }
     const f = fate(n), most = Math.floor(HOLDS * n / 5) * 5;
-    $('bw').innerHTML = `<span class="${f === 'tutar' ? (w / n > 1.6 ? 'warn' : 'dim') : 'bad'}">` + (f === 'KOPAR'
-      ? `${n} kordon en çok ${most} kg'lık birini tutar: ${w} kg'da <b>kopar</b>.`
-      : f === 'sınırda' ? `${n} kordon için ${w} kg tam <b>sınırda</b>: kopabilir de tutabilir de.`
-      : `${n} kordon bu atlayışta yaklaşık ${most} kg'a kadar <b>tutar</b>, ${w} kg'da kopmaz.`) + '</span>';
+    $('bw').innerHTML = `<span class="${f === 'holds' ? (w / n > 1.6 ? 'warn' : 'dim') : 'bad'}">` + (f === 'BREAKS'
+      ? `${n} cords hold a jumper of up to ${most} kg: at ${w} kg they <b>break</b>.`
+      : f === 'borderline' ? `${w} kg is <b>borderline</b> for ${n} cords: they may break or hold.`
+      : `${n} cords <b>hold</b> up to about ${most} kg in this jump, so ${w} kg is fine.`) + '</span>';
+    const hb = $<HTMLButtonElement>('bh');
+    hb.disabled = f === 'BREAKS' || rest !== null; hb.textContent = rest ? 'Settling…' : 'Hang still';
   }
 
   // --- cameras
@@ -219,6 +239,15 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
       follow(focus, lastLook, look, dt, 0.10);
       camera.lookAt(focus);
       fov = (2 * Math.atan((2.0 + 1.7 * s) / TELE.distanceTo(focus)) * 180) / Math.PI;
+    } else if (view === 'wide') {
+      // the whole way from the bridge to the jumper, never closer than 14 m of it
+      camera.position.copy(WIDE);
+      const lo = Math.min(jumper.com.y - 2.5, 38), hi = 52;
+      look.set(1.5, (lo + hi) / 2, 0); look.x += 0.35 * (jumper.com.x - 1.5);
+      follow(focus, lastLook, look, dt, 0.25);
+      camera.lookAt(focus);
+      const half = (hi - focus.y) * 1.08;
+      fov = (2 * Math.atan(half / WIDE.distanceTo(focus)) * 180) / Math.PI;
     } else if (view === 'selfie') {
       // on the stick in the jumper's hand: the body stays upright in the picture, the world turns
       fov = 74;
@@ -254,7 +283,8 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   kgIn.oninput = () => { describe(); jumper.setWeight(Number(kgIn.value)); };
   bunSel.onchange = () => { describe(); restart(); };
   kgIn.onchange = () => restart();
-  $<HTMLButtonElement>('bj').onclick = () => restart();
+  $<HTMLButtonElement>('bj').onclick = () => { if (resting && viewSel.value === 'wide') { viewSel.value = 'film'; syncChips(); } restart(); };
+  $<HTMLButtonElement>('bh').onclick = () => hangStill();
 
   // --- panel
   function strip(y0: number, h: number, k: number, lo: number, hi: number, color: string, label: string, now: string, ref?: number) {
@@ -280,16 +310,17 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     let L = 0;
     for (let k = 0, x = jump.x; k < jump.n - 1; k++) L += Math.hypot(x[3 * k + 3] - x[3 * k], x[3 * k + 4] - x[3 * k + 1], x[3 * k + 5] - x[3 * k + 2]);
     const eps = L / BUNGEE.length - 1, taut = force > 0.02 * kg * G, emax = jump.emax, broke = jump.brokeAt >= 0;
-    const state = jump.wet >= 0 ? 'Suda' : broke ? 'Kordon koptu' : t < 0 ? `${num(-t)} s sonra atlıyor` : t < BUNGEE.push ? 'Atlıyor' : tFree === 0 ? 'Serbest düşüş' : force > kg * G ? 'Kordon yavaşlatıyor' : vel.y > 0.3 ? 'Yukarı fırlıyor' : 'Sekiyor';
+    const state = jump.wet >= 0 ? 'In the water' : broke ? 'Cord broke' : t < 0 ? `Leaps in ${num(-t)} s` : t < BUNGEE.push ? 'Leaping' : tFree === 0 ? 'Free fall' : vel.length() < 0.35 && Math.abs(force / (kg * G) - 1) < 0.08 ? 'Hanging' : force > kg * G ? 'Cord slows the fall' : vel.y > 0.3 ? 'Flung upwards' : 'Bouncing';
     $('bst').innerHTML = `<div class="big"><b>${num(force / 1e3, 2)}</b><span>kN</span><span class="r${broke ? ' bad' : ''}">${state}</span></div>` + loadBar(broke ? 0 : jump.ratio) +
-      kv([['hız', `${num(vel.length() * 3.6, 0)} km/sa <span class="dim">en çok ${num(vMax * 3.6, 0)}</span>`],
-        ['kordonun uzaması', `${taut ? `%${num(100 * eps, 0)}` : 'gevşek'} <span class="dim">en çok %${num(100 * emax, 0)}</span>`],
-        ['en büyük çekme', `${num(peakF / 1e3, 2)} kN <span class="dim">${num(peakF / (kg * G))} g</span>`],
-        ['başın sudan yüksekliği', `${num(jumper.head.y, 1)} m` + (Number.isFinite(low) ? ` <span class="dim">en az ${num(low, 1)}</span>` : '')]]) +
-      (mat.trainedStrain && emax > mat.trainedStrain + 0.03 ? '<p class="say warn">Uzama modelin eğitim aralığını (%142) geçti: buradan kopmaya kadar eğri elle eklendi.</p>' : '');
+      kv([['speed', `${num(vel.length() * 3.6, 0)} km/h` + (resting ? '' : ` <span class="dim">top ${num(vMax * 3.6, 0)}</span>`)],
+        ['cord stretch', `${taut ? `${num(100 * eps, 0)}%` : 'slack'} <span class="dim">most ${num(100 * emax, 0)}%</span>`],
+        ['cord length', `${num(taut ? L : BUNGEE.length, 1)} m <span class="dim">${BUNGEE.length} m at rest</span>`],
+        ...(resting ? [] : [['largest pull', `${num(peakF / 1e3, 2)} kN <span class="dim">${num(peakF / (kg * G))} g</span>`] as [string, string]]),
+        ['head above the water', `${num(jumper.head.y, 1)} m` + (Number.isFinite(low) && !resting ? ` <span class="dim">least ${num(low, 1)}</span>` : '')]]) +
+      (mat.trainedStrain && emax > mat.trainedStrain + 0.03 ? '<p class="say warn">The stretch has passed the range the model was trained on (142%): from there to the break the curve was added by hand.</p>' : '');
     plot.clearRect(0, 0, plot.canvas.width, plot.canvas.height);
-    strip(32, 108, 1, 0, 53, '#8fd0e8', 'yükseklik (0–40 s)', `${num(jumper.head.y, 0)} m`);
-    strip(180, 108, 2, 0, peakF > 4.5 * kg * G ? 14 : 4.5, '#f5d328', 'kordonun yükü / ağırlık', `${num(force / (kg * G), 1)} g`, 1);
+    strip(32, 108, 1, 0, 53, '#8fd0e8', 'height (0–40 s)', `${num(jumper.head.y, 0)} m`);
+    strip(180, 108, 2, 0, peakF > 4.5 * kg * G ? 14 : 4.5, '#f5d328', 'cord load / weight', `${num(force / (kg * G), 1)} g`, 1);
   }
 
   function draw() {
@@ -314,18 +345,18 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     closeup.show(active && closeIn.checked && (broke ? jump.wet < 0 || t < jump.wet + 0.6 : jump.ratio > (closeup.on ? 0.04 : 0.1)));
     if (!closeup.on) return;
     const k = broke ? jump.brokeAt : jump.breakK >= 0 ? jump.breakK : jump.weak;
-    closeup.aim(String(jump.id), jump, k, broke ? 0.75 * visR : visR * thin(k), camera.position, jump.ratio, broke, `${cords} kordonluk demet`, slowBy * (slowIn.checked ? 4 : 1), dt);
+    closeup.aim(String(jump.id), jump, k, broke ? 0.75 * visR : visR * thin(k), camera.position, jump.ratio, broke, `bundle of ${cords} cords`, slowBy * (slowIn.checked ? 4 : 1), dt);
     closeup.render(renderer, scene);
   }
 
-  $('bn').innerHTML = `Kordon: yan yana 8 mm kordonlar, boyu ${BUNGEE.length} m. Paralel kordonlar yükü eşit paylaşır; biri, ağırlığın kendi payıyla ` +
-    'öğrenilmiş modelle hesaplanır, kuvvet kordon sayısıyla çarpılır. Kordonun tekrarlı döngü kaybı lif simülasyonundan, hava direnci tahmindir. ' +
-    '%142 uzamanın üstü ve kopma öğrenilmedi: lif simülasyonunun eğrisi, sonra üreticinin kopma yükü (1,11 kN). ' +
-    'Vücut 14 eklemli parça olarak hesaplanır; kasların gücü ve ne yapmak istediği tahmindir. Bu bir gösterimdir, güvenlik hesabı değildir.';
+  $('bn').innerHTML = `The bundle: 8 mm shock cords side by side, ${BUNGEE.length} m long. Parallel cords share the load evenly; one is computed with its share of the weight ` +
+    'and the learned model, and the force is multiplied by their number. The loss on later bounces comes from the fibre simulation, air drag is an estimate. ' +
+    'Stretch beyond 142% and the break are not learned: they follow the curve of the fibre simulation, then the maker\'s break load (1.11 kN). ' +
+    'The body is 14 jointed parts; how strong the muscles are and what they try to do is an estimate. "Hang still" runs the jump unseen and brakes the bounces, which would take about a minute to die out. This is a demonstration, not a safety calculation.';
   describe();
   restart();
   while (!jump.ready && !failed) await new Promise((r) => setTimeout(r, 20));
-  if (failed) throw new Error('fizik iş parçacığı başlamadı');
+  if (failed) throw new Error('the physics worker did not start');
   begin();
 
   // shaders compiled before the scene is shown, not in its first frames
@@ -366,6 +397,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     },
     render(dt: number) {
       if (!begun && jump.ready) begin();
+      if (rest?.ready) showRest();
       moved = 0;
       // slower towards the break and back again after it
       const near = breakIn.checked ? ease((t - (jump.breakT - BEFORE - 0.05)) / 0.05) * (1 - ease((t - (jump.breakT + AFTER)) / 0.08)) : 0;

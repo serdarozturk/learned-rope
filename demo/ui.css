@@ -47,6 +47,7 @@ button, select, input { font: inherit; color: inherit; }
 /* a choice shown in full */
 .chips { display: flex; gap: 2px; background: #00000038; border-radius: 5px; padding: 2px; margin-bottom: 10px; }
 .chips.wrap { flex-wrap: wrap; }
+#panel .chips.wrap button { flex: 1 1 30%; }
 #panel .chips button { flex: 1 1 auto; border: 0; background: none; color: var(--dim); padding: 6px 8px; border-radius: 4px; line-height: 1.15; }
 #panel .chips button:hover { color: var(--ink); }
 #panel .chips button[aria-pressed=true] { background: var(--label); color: var(--label-ink); font-weight: 600; }

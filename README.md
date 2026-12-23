@@ -11,14 +11,12 @@ fibre.
 ## The demo
 
 - **Bungee jump** (the page it opens with): a jointed body leaps 50 m above a river on a bundle of shock
-  cords. Choose the jumper's weight, the number of cords and the camera. Too few cords break, with a
-  close-up of the weakest spot in slow motion.
+  cords. Choose the jumper's weight, the number of cords and the camera, or skip to the end, where the
+  jumper hangs still. Too few cords break, with a close-up of the weakest spot in slow motion.
 - **Rope laboratory**: ten test scenes in a workshop. Weights caught by four ropes, towing with a slack
   rope, cut ropes, ropes over a bar, round a bollard and between posts, a free rope on the floor, and the
   learned law next to a classic one. In most scenes the rope can be grabbed, pulled and thrown.
 - **Fibre simulation**: recorded pulls to breaking, the kind of data the model learned from.
-
-The interface is in Turkish.
 
 ![Four ropes after catching the same falling weight: nylon holds, polyester and steel broke, the shock cord let it down to the floor](docs/media/drop.jpg)
 

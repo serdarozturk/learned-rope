@@ -12,8 +12,8 @@ export const hashKey = () => {
 };
 
 export function navigation(hud: HTMLElement): Nav {
-  hud.innerHTML = `<span class="mark">learned-rope</span><nav aria-label="Bölümler">
-    <a href="#bungee">Bungee atlayışı</a><a href="#compare" title="ip modelinin tek tek sınandığı sahneler ve lif seviyesi simülasyon">İp laboratuvarı</a></nav><span class="be"></span><span class="fps"></span>`;
+  hud.innerHTML = `<span class="mark">learned-rope</span><nav aria-label="Sections">
+    <a href="#bungee">Bungee jump</a><a href="#compare" title="test scenes for the rope model, and the fibre-level simulation">Rope laboratory</a></nav><span class="be"></span><span class="fps"></span>`;
   const [jump, lab] = Array.from(hud.querySelectorAll('a'));
   const menu = sceneMenu([...LABELS.filter((l) => l.key !== 'bungee'), FIBRE], (key) => { location.hash = key; });
   return {

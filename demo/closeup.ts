@@ -99,9 +99,9 @@ export class Closeup {
     const q = Math.min(load, 1);
     this.bar.style.width = `${100 * (broke ? 1 : q)}%`;
     this.bar.style.background = broke ? '#e2412c' : loadColor(q);
-    this.text.innerHTML = broke ? `<b class="bad">Koptu</b> · ${name}` : `En zorlanan nokta · ${name}<br>yük / dayanım <b>%${num(100 * q, 0)}</b>`;
+    this.text.innerHTML = broke ? `<b class="bad">Broke</b> · ${name}` : `Most loaded point · ${name}<br>load / strength <b>${num(100 * q, 0)}%</b>`;
     this.slow.style.display = slow > 1.5 ? 'block' : 'none';
-    this.slow.textContent = `Ağır çekim ×${num(slow, 0)}`;
+    this.slow.textContent = `Slow motion ×${num(slow, 0)}`;
   }
 
   render(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {

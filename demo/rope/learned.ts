@@ -12,10 +12,10 @@ let calls = 0, firstBuilds = 0, unloadBuilds = 0, directCalls = 0;
 
 // known gaps of the model (docs/notes.md, "All four ropes" and the open items)
 const CAVEATS: Record<string, string> = {
-  rope3: 'zincir önizlemesi: uzama ve eğilme sertliği modelden (eğilme gerilimsiz durumdan), çubukta bükülme kaybı lif simülasyonu tablosundan; hız etkisi literatürden, ölçüm aralığının dışında tahmini',
-  braid: 'zincir önizlemesi: uzama ve eğilme sertliği modelden (eğilme gerilimsiz durumdan), çubukta bükülme kaybı lif simülasyonu tablosundan; pimde ve kesikte model hatası %4-6',
-  steel: 'zincir önizlemesi: uzama ve eğilme sertliği modelden (eğilme gerilimsiz durumdan), çubukta bükülme kaybı lif simülasyonu tablosundan',
-  elastic: 'zincir önizlemesi: uzama modelden, eğilme sertliği doğrudan lif simülasyonundan (model az veriyle tutturamadı), çubukta bükülme kaybı yok (veri yok); %140 uzamanın üstü bilinen boşluk (kılıf kilitlenmesi)',
+  rope3: 'stretch and bending stiffness come from the model (bending as in the unloaded rope), the strength lost over a bar from a table of the fibre simulation; the extra force of a first fast loading is fitted to published drop tests',
+  braid: 'stretch and bending stiffness come from the model (bending as in the unloaded rope), the strength lost over a bar from a table of the fibre simulation; over a pin and at a cut the model is 4-6 % off',
+  steel: 'stretch and bending stiffness come from the model (bending as in the unloaded rope), the strength lost over a bar from a table of the fibre simulation',
+  elastic: 'stretch comes from the model, bending stiffness straight from the fibre simulation (too little data to learn it); no strength loss over a bar (no data); beyond 140 % stretch, where the cover locks, the model is not trained',
 };
 
 // demo material key -> rope in the model
@@ -196,7 +196,7 @@ function learned(base: RopeMaterial, net: RopeNet): RopeMaterial {
     ...base,
     warm,
     key: base.key + '_learned',
-    label: base.label + ' · öğrenilmiş',
+    label: base.label + ' · learned',
     diameter: d,
     mbl,   // the model's forces are relative to the simulated break load
     tension: (e) => force(e, Math.max(e, 0), 0, 1),
@@ -211,7 +211,7 @@ function learned(base: RopeMaterial, net: RopeNet): RopeMaterial {
     bendM: base.key === 'shockcord' ? linearBend(CORD_EI, d) : bendTable(net),
     // the shock cord has no cut data (its cut cases were not generated)
     cutEff: base.key === 'shockcord' ? undefined : cutTable(net),
-    cutLabel: 'öğrenilmiş model',
+    cutLabel: 'learned model',
   };
 }
 

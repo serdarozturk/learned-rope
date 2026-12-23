@@ -24,7 +24,7 @@ const lost = renderer.onDeviceLost.bind(renderer);
 renderer.onDeviceLost = (info) => {
   lost(info);
   const p = document.createElement('p');
-  p.id = 'lost'; p.setAttribute('role', 'alert'); p.textContent = 'Ekran kartının bağlantısı kesildi. Devam etmek için sayfayı yenile.';
+  p.id = 'lost'; p.setAttribute('role', 'alert'); p.textContent = 'The connection to the graphics card was lost. Reload the page to go on.';
   document.body.append(p);
 };
 const fibres = hashKey() === FIBRE.key;

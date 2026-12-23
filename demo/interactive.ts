@@ -35,7 +35,7 @@ const DROPS = (s: Scenario) => s === 'drop' || s === 'classic';
 const CLASSIC_DX = 0.9;
 // drop scene: 1 m ropes, the weight held `fall` above the taut point for DROP_HOLD s, then let go
 const DROP_LENGTH = 1.0;
-const DROP_FALLS: [number, string][] = [[0.5, '0,5 m'], [0.25, '0,25 m'], [1.0, '1 m']];
+const DROP_FALLS: [number, string][] = [[0.5, '0.5 m'], [0.25, '0.25 m'], [1.0, '1 m']];
 const DROP_HOLD = 0.8;   // s
 // The drop runs in slow motion: the catch lasts milliseconds, and at the preview's 1/60 s frame
 // (24 substeps, 0.7 ms) the peak is off (CPU chain, 81 kg, 0.5 m on 1 m: polyester 6.3 kN
@@ -53,7 +53,7 @@ const DROP_N = 41;
 const COMPARE_N = 61;
 // the compare scene, left to right
 const COMPARE: [string, string][] = [
-  ['nylon_learned', 'naylon'], ['polyester_learned', 'polyester'], ['steel_learned', 'çelik'], ['shockcord_learned', 'kordon'],
+  ['nylon_learned', 'nylon'], ['polyester_learned', 'polyester'], ['steel_learned', 'steel'], ['shockcord_learned', 'shock cord'],
 ];
 // m between the ropes: the blocks keep out of each other, and the heaviest (2500 kg) is 0.68 m
 // wide; closer, they grew into each other as the weight rose and were pushed apart in one step
@@ -97,7 +97,7 @@ const TOW_SPEEDS: [number, string][] = [[2, '2 m/s'], [1, '1 m/s'], [3, '3 m/s']
 // the camera follows the middle between the vehicle and the blocks (TOW_MID0 at the start) and
 // looks left of it, so the scene is clear of the panel on the left of the screen
 const TOW_MID0 = TOW_X0 - TOW_LENGTH / 2, TOW_VIEW_X = TOW_MID0 - 1.3;
-const TOW_ROPES = [['nylon_learned', 'naylon'], ['polyester_learned', 'polyester'], ['steel_learned', 'çelik']] as const;
+const TOW_ROPES = [['nylon_learned', 'nylon'], ['polyester_learned', 'polyester'], ['steel_learned', 'steel']] as const;
 
 // Slow motion round a break. The simulation itself runs in finer steps then (it is not a replay), so
 // the ends' recoil, over in some 20 ms, is there to be seen. It starts when a rope comes near its
@@ -141,7 +141,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   sun.position.set(...SUN_AT);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -3.5, right: 3.5, top: 4.5, bottom: -2.5, near: 1, far: 16 });
+  Object.assign(sun.shadow.camera, { left: -3.5, right: 3.5, top: 5.2, bottom: -2.5, near: 1, far: 16 });
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.01;
   scene.add(sun);
   // a plain floor until the workshop is loaded
@@ -157,10 +157,15 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   // that snaps a steel rope: a stiff rope arresting a falling mass sees many times its weight).
   // bar diameters to pick: thin ones (a carabiner) are thinner than a segment; the chain wraps
   // those segments round the bar (Chain.wrapSide)
-  const BAR_DIAMETERS: [number, string][] = [[0.06, '6 cm'], [0.02, '2 cm'], [0.01, '1 cm (karabina)']];
-  const BAR = { x: 0, y: 2.4, r: 0.03, z0: -0.6, z1: 0.6, mu: 0.25 };
-  const ANCHOR = [-0.8, 2.0];
+  const BAR_DIAMETERS: [number, string][] = [[0.06, '6 cm'], [0.02, '2 cm'], [0.01, '1 cm (carabiner)']];
+  // bar heights to pick: a heavy weight stretches the rope down to the floor under a low bar
+  const BAR_HEIGHTS: [number, string][] = [[2.4, '2.4 m'], [3.2, '3.2 m'], [4.0, '4 m']];
+  const BAR_MODEL_Y = 2.4;                       // the workshop's trestles as modelled
+  const BAR = { x: 0, y: 3.2, r: 0.03, z0: -0.6, z1: 0.6, mu: 0.25 };
+  const ANCHOR = [-0.8, BAR.y - 0.4];            // the tie post goes up with the bar
   const BAR_LENGTH = 2.6;
+  // the shock cord more than doubles its length: shorter pieces of it keep the weight off the floor
+  const CORD_LENGTH: Partial<Record<Scenario, number>> = { hang: 1.2, bar: 1.6 };
   const POST_X = 0.9;     // span scenario: the posts
   // the bar itself is drawn here, as its diameter changes; everything else comes with the workshop
   const bar = new THREE.Mesh(new THREE.CylinderGeometry(BAR.r, BAR.r, 1.5, 40), new THREE.MeshStandardMaterial({ color: 0xb9babb, metalness: 1, roughness: 0.28 }));
@@ -184,14 +189,14 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   let shop: Workshop | null = null, shopLoading = false;
   let stand: Stand = null, tiedAt: number[] = [];
   function needShop() {
-    shop?.show(stand, tiedAt); shop?.tug(towX);
+    shop?.show(stand, tiedAt); shop?.tug(towX); shop?.raiseBar(BAR.y - BAR_MODEL_Y);
     if (shop || shopLoading) return;
     shopLoading = true;
     loadWorkshop(renderer, scene, { beamY: BEAM_Y, postX: POST_X, anchor: ANCHOR, stake: POLE_STAKE }).then((w) => {
       shop = w;
       scene.remove(floor);
       for (const q of pool) { q.weight.clear(); q.weight.add(w.weight.clone(), massPlates.plates()); }
-      w.show(stand, tiedAt); w.tug(towX);
+      w.show(stand, tiedAt); w.tug(towX); w.raiseBar(BAR.y - BAR_MODEL_Y);
     }).catch((e) => { console.error('workshop', e); });      // the ropes work without it
   }
   const grabMark = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12),
@@ -200,23 +205,24 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   scene.add(grabMark);
 
   ui.innerHTML = `
-    <h1 id="ttl"></h1><button class="fold" type="button" title="paneli kapat / aç" aria-label="paneli kapat / aç">–</button><p class="lead" id="lead"></p>
+    <h1 id="ttl"></h1><button class="fold" type="button" title="close / open the panel" aria-label="close / open the panel">–</button><p class="lead" id="lead"></p>
     <select id="scn" class="src"></select><select id="mat"></select>
-    <div class="opt"><span class="dim">Çubuk çapı</span><select id="barD"></select></div>
-    <div class="opt"><span class="dim">Düşüş yüksekliği</span><select id="fall"></select></div>
-    <div class="opt"><span class="dim">Kesik</span><select id="cutSel" style="width:100%;margin:4px 0 10px"></select></div>
-    <div class="opt"><span class="dim">Araç hızı</span><select id="speed"></select></div>
+    <div class="opt"><span class="dim">Bar diameter</span><select id="barD"></select></div>
+    <div class="opt"><span class="dim">Bar height</span><select id="barH"></select></div>
+    <div class="opt"><span class="dim">Fall height</span><select id="fall"></select></div>
+    <div class="opt"><span class="dim">Cut</span><select id="cutSel" style="width:100%;margin:4px 0 10px"></select></div>
+    <div class="opt"><span class="dim">Speed of the tug</span><select id="speed"></select></div>
     <div id="bungeeUi" style="display:none"></div><div id="std">
-    <div class="slide" id="kgRow"><div><span class="dim" id="kgl">Ağırlık</span><b id="kgv"></b></div><input id="kg" type="range" min="0" max="100" value="30" aria-label="Ağırlık"></div>
-    <div class="act"><button id="redrop" class="go" type="button" title="ağırlığı aynı yere kaldırıp yeniden bırak; ip yükleme geçmişini korur">Tekrar bırak</button><button id="reset" type="button">Baştan başlat</button></div>
+    <div class="slide" id="kgRow"><div><span class="dim" id="kgl">Weight</span><b id="kgv"></b></div><input id="kg" type="range" min="0" max="100" step="0.5" value="30" aria-label="Weight"><small id="kgm" class="dim"></small></div>
+    <div class="act"><button id="redrop" class="go" type="button" title="lift the weight to the same place and drop it again; the rope keeps its loading history">Drop again</button><button id="reset" type="button">Start over</button></div>
     <div id="stats"></div>
-    <details><summary>Görünüm ve hesap</summary><div class="sw-list">
-      <label title="ipi gerilim / yerel dayanım oranına göre renklendir"><input id="heat" type="checkbox"> Gerilimi renkle göster</label>
-      <div class="legend" id="legend" style="display:none"><span>boşta</span><span class="bar"></span><span>kopma</span></div>
-      <label title="sağ üstte kopmaya en yakın nokta"><input id="close" type="checkbox" checked> Yakın çekim</label>
-      <label title="kopma yaklaşınca ve kopunca zaman yavaşlar, fizik adımı incelir"><input id="slowmo" type="checkbox" checked> Kopmada ağır çekim</label>
-      <label id="gpuRow" title="öğrenilmiş malzemeler ekran kartında"><input id="gpu" type="checkbox" checked> Ekran kartında hesapla</label></div></details>
-    <details><summary>Nasıl hesaplanıyor?</summary><p id="note"></p></details></div>`;
+    <details><summary>View and computing</summary><div class="sw-list">
+      <label title="colour the rope by tension over local strength"><input id="heat" type="checkbox"> Show tension in colour</label>
+      <div class="legend" id="legend" style="display:none"><span>no load</span><span class="bar"></span><span>break</span></div>
+      <label title="at the top right: the point nearest to breaking"><input id="close" type="checkbox" checked> Close-up</label>
+      <label title="time slows down near and at a break, with finer steps of the physics"><input id="slowmo" type="checkbox" checked> Slow motion at a break</label>
+      <label id="gpuRow" title="learned materials on the graphics card"><input id="gpu" type="checkbox" checked> Compute on the GPU</label></div></details>
+    <details><summary>How is it computed?</summary><p id="note"></p></details></div>`;
   const matSel = ui.querySelector<HTMLSelectElement>('#mat')!;
   const scnSel = ui.querySelector<HTMLSelectElement>('#scn')!;
   const kgIn = ui.querySelector<HTMLInputElement>('#kg')!;
@@ -231,6 +237,9 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   for (const l of LABELS) scnSel.add(new Option(l.name, l.key));
   const barSel = ui.querySelector<HTMLSelectElement>('#barD')!;
   for (const [d, l] of BAR_DIAMETERS) barSel.add(new Option(l, String(d)));
+  const barHSel = ui.querySelector<HTMLSelectElement>('#barH')!;
+  for (const [d, l] of BAR_HEIGHTS) barHSel.add(new Option(l, String(d)));
+  barHSel.value = String(BAR.y);
   const fallSel = ui.querySelector<HTMLSelectElement>('#fall')!;
   for (const [d, l] of DROP_FALLS) fallSel.add(new Option(l, String(d)));
   const redropBtn = ui.querySelector<HTMLButtonElement>('#redrop')!;
@@ -291,8 +300,36 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     legend.style.display = heatIn.checked ? '' : 'none';
   };
 
-  // weight slider: quadratic 0 .. 2500 kg
-  const sliderKg = () => Math.round(2500 * (Number(kgIn.value) / 100) ** 2);
+  // Weight slider: quadratic, from 0 to a little past what breaks the picked rope. The learned shock cord
+  // ends at its trained stretch (140 %, reached by some 5 kg set down on it); beyond it gives way without end.
+  const isCord = () => matSel.value.startsWith('shockcord');
+  function weightRange(): number {
+    if (scenario === 'drop') return 300;
+    if (scenario === 'tow' || scenario === 'compare') return 2500;
+    if (isCord()) return scenario === 'classic' ? 3 : 5;
+    if (scenario === 'classic') return 300;
+    return Math.ceil(1.15 * ALL.find((m) => m.key === matSel.value)!.mbl / G / 100) * 100;
+  }
+  let kgMax = 2500, kgKind = '';
+  const sliderKg = () => { const v = kgMax * (Number(kgIn.value) / 100) ** 2; return kgMax < 20 ? Math.round(10 * v) / 10 : Math.round(v); };
+  const setKg = (kg: number) => { kgIn.value = String(100 * Math.sqrt(kg / kgMax)); };
+  /** The slider's range for the scene and rope. Another rope keeps the slider's place, so the load stays
+   *  the same share of what the rope carries; another kind of scene starts at its own weight. */
+  function setWeightRange() {
+    kgMax = weightRange();
+    const kind = scenario === 'classic' && isCord() ? 'cord drop' : DROPS(scenario) ? 'drop' : scenario === 'tow' || scenario === 'compare' ? scenario : 'one';
+    if (kind !== kgKind) {
+      kgKind = kind;
+      if (kind === 'drop') setKg(81);            // a person
+      else if (kind === 'cord drop') setKg(1);
+      else if (kind === 'tow') setKg(306);
+      else kgIn.value = '30';
+    }
+    const mat = ALL.find((m) => m.key === matSel.value)!, kg = Math.round(mat.mbl / G / 10) * 10;
+    ui.querySelector('#kgm')!.textContent = scenario === 'cut' ? '' : kind !== 'one' ? `up to ${kgMax} kg`
+      : isCord() ? `up to ${kgMax} kg: more would ${scenario === 'span' ? 'reach the floor' : 'stretch the cord past the range the model knows'}`
+      : `up to ${kgMax} kg; this rope breaks near ${kg} kg in a straight pull`;
+  }
   let ropes: Rope[] = [], scenario: Scenario = 'hang', heldRope: Rope | null = null;
   let kgNow = 0, seed = 1, lastScenario: Scenario = 'hang';
   let nextStats = 0;
@@ -346,17 +383,17 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   function showBungee(on: boolean) {
     bungeeUi.style.display = on ? '' : 'none';
     stdUi.style.display = on ? 'none' : '';
-    for (const id of ['mat', 'barD', 'fall', 'cutSel', 'speed', 'redrop', 'reset']) ui.querySelector<HTMLElement>(`#${id}`)!.style.display = on ? 'none' : '';
+    for (const id of ['mat', 'barD', 'barH', 'fall', 'cutSel', 'speed', 'redrop', 'reset']) ui.querySelector<HTMLElement>(`#${id}`)!.style.display = on ? 'none' : '';
     controls.enabled = !on;
     if (!on) { bungee?.leave(); return; }
     if (bungee) { bungee.enter(); return; }
     if (bungeeLoading) return;
     bungeeLoading = true;
-    bungeeUi.textContent = 'Kanyon yükleniyor…';
+    bungeeUi.textContent = 'Loading the canyon…';
     createBungee(renderer, bungeeUi, ALL.find((m) => m.key === 'shockcord_learned')!).then((b) => {
       bungee = b;
       if (scenario === 'bungee') b.enter();
-    }).catch((e) => { bungeeLoading = false; bungeeUi.textContent = `Bungee sahnesi yüklenemedi: ${e}`; });
+    }).catch((e) => { bungeeLoading = false; bungeeUi.textContent = `The bungee scene could not be loaded: ${e}`; });
   }
 
   /** Title and options of the picked scene. */
@@ -365,7 +402,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     ui.querySelector('#ttl')!.textContent = l.title; ui.querySelector('#lead')!.textContent = l.lead;
     ui.querySelectorAll<HTMLElement>('.opt').forEach((o) => { o.style.display = o.querySelector('select')!.style.display; });
     ui.querySelector<HTMLElement>('#kgRow')!.style.display = ropes.length && ropes[0].weightNode < 0 ? 'none' : '';
-    ui.querySelector<HTMLElement>('#kgl')!.textContent = scenario === 'cut' ? 'Ağırlık (kendiliğinden artıyor)' : 'Ağırlık';
+    ui.querySelector<HTMLElement>('#kgl')!.textContent = scenario === 'cut' ? 'Weight (rises by itself)' : 'Weight';
     kgIn.style.display = scenario === 'cut' ? 'none' : '';
     nav.set(scenario); syncChips(); nextStats = 0;
   }
@@ -392,8 +429,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     controls.update();
   }
 
-  function build() { rebuild(); showLabels(); frameView(); if (fitNext) { fitNext = false; fitView(POLE_FRAME); } }
-  let fitNext = false, endTaken = false;
+  function build() { rebuild(); showLabels(); frameView(); if (fitNext) { fitView(fitNext); fitNext = null; } }
+  let fitNext: number[][] | null = null, endTaken = false;
   const tied = new Set<number>();   // nodes of the pole scene's coil held on the ground
   /** The coil comes loose when the rope is first taken. (Freed bit by bit, the part still held
    *  jerked the rope: 1.7 kN in nylon and 10 kN in steel from a hand that pulls 0.6 kN.) */
@@ -409,12 +446,14 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     scenario = scnSel.value as Scenario;
     showBungee(scenario === 'bungee');
     if (scenario === 'bungee') { ropes = []; heldRope = null; grabMark.visible = false; return; }
-    if (DROPS(scenario) && !DROPS(lastScenario)) kgIn.value = '18';   // 81 kg, a person
-    if (scenario === 'tow' && lastScenario !== 'tow') kgIn.value = '35';   // 306 kg
+    setWeightRange();
     matSel.style.display = MULTI(scenario) && scenario !== 'classic' && scenario !== 'cut' ? 'none' : '';
     BAR.r = Number(barSel.value) / 2;
     bar.scale.set(BAR.r / 0.03, 1, BAR.r / 0.03);
-    barSel.style.display = scenario === 'bar' ? '' : 'none';
+    const barMoved = BAR.y !== Number(barHSel.value);
+    BAR.y = Number(barHSel.value); ANCHOR[1] = BAR.y - 0.4;
+    bar.position.y = BAR.y;
+    barSel.style.display = barHSel.style.display = scenario === 'bar' ? '' : 'none';
     fallSel.style.display = redropBtn.style.display = DROPS(scenario) ? '' : 'none';
     fillCuts();
     cutSel.style.display = scenario === 'cut' && cutSel.options.length ? '' : 'none';
@@ -440,7 +479,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       // the picked rope twice, the right one cut in the middle; the weight rises from zero
       const mat = ALL.find((m) => m.key === matSel.value)!;
       const cut = CUTS[mat.key.replace(/_learned$/, '')]?.[Number(cutSel.value)];
-      ropes = ['sağlam', 'kesik'].map((name, j) => {
+      ropes = ['intact', 'cut'].map((name, j) => {
         const x0 = (j - 0.5) * CLASSIC_DX;
         const pts = Array.from({ length: N }, (_, i) => [x0, BEAM_Y - i * LENGTH / (N - 1), 0]);
         const r = makeRope(mat, pts, j, name, LENGTH, N - 1, (c) => c.pin(0));
@@ -469,12 +508,12 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       // the picked rope with the classic law (left) and the learned one (right)
       kgNow = sliderKg();
       const base = matSel.value.replace(/_learned$/, '');
-      ropes = [[base, 'klasik'], [`${base}_learned`, 'öğrenilmiş']].map(([key, name], j) =>
+      ropes = [[base, 'classic'], [`${base}_learned`, 'learned']].map(([key, name], j) =>
         makeDropRope(ALL.find((m) => m.key === key)!, (j - 0.5) * CLASSIC_DX, j, name));
       dropIn = DROP_HOLD;
     } else {
       const mat = ALL.find((m) => m.key === matSel.value)!;
-      const len = scenario === 'bar' ? BAR_LENGTH : scenario === 'pole' ? POLE_LENGTH : LENGTH;
+      const len = (isCord() && CORD_LENGTH[scenario]) || (scenario === 'bar' ? BAR_LENGTH : scenario === 'pole' ? POLE_LENGTH : LENGTH);
       const dl = len / (N - 1), rr = mat.diameter / 2;
       const overBar = polyline([[ANCHOR[0] + 0.045, ANCHOR[1]], [BAR.x - 0.01, BAR.y + BAR.r + rr],
         [BAR.x + 0.02, BAR.y + BAR.r + rr], [BAR.x + BAR.r + rr + 0.003, BAR.y], [BAR.x + BAR.r + rr + 0.003, -10]]);
@@ -511,16 +550,16 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     if (ropes.length > 1 && ropes.every((r) => r.chain instanceof GpuChain)) GpuChain.join(ropes.map((r) => r.chain as GpuChain));
 
     // camera: framed for the scene when the scene changes (a reset keeps the user's view)
-    const view = (s: Scenario) => (s === 'tow' ? 3 : s === 'free' ? 4 : s === 'pole' ? 2 : MULTI(s) ? 1 : 0);
-    if (scenario !== lastScenario && view(scenario) !== view(lastScenario)) {
+    const view = (s: Scenario) => (s === 'tow' ? 3 : s === 'free' ? 4 : s === 'pole' ? 2 : s === 'bar' ? 5 : MULTI(s) ? 1 : 0);
+    if ((scenario !== lastScenario && view(scenario) !== view(lastScenario)) || (scenario === 'bar' && barMoved)) {
       const [p, t] = [[[2.2, 2.0, 5.6], [0, 1.72, 0]], [[1.4, 2.3, 6.4], [0, 1.8, 0]], [[0.55, 1.15, 1.7], [0, 0.3, 0.15]],
-        [[-5.5, 3.6, 8.4], [TOW_VIEW_X, 0.3, 0]], [[0.7, 1.35, 2.9], [0, 0.25, 0]]][view(scenario)];
+        [[-5.5, 3.6, 8.4], [TOW_VIEW_X, 0.3, 0]], [[0.7, 1.35, 2.9], [0, 0.25, 0]], [[3.4, BAR.y / 2 + 0.3, 4.4], [-0.1, BAR.y / 2, 0]]][view(scenario)];
       camera.fov = scenario === 'tow' ? 47 : 40;       // the whole tug in the picture; the room is no deeper
       camera.updateProjectionMatrix();
       camera.position.set(p[0], p[1], p[2]);
       controls.target.set(t[0], t[1], t[2]);
       controls.update();
-      fitNext = scenario === 'pole';
+      fitNext = scenario === 'pole' ? POLE_FRAME : scenario === 'bar' ? [[-0.5, BAR.y + 0.15, 0], [0.5, BAR.y + 0.15, 0], [-1.45, 0, 0], [0.6, 0, 0.3]] : null;
     }
     lastScenario = scenario;
 
@@ -553,14 +592,14 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     };
   }
 
-  matSel.onchange = scnSel.onchange = gpuIn.onchange = barSel.onchange = fallSel.onchange = cutSel.onchange = speedSel.onchange = () => build();
+  matSel.onchange = scnSel.onchange = gpuIn.onchange = barSel.onchange = barHSel.onchange = fallSel.onchange = cutSel.onchange = speedSel.onchange = () => build();
   // the drop and tow scenes start again with the new weight
   kgIn.onchange = () => { if (DROPS(scenario) || scenario === 'tow') build(); };
   ui.querySelector<HTMLButtonElement>('#reset')!.onclick = () => build();
   redropBtn.onclick = () => redrop();
   // the interface's own controls mirror the selects
   ropePicker(matSel, () => scenario === 'classic');
-  chips(barSel, 'Çubuk çapı'); chips(fallSel, 'Düşüş yüksekliği'); chips(speedSel, 'Araç hızı');
+  chips(barSel, 'Bar diameter'); chips(barHSel, 'Bar height'); chips(fallSel, 'Fall height'); chips(speedSel, 'Speed of the tug');
   addEventListener('hashchange', () => { const k = hashKey(); if (k && k !== 'tensile' && k !== scnSel.value) { scnSel.value = k; build(); } });
   const foldBtn = ui.querySelector<HTMLButtonElement>('.fold')!;
   foldBtn.onclick = () => { foldBtn.textContent = ui.classList.toggle('shut') ? '+' : '–'; frameView(); };
@@ -705,7 +744,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
 
   // --- readings
   const kN = (v: number) => num(v / 1e3, 2);
-  const pc = (q: number, d = 0) => `%${num(100 * q, d).replace(/^-(?=[0,]*$)/, '')}`;
+  const pc = (q: number, d = 0) => `${num(100 * q, d).replace(/^-(?=[0.]*$)/, '')}%`;
   const maxTension = (c: AnyChain) => {
     let T = 0, k0 = 0;
     for (let k = 0; k < c.n - 1; k++) if (c.tension[k] > T) { T = c.tension[k]; k0 = k; }
@@ -722,20 +761,20 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     return `<div class="rope"><div>${swatch(r)}<span>${r.name}</span><span class="v${gone ? ' bad' : ''}">${value}</span></div>` +
       loadBar(gone ? 0 : maxTension(c)[0] / r.mat.mbl, c.peak / r.mat.mbl) + `<small><span>${left}</span><span>${right}</span></small></div>`;
   };
-  const waits = (s: number, what: string) => (s >= 0 ? `<b>${num(s)} s</b> sonra ${what}` : '');
+  const waits = (s: number, what: string) => (s >= 0 ? `${what} in <b>${num(s)} s</b>` : '');
 
   // classic / learned: this drop and the earlier ones, the rebound, the state of each rope
   function classicStats() {
     const weightN = kgNow * G, key = ropes[0].mat.key;
-    note('Klasik model aynı ürüne ayarlı, elle yazılmış bir kuvvet eğrisi: kalıcı uzama tepe uzamanın sabit bir oranı, eğilme sertliği ve hız etkisi yok. ' +
-      'Öğrenilmiş model lif simülasyonundan eğitildi; yükleme geçmişi, kalıcı uzama, yeniden yüklemede sertleşme ve eğilme sertliği ondan geliyor. Naylonun ilk hızlı yüklenmedeki ek direnci ve sünme elle eklendi. ' +
-      'İlk düşmede tepeler yakın, çünkü ikisi de aynı ürüne ayarlı. Fark, ağırlık tekrar bırakıldıkça çıkar.' +
-      (key === 'steel' ? ' Çelikte bırakmadan önce kamerayı yana çevir: klasik çelik zincir gibi dar bir halka olarak sarkar, öğrenilmiş çeliğin eğilme sertliği halkayı açar.' : '') +
-      (key === 'shockcord' ? ' Kordonda klasik eğri %150 uzamanın üstünde elle eklenmiş bir kılıf kilitlenmesi içeriyor; öğrenilmiş modelde %140 üstü bilinen bir boşluk, bu yüzden ağırlık yere kadar iniyor.' : ''));
-    return `<div>${waits(dropIn, 'bırakılıyor') || `<b>${ropes[1].peaks.length + 1}. düşme</b>`} <span class="dim">· ${DROP_SLOW} kat ağır çekim</span></div>` + ropes.map((r) => {
-      const c = r.chain, reb = Number.isFinite(r.yUp) ? `geri sıçrama ${((r.yUp - r.yLow) * 100).toFixed(0)} cm` : '';
-      return ropeRow(r, `${kN(c.peak)} kN`, r.peaks.length ? `önceki: ${r.peaks.map((p) => num(p / 1e3, 1)).join(', ')}` : `ağırlığın ${num(c.peak / weightN)} katı`,
-        c.brokeAt >= 0 ? '<span class="bad">koptu</span>' : grounded(r) ? 'yere değdi' : reb || (dropIn >= 0 ? '' : 'tuttu'));
+    note('The classic model is a force curve written by hand and fitted to the same product: its permanent set is a fixed share of the largest stretch, and it has no bending stiffness and no rate effect. ' +
+      'The learned model was trained on the fibre simulation: loading history, permanent set, stiffening on reloading and bending stiffness come from there. The extra force of nylon in a first fast loading, and creep, are added by hand. ' +
+      'In the first drop the peaks are close, as both are fitted to the same product. The difference shows when the weight is dropped again.' +
+      (key === 'steel' ? ' With steel, turn the camera to the side before the drop: classic steel hangs in a narrow loop like a chain, the bending stiffness of the learned one opens the loop.' : '') +
+      (key === 'shockcord' ? ' For the shock cord the classic curve has the locking of the cover above 150% stretch added by hand; the learned model is not trained above 140% and lets a heavier weight down to the floor.' : ''));
+    return `<div>${waits(dropIn, 'let go') || `<b>drop ${ropes[1].peaks.length + 1}</b>`} <span class="dim">· ${DROP_SLOW}× slow motion</span></div>` + ropes.map((r) => {
+      const c = r.chain, reb = Number.isFinite(r.yUp) ? `rebound ${((r.yUp - r.yLow) * 100).toFixed(0)} cm` : '';
+      return ropeRow(r, `${kN(c.peak)} kN`, r.peaks.length ? `before: ${r.peaks.map((p) => num(p / 1e3, 1)).join(', ')}` : `${num(c.peak / weightN)} times the weight`,
+        c.brokeAt >= 0 ? '<span class="bad">broke</span>' : grounded(r) ? 'reached the floor' : reb || (dropIn >= 0 ? '' : 'held'));
     }).join('');
   }
 
@@ -743,28 +782,28 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   function cutStats() {
     const mat = ropes[0].mat, cut = CUTS[mat.key.replace(/_learned$/, '')]?.[Number(cutSel.value)];
     if (!cut || !mat.cutEff) {
-      note('Bu ip için lif simülasyonunda kesik deneyi yok (kordonun kesik durumları üretilmedi).');
-      return '<p class="say warn">Kordon için kesik deneyi yok: iki ip de sağlam.</p>';
+      note('There is no cut test of this rope in the fibre simulation (the cut cases of the shock cord were not generated).');
+      return '<p class="say warn">No cut test for the shock cord: both ropes are intact.</p>';
     }
-    note(`Sağdaki ipte yükün ${pc(cut.c)} kadarını taşıyan lifler kesik. Beklenen kopma, sağlam ipte kopma yükü; kesik ipte onun, kesik bölümün dayanım oranıyla çarpımı ` +
-      `(kaynak: ${mat.cutLabel}). Lif simülasyonunun kesik deneyinde bu oran ${num(cut.ref, 2)}. Parçaların dayanımı rastgele olduğu için gerçek kopma birkaç yüzde sapar; sağlam ip en zayıf yerinden kopar.` +
-      (mat.branch ? '' : ' Klasik model kesiği basit kuralla hesaplar: kalan lifler yükü aynı dayanımla taşır.') + ' Kesik bölümün esnekliği değişmiyor, yalnızca dayanımı.');
+    note(`In the right rope the fibres that carry ${pc(cut.c)} of the load are cut. The expected break is the break load for the intact rope, and that times the strength ratio of the cut section for the cut one ` +
+      `(source: ${mat.cutLabel}). In the cut test of the fibre simulation the ratio is ${num(cut.ref, 2)}. The strength of each piece is random, so the break is off by a few percent; the intact rope breaks at its weakest place.` +
+      (mat.branch ? '' : ' The classic model uses a simple rule for the cut: the fibres left carry the load at the same strength.') + ' The cut changes the strength of the section, not its stretch.');
     return ropes.map((r) => {
       const c = r.chain, e = r.cutEff ?? 1;
-      return ropeRow(r, r.breakN ? `${kN(r.breakN)} kN` : `${kN(maxTension(c)[0])} kN`, `beklenen kopma ${kN(e * mat.mbl)} kN` + (r.cutEff ? ` (×${num(e, 2)})` : ''),
-        c.brokeAt < 0 ? '' : c.brokeAt === c.cutAt ? '<span class="bad">kesikten koptu</span>' : '<span class="bad">koptu</span>');
+      return ropeRow(r, r.breakN ? `${kN(r.breakN)} kN` : `${kN(maxTension(c)[0])} kN`, `expected break ${kN(e * mat.mbl)} kN` + (r.cutEff ? ` (×${num(e, 2)})` : ''),
+        c.brokeAt < 0 ? '' : c.brokeAt === c.cutAt ? '<span class="bad">broke at the cut</span>' : '<span class="bad">broke</span>');
     }).join('');
   }
 
   // tow scene: the snatch on each rope and how far its block came
   function towStats() {
-    note(`Her ipin ucunda ${kgNow.toFixed(0)} kg blok var; yerde sürtünmesi 0,6, sürüklemek için ${kN(0.6 * kgNow * G)} kN gerekir. İp ${TOW_LENGTH.toFixed(0)} m, ${num(TOW_SLACK)} m gevşek; araç ${TOW_RUN} m gidip duruyor. ` +
-      'Gevşek ip aniden gerilince blok bir anda araç hızına çekilir. Uzayan ip bu işi uzun yolda, düşük kuvvetle yapar ve fazla enerjiyi geri verip bloğu öne fırlatır; kinetik çekme halatları bu yüzden naylondur. ' +
-      'Kordon bu sahnede yok: bu blokları sürükleyemez ve %140 uzamanın üstünde modelin bilinen boşluğuna girer.');
-    return `<div>${waits(towIn, 'kalkıyor') || `araç <b>${num(towV)} m/s</b>`} <span class="dim">· önden arkaya</span></div>` + ropes.map((r) => {
+    note(`Each rope pulls a block of ${kgNow.toFixed(0)} kg; its friction on the floor is 0.6, so dragging it takes ${kN(0.6 * kgNow * G)} kN. The rope is ${TOW_LENGTH.toFixed(0)} m long with ${num(TOW_SLACK)} m of slack; the tug goes ${TOW_RUN} m and stops. ` +
+      'When the slack is gone the block is pulled up to the speed of the tug at once. A stretchy rope does it over a long way with a small force, and gives the spare energy back, which flings the block forward; kinetic tow ropes are made of nylon for that reason. ' +
+      'The shock cord is not in this scene: it cannot drag these blocks and would stretch past the 140% the model was trained on.');
+    return `<div>${waits(towIn, 'sets off') || `tug <b>${num(towV)} m/s</b>`} <span class="dim">· front to back</span></div>` + ropes.map((r) => {
       const c = r.chain, moved = c.x[3 * r.weightNode] - (r.blockX0 ?? 0);
-      return ropeRow(r, `${kN(c.peak)} kN`, `blok ${num(moved)} m, en çok ${num(r.blockVmax ?? 0)} m/s`,
-        c.brokeAt >= 0 ? '<span class="bad">koptu</span>' : moved < 0.05 && towIn < 0 && towX > TOW_X0 + TOW_LENGTH ? 'blok kımıldamadı' : pc(c.peak / r.mat.mbl));
+      return ropeRow(r, `${kN(c.peak)} kN`, `block ${num(moved)} m, top ${num(r.blockVmax ?? 0)} m/s`,
+        c.brokeAt >= 0 ? '<span class="bad">broke</span>' : moved < 0.05 && towIn < 0 && towX > TOW_X0 + TOW_LENGTH ? 'block did not move' : pc(c.peak / r.mat.mbl));
     }).join('');
   }
 
@@ -774,15 +813,15 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     if (scenario === 'tow') return towStats();
     const weightN = kgNow * G, drop = scenario === 'drop';
     note((drop
-      ? `Ağırlık, 1 m'lik ipin gerildiği noktanın ${num(Number(fallSel.value), 2)} m üstünden bırakılıyor (düşme faktörü ${num(Number(fallSel.value) / DROP_LENGTH, 2)}). Aynı enerjiyi uzayan ip uzun yolda, düşük kuvvetle durdurur; ` +
-        'sert çelik kısa yolda durdurmaya çalışır ve kuvvet ağırlığın onlarca katına çıkar. Kordon ağırlığı yere kadar indirebilir: %140 uzamanın üstü modelin bilinen boşluğu.'
-      : 'Aynı ağırlıkta uzama ve salınım farkı malzemeden gelir. Ağırlık artınca ipler kopma yüklerine göre sırayla kopar.') +
-      ' Çubuk ipin yükünü kopma yüküne oranlar; beyaz çizgi şimdiye kadarki en büyük yük.');
-    return `<div>${drop ? waits(dropIn, 'bırakılıyor') || `${kN(weightN)} kN ağırlık düştü` : `her ipte <b>${kN(weightN)} kN</b>`} <span class="dim">· ${drop ? `${DROP_SLOW} kat ağır çekim` : 'soldan sağa'}</span></div>` + ropes.map((r) => {
+      ? `The weight is let go ${num(Number(fallSel.value), 2)} m above the point where the 1 m rope gets tight (fall factor ${num(Number(fallSel.value) / DROP_LENGTH, 2)}). A stretchy rope takes up the same energy over a long way with a small force; ` +
+        'stiff steel has to stop it over a short way, and the force reaches tens of times the weight. The shock cord may let the weight down to the floor: the model is not trained above 140% stretch.'
+      : 'At the same weight the stretch and the swing differ because of the material. As the weight rises the ropes break in the order of their break loads.') +
+      ' The bar shows the load over the break load; the white line is the largest load so far.');
+    return `<div>${drop ? waits(dropIn, 'let go') || `${kN(weightN)} kN of weight dropped` : `<b>${kN(weightN)} kN</b> on each rope`} <span class="dim">· ${drop ? `${DROP_SLOW}× slow motion` : 'left to right'}</span></div>` + ropes.map((r) => {
       const c = r.chain, eps = c.ropeLength() / r.len - 1;
-      const end = c.brokeAt >= 0 ? '<span class="bad">koptu</span>' : grounded(r) && kgNow > 0.05 ? 'yere değdi' : `uzama ${pc(eps, drop ? 0 : 1)}`;
-      return drop ? ropeRow(r, `${kN(c.peak)} kN`, `ağırlığın ${num(c.peak / weightN)} katı`, end)
-        : ropeRow(r, `${kN(c.brokeAt >= 0 ? c.peak : maxTension(c)[0])} kN`, `kopma yükü ${kN(r.mat.mbl)} kN`, end);
+      const end = c.brokeAt >= 0 ? '<span class="bad">broke</span>' : grounded(r) && kgNow > 0.05 ? 'reached the floor' : `stretch ${pc(eps, drop ? 0 : 1)}`;
+      return drop ? ropeRow(r, `${kN(c.peak)} kN`, `${num(c.peak / weightN)} times the weight`, end)
+        : ropeRow(r, `${kN(c.brokeAt >= 0 ? c.peak : maxTension(c)[0])} kN`, `break load ${kN(r.mat.mbl)} kN`, end);
     }).join('');
   }
 
@@ -801,26 +840,26 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       const o = 3 * i, ax = X[o] - X[o - 3], az = X[o + 2] - X[o - 1], bx = X[o + 3] - X[o], bz = X[o + 5] - X[o + 2];
       phi += Math.abs(Math.atan2(ax * bz - az * bx, ax * bx + az * bz));
     }
-    if (k0 < 0) return [['dolama', 'ip direğe değmiyor']];
+    if (k0 < 0) return [['turns', 'the rope is off the pole']];
     // the sides a little off the pole: the corner where the rope leaves it holds friction too
     const Ta = c.tension[Math.max(k0 - 3, 0)], Tb = c.tension[Math.min(k1 + 3, c.n - 2)];
-    return [['dolama', `${num(phi / (2 * Math.PI), 2)} tur (${(phi * 180 / Math.PI).toFixed(0)}°)`],
-      ['kazık tarafı', `${kN(Ta)} kN`], ['uç tarafı', `${kN(Tb)} kN`],
-      ['iki tarafın oranı', Math.min(Ta, Tb) > 2 ? `<b>${num(Math.max(Ta, Tb) / Math.min(Ta, Tb), 1)}</b>` : '–'],
-      ['sürtünmenin tutabileceği oran', num(Math.exp(POLE.mu * phi), 1)]];
+    return [['turns', `${num(phi / (2 * Math.PI), 2)} (${(phi * 180 / Math.PI).toFixed(0)}°)`],
+      ['at the stake', `${kN(Ta)} kN`], ['at the free end', `${kN(Tb)} kN`],
+      ['ratio of the two', Math.min(Ta, Tb) > 2 ? `<b>${num(Math.max(Ta, Tb) / Math.min(Ta, Tb), 1)}</b>` : '–'],
+      ['friction can hold', num(Math.exp(POLE.mu * phi), 1)]];
   }
 
   function updateStats() {
-    kgv.textContent = `${scenario === 'cut' ? kgNow.toFixed(0) : sliderKg()} kg`;
+    kgv.textContent = `${scenario === 'cut' ? kgNow.toFixed(0) : num(sliderKg(), kgMax < 20 ? 1 : 0)} kg`;
     if (MULTI(scenario)) { stats.innerHTML = compareStats(); return; }
     const r = ropes[0], { chain, mat, weightNode } = r;
     const [Tmax] = maxTension(chain), gone = chain.brokeAt >= 0;
-    const rows: [string, string][] = [['en büyük', `${kN(chain.peak)} kN`], ['uzama', gone ? '–' : pc(chain.ropeLength() / r.len - 1, 1)]];
-    if (weightNode >= 0 && scenario !== 'bar') rows.push(['asılı ağırlık', `${kN(kgNow * G)} kN${grounded(r) && kgNow > 0.05 ? ', yere değiyor' : ''}`]);
+    const rows: [string, string][] = [['largest', `${kN(chain.peak)} kN`], ['stretch', gone ? '–' : pc(chain.ropeLength() / r.len - 1, 1)]];
+    if (weightNode >= 0 && scenario !== 'bar') rows.push(['hanging weight', `${kN(kgNow * G)} kN${grounded(r) && kgNow > 0.05 ? ', on the floor' : ''}`]);
     let more = '';
     if (scenario === 'bar') {
       // tension on each side of the bar: anchor side (first segment), weight side (last)
-      rows.push(['ağırlık tarafı', `${kN(chain.tension[chain.n - 2])} kN`], ['bağlı taraf', `${kN(chain.tension[0])} kN`]);
+      rows.push(['weight side', `${kN(chain.tension[chain.n - 2])} kN${grounded(r) && kgNow > 0.05 ? ', on the floor' : ''}`], ['tied side', `${kN(chain.tension[0])} kN`]);
       // the run of segments on the bar (strength factor < 1) and its wrap, from the directions of
       // the segments before and after it; the expected break over the bar against the straight
       // rope is the bend efficiency at this D/d and wrap (the factor of each segment is lower:
@@ -832,28 +871,28 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         const [ax, ay] = dir(k0 - 1), [bx, by] = dir(k1 + 1);
         const wrap = Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by));
         const Dd = 2 * BAR.r / mat.diameter, e = bendEfficiency(mat.bendEff, Dd, wrap);
-        rows.push(['çubuk çapı / ip çapı', num(Dd)], ['sarma açısı', `${(wrap * 180 / Math.PI).toFixed(0)}°`], ['çubukta beklenen kopma', `${kN(e * mat.mbl)} kN (×${num(e, 2)})`]);
+        rows.push(['bar / rope diameter', num(Dd)], ['wrap angle', `${(wrap * 180 / Math.PI).toFixed(0)}°`], ['expected break over the bar', `${kN(e * mat.mbl)} kN (×${num(e, 2)})`]);
       }
     }
     if (scenario === 'pole') rows.push(...poleStats(chain));
     if (chain.held >= 0) {
       const F = chain.handForce();
-      rows.push(['elin çekmesi', `${kN(F)} kN`]);
-      if (F >= 0.98 * chain.handMaxForce) more += '<p class="say">İp elde kayıyor: bir insan en çok bu kadar çeker.</p>';
+      rows.push(['pull of the hand', `${kN(F)} kN`]);
+      if (F >= 0.98 * chain.handMaxForce) more += '<p class="say">The rope slips through the hand: a person pulls no harder than this.</p>';
     }
-    if (gone) more += `<p class="say bad">İp ${pc((chain.brokeAt + 0.5) / (chain.n - 1))} uzaklıkta koptu (${scenario === 'hang' ? 'üst uçtan' : 'bağlı uçtan'} ölçülür).</p>`;
+    if (gone) more += `<p class="say bad">The rope broke ${pc((chain.brokeAt + 0.5) / (chain.n - 1))} of its length from the ${scenario === 'hang' ? 'top' : 'tied'} end.</p>`;
     if (mat.branch && mat.trainedStrain) {
       // learned law: say when a segment has gone past the strains seen in training
       let emax = 0;
       for (let k = 0; k < chain.n - 1; k++) if (!chain.broken[k] && chain.epsMax[k] > emax) emax = chain.epsMax[k];
-      if (emax > mat.trainedStrain) more += `<p class="say warn">Eğitim aralığının dışında: uzama ${pc(emax, 1)}, eğitimde en çok ${pc(mat.trainedStrain, 1)}. Sonuç tahmini.</p>`;
+      if (emax > mat.trainedStrain) more += `<p class="say warn">Outside the training range: stretch ${pc(emax, 1)}, at most ${pc(mat.trainedStrain, 1)} in training. The result is a guess.</p>`;
     }
-    stats.innerHTML = `<div class="big"><b>${kN(Tmax)}</b><span>kN</span><span class="r${gone ? ' bad' : ''}">${gone ? 'Koptu' : pc(Tmax / mat.mbl)}</span></div>` +
-      loadBar(gone ? 0 : Tmax / mat.mbl, chain.peak / mat.mbl) + kv([['kopma yükü', `${kN(mat.mbl)} kN`], ...rows]) + more;
-    note('İpi fareyle tutup sürükle; boş yerde sürüklemek kamerayı döndürür. El bir insan kadar güçlü: en çok 0,6 kN çeker, fazlasında ip elde kayar. ' + (mat.branch
-      ? `Malzeme, lif simülasyonundan eğitilmiş ağdan geliyor: uzama, yükleme geçmişi, kalıcı uzama ve eğilme sertliği. Hesap ${chain instanceof GpuChain ? 'ekran kartında' : 'işlemcide'}.`
-      : 'Klasik model: malzeme eğrisi gerçek ürüne göre elle ayarlı.') +
-      ' Çubuk üzerinde bükülen ip, lif simülasyonunun pim deneylerindeki kadar zayıflar.' + (mat.branch && mat.caveat ? ` Not: ${mat.caveat}` : ''));
+    stats.innerHTML = `<div class="big"><b>${kN(Tmax)}</b><span>kN</span><span class="r${gone ? ' bad' : ''}">${gone ? 'Broke' : pc(Tmax / mat.mbl)}</span></div>` +
+      loadBar(gone ? 0 : Tmax / mat.mbl, chain.peak / mat.mbl) + kv([['break load', `${kN(mat.mbl)} kN`], ...rows]) + more;
+    note('Take the rope with the mouse and drag it; dragging beside it turns the camera. The hand is as strong as a person: it pulls up to 0.6 kN, then the rope slips. ' + (mat.branch
+      ? `The material is a network trained on the fibre simulation: stretch, loading history, permanent set and bending stiffness. Computed on the ${chain instanceof GpuChain ? 'GPU' : 'CPU'}.`
+      : 'Classic model: a material curve fitted to the real product by hand.') +
+      ' Bent over a bar, the rope loses as much strength as in the pin tests of the fibre simulation.' + (mat.branch && mat.caveat ? ` Note: ${mat.caveat}` : ''));
   }
 
   return {
@@ -880,7 +919,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
           for (const r of ropes) r.chain.hang(r.weightNode, kgNow);
         }
       } else if (!DROPS(scenario) && scenario !== 'tow' && Math.abs(target - kgNow) > 0.01) {
-        kgNow += Math.sign(target - kgNow) * Math.min(Math.abs(target - kgNow), Math.max(5, target, kgNow) * ds * 0.5);
+        kgNow += Math.sign(target - kgNow) * Math.min(Math.abs(target - kgNow), Math.max(kgMax / 500, target, kgNow) * ds * 0.5);
         for (const r of ropes) if (r.weightNode >= 0) r.chain.hang(r.weightNode, kgNow);
       }
       acc = Math.min(acc + dt, 0.1);
@@ -907,7 +946,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         else for (const r of ropes) r.chain.step(hs);
         const gpus = ropes.filter((r) => r.chain instanceof GpuChain).length;
         perf.steps += ropes[0].chain instanceof GpuChain ? ropes[0].chain.cpu.substeps : ropes[0].chain.substeps;
-        perf.where = gpus === 0 ? 'işlemci' : gpus === ropes.length ? 'ekran kartı' : 'ekran kartı + işlemci';
+        perf.where = gpus === 0 ? 'CPU' : gpus === ropes.length ? 'GPU' : 'GPU + CPU';
         if (gpus === 0) { perf.ms += performance.now() - c0; perf.timed++; }      // the GPU's own time is not seen from here
         acc -= h; simT += hs;
       }

@@ -109,7 +109,7 @@ const ROPE: Record<string, string> = { nylon_learned: 'rope3', polyester_learned
 
 // different ropes in one workgroup; /gpu-check.html?only=cross stops after it
 result.cross = await crossCheck(device, gpu, model, mats, ROPE, log);
-if (location.search.includes('only=cross')) { log('tamam'); await new Promise(() => {}); }
+if (location.search.includes('only=cross')) { log('done'); await new Promise(() => {}); }
 
 // slack: from a loose loop (the drop scene's start) instead of a straight rope already at speed. With
 // short segments the falling slack rope folds; how the folds open decides the rebound (Chain.foldStop)
@@ -484,4 +484,4 @@ for (const R of [1, 64, 1024]) {
 }
 result.perf = perf;
 (window as unknown as { gpuCheck: unknown }).gpuCheck = result;
-log('tamam');
+log('done');

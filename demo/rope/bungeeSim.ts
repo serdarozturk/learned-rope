@@ -125,6 +125,13 @@ export class BungeeSim {
     if (c.brokeAt < 0) for (let k = 0; k < this.e; k++) if (c.epsMax[k] > this.emax) this.emax = c.epsMax[k];
   }
 
+  /** Brakes the motion (about critical for the bounce, whose period is ~5 s); the body's speed, m/s. */
+  calm(h: number) {
+    const f = Math.exp(-2.5 * h), { v, w } = this.body;
+    for (const q of [this.chain.v, v, w]) for (let i = 0; i < q.length; i++) q[i] *= f;
+    return Math.hypot(v[0], v[1], v[2]);
+  }
+
   /** Load on the jumper in g. */
   get g() { return this.force / (this.kg * G); }
 }

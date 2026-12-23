@@ -7,7 +7,7 @@ import { BungeeSim, lockedCord } from '../rope/bungeeSim';
 import { weakest } from '../rope/chain';
 import { BLOCK, FRAME_HZ, HEAD, LEAD, stride } from './frames';
 
-export type ToWorker = { type: 'jump'; id: number; kg: number; cords: number; seed: number; stick: boolean } | { type: 'played'; id: number; frame: number };
+export type ToWorker = { type: 'jump'; id: number; kg: number; cords: number; seed: number; stick: boolean; rest: boolean } | { type: 'played'; id: number; frame: number };
 export type FromWorker = { type: 'ready' } | { type: 'failed' } | { type: 'frames'; id: number; first: number; count: number; data: Float32Array; ms: number; substeps: number };
 
 const post = (m: FromWorker, t: Transferable[] = []) => (self as unknown as Worker).postMessage(m, t);
@@ -19,10 +19,10 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
   const m = ev.data;
   if (m.type === 'played') { if (m.id === job) { played = m.frame; wake?.(); } return; }
   job = m.id; played = 0; wake?.();
-  void run(m.id, m.kg, m.cords, m.seed, m.stick);
+  void run(m.id, m.kg, m.cords, m.seed, m.stick, m.rest);
 };
 
-async function run(id: number, kg: number, cords: number, seed: number, stick: boolean) {
+async function run(id: number, kg: number, cords: number, seed: number, stick: boolean, rest: boolean) {
   const m = await mat;
   if (!m || id !== job) return;
   const sim = new BungeeSim(lockedCord(m), kg, cords, seed, stick), n = sim.chain.n, S = stride(n);
@@ -46,6 +46,14 @@ async function run(id: number, kg: number, cords: number, seed: number, stick: b
       for (let a = 0; a < 4; a++) d[b + 6 + k + a] = last[k + a] = s * q[k + a];
     }
   };
+  // `rest`: the jumper hanging still after the jump. The jump runs unseen; once the cord has turned the
+  // fall round, the bounces are braked (they would take a minute to die out), and what is shown starts
+  // when the body has come to rest, without the brake.
+  for (let i = 1, still = 0; rest && still < 20 && i < 60 * FRAME_HZ && sim.chain.brokeAt < 0; i++) {
+    sim.step(1 / FRAME_HZ);
+    if (sim.turned) still = sim.calm(1 / FRAME_HZ) < 0.06 ? still + 1 : 0;
+    if (i % 30 === 0) { await new Promise((r) => setTimeout(r, 0)); if (id !== job) return; }
+  }
   let made = 0;
   while (id === job) {
     const data = new Float32Array(S * BLOCK), t0 = performance.now();

@@ -2809,3 +2809,18 @@ does not try again. The header shows the resolution while it is reduced. The phy
 
 Checked: `tools/resolution_test.ts` on nine simulated machines; in the browser at 30 fps (tried 85 and 70 %, went back)
 and the picture at 70 %. **Not checked on a slow machine**; the one it is meant for is a MacBook Air M2.
+
+## Scenes: weights that suit the rope, a higher bar, hanging still (2026-12-23)
+
+- **Weight slider.** It ended at 2500 kg for every rope, so most of its travel broke nylon and let the shock cord
+  down to the floor. It now ends at 1.15 times the picked rope's break load (nylon and polyester 1100 kg, steel
+  2800 kg); the cord at 5 kg, about its trained stretch (the settling cord reached 146 % at 6 kg, 155 % at 8 kg). Another rope keeps
+  the slider's place, so its share of the break load. Drop scenes end at 300 kg, the four-rope and tow scenes
+  stay at 2500 kg. In the hanging and bar scenes the cord is shorter (1.2 and 1.6 m).
+- **Bar scene.** The bar can be set to 2.4, 3.2 (default) or 4 m; the tie post goes up with it, so the rope's start is the
+  same. At 67 % of the break load the weights hang clear at every height (nylon at 4 m: 1.7 m up).
+- **Bungee, "Hang still".** The bounces need about a minute to die out (still +-0.8 m at 40 s, +-0.3 m at 60 s). The
+  button runs the same jump unseen, brakes body and cord (2.5 /s) once the cord has turned the fall round, and
+  shows it from rest without the brake; 4-5 s of waiting here. 75 kg on 50 cords: 23.5 m of cord, 57 % stretch.
+  The new "Wide" camera shows it from the bridge to the jumper.
+- The interface is in English, as the repository is; numbers have a decimal point.

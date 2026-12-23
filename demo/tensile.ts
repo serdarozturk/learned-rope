@@ -48,13 +48,13 @@ export async function startTensileViewer(renderer: THREE.WebGPURenderer, ui: HTM
 
   ui.innerHTML = `
     <div class="row"><select id="rope"></select>
-      <select id="view"><option value="h">Yatay · iki panel</option><option value="v">Dikey · çeneler</option></select>
+      <select id="view"><option value="h">Horizontal · two plates</option><option value="v">Vertical · clamps</option></select>
       <button id="play">▶</button>
       <input id="frame" type="range" min="0" value="0" style="flex:1">
     </div>
     <div class="row" id="stats"></div>
     <canvas id="chart" width="320" height="150"></canvas>
-    <div class="legend"><span>gerinim / kopma gerinimi:</span><span class="bar"></span><span>0 → 1</span></div>`;
+    <div class="legend"><span>strain / breaking strain:</span><span class="bar"></span><span>0 → 1</span></div>`;
   const sel = ui.querySelector<HTMLSelectElement>('#rope')!;
   const viewSel = ui.querySelector<HTMLSelectElement>('#view')!;
   const playBtn = ui.querySelector<HTMLButtonElement>('#play')!;
@@ -63,7 +63,7 @@ export async function startTensileViewer(renderer: THREE.WebGPURenderer, ui: HTM
   const chart = ui.querySelector<HTMLCanvasElement>('#chart')!;
 
   const names: string[] = await (await fetch('/tensile/index.json')).json();
-  const NAMES: Record<string, string> = { rope3: 'Naylon, 3 kollu', braid: 'Polyester, örgü', steel: 'Çelik halat', elastic: 'Şok kordonu' };
+  const NAMES: Record<string, string> = { rope3: 'Nylon, 3-strand', braid: 'Polyester, braided', steel: 'Steel strand', elastic: 'Shock cord' };
   for (const n of names) sel.add(new Option(NAMES[n] ?? n, n));
 
   let meta: Meta, pos: Float32Array, broken: Uint8Array, rest: Float32Array;
@@ -179,7 +179,7 @@ export async function startTensileViewer(renderer: THREE.WebGPURenderer, ui: HTM
     }
     slider.value = String(f);
     const F = meta.force[f];
-    stats.textContent = `uzama %${(meta.strain[f] * 100).toFixed(1)} · kuvvet ${F >= 1000 ? (F / 1000).toFixed(2) + ' kN' : F.toFixed(0) + ' N'} · kopan lif parçası ${meta.n_broken[f]}`.replace(/\./g, ',');
+    stats.textContent = `stretch ${(meta.strain[f] * 100).toFixed(1)}% · force ${F >= 1000 ? (F / 1000).toFixed(2) + ' kN' : F.toFixed(0) + ' N'} · broken fibre pieces ${meta.n_broken[f]}`;
     drawChart();
   }
 

@@ -2,7 +2,7 @@
 // bars. The <select> elements stay the state (scripts and the scenes read and set them); the
 // buttons only mirror them.
 
-export const num = (v: number, d = 1) => v.toFixed(d).replace('.', ',');
+export const num = (v: number, d = 1) => v.toFixed(d);
 /** Load over strength as a colour: green, yellow, red. */
 export const loadColor = (q: number) => `hsl(${140 - 140 * Math.min(Math.max(q, 0), 1)} 68% 52%)`;
 /** A bar for load / strength q, with a tick at the largest so far. */
@@ -40,18 +40,18 @@ export function chips(sel: HTMLSelectElement, label: string, cls = '') {
 export function ropePicker(sel: HTMLSelectElement, oneLaw: () => boolean) {
   const ropes = document.createElement('div'), law = document.createElement('div');
   ropes.className = 'chips ropes'; law.className = 'chips';
-  ropes.setAttribute('role', 'group'); ropes.setAttribute('aria-label', 'İp'); law.setAttribute('role', 'group'); law.setAttribute('aria-label', 'Malzeme modeli');
+  ropes.setAttribute('role', 'group'); ropes.setAttribute('aria-label', 'Rope'); law.setAttribute('role', 'group'); law.setAttribute('aria-label', 'Material model');
   sel.classList.add('src'); sel.after(ropes, law);
   const has = (v: string) => Array.from(sel.options).some((o) => o.value === v);
   const set = (v: string) => { if (has(v) && v !== sel.value) { sel.value = v; sel.dispatchEvent(new Event('change')); syncChips(); } };
   const base = () => sel.value.replace(/_learned$/, ''), learned = () => sel.value.endsWith('_learned');
-  for (const [k, n] of [['nylon', 'Naylon'], ['polyester', 'Polyester'], ['steel', 'Çelik'], ['shockcord', 'Kordon']]) {
+  for (const [k, n] of [['nylon', 'Nylon'], ['polyester', 'Polyester'], ['steel', 'Steel'], ['shockcord', 'Shock cord']]) {
     const b = document.createElement('button');
     b.type = 'button'; b.dataset.v = k; b.innerHTML = `<span class="sw sw-${k}"></span>${n}`;
     b.onclick = () => set(k + (learned() ? '_learned' : ''));
     ropes.append(b);
   }
-  for (const [k, n, t] of [['_learned', 'Öğrenilmiş model', 'lif simülasyonundan eğitilmiş malzeme'], ['', 'Klasik model', 'elle yazılmış, ürüne ayarlı kuvvet eğrisi']]) {
+  for (const [k, n, t] of [['_learned', 'Learned model', 'material trained on the fibre simulation'], ['', 'Classic model', 'a force curve written by hand and fitted to the product']]) {
     const b = document.createElement('button');
     b.type = 'button'; b.dataset.v = k; b.textContent = n; b.title = t;
     b.onclick = () => set(base() + k);
@@ -74,7 +74,7 @@ export function sceneMenu(labels: Label[], picked: (key: string) => void) {
   const host = document.createElement('div'), btn = document.createElement('button'), list = document.createElement('div');
   host.id = 'scenes';
   btn.type = 'button'; btn.className = 'now'; btn.setAttribute('aria-haspopup', 'listbox');
-  list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Sahneler');
+  list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Scenes');
   host.append(btn, list); document.body.append(host);
   const face = (l: Label) => `<svg viewBox="0 0 44 32" aria-hidden="true">${l.icon}</svg><span>${l.name}</span>`;
   const open = (on: boolean) => { list.hidden = !on; btn.setAttribute('aria-expanded', String(on)); };

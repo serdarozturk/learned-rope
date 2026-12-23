@@ -18,6 +18,8 @@ export type Stand = 'beam' | 'posts' | 'bar' | 'pole' | 'tow' | null;
 export interface Workshop {
   /** Shows the scene's props; clampX: where ropes are tied to the beam. */
   show(stand: Stand, clampX: number[]): void;
+  /** The bar's trestles and tie post, taller by dy (m). */
+  raiseBar(dy: number): void;
   /** The tug's hitches at x. */
   tug(x: number): void;
   weight: THREE.Mesh | THREE.Group;     // in a 1 m cube
@@ -80,6 +82,13 @@ export async function loadWorkshop(renderer: THREE.WebGPURenderer, scene: THREE.
     pole: [take('bollard'), put(take('ring'), at.stake[0], 0, at.stake[1])],
     tow: [take('tug')],
   };
+  // legs grow above their braces: every vertex higher than 1.7 m moves up
+  const tall: [THREE.BufferAttribute, Float32Array][] = [];
+  for (const o of stands.bar) o.traverse((q) => {
+    const g = (q as THREE.Mesh).geometry;
+    if (g) tall.push([g.attributes.position as THREE.BufferAttribute, Float32Array.from(g.attributes.position.array)]);
+  });
+  let raised = 0;
   const clamps = Array.from({ length: 4 }, (_, i) => put(i ? get(props.scene, 'clamp').clone() : take('clamp'), 0, at.beamY, 0));
   const wheels = [0, 1, 2, 3].map((i) => get(props.scene, 'wheel_' + i));
   const weight = take('weight');
@@ -91,6 +100,15 @@ export async function loadWorkshop(renderer: THREE.WebGPURenderer, scene: THREE.
     show(stand, clampX) {
       for (const [k, list] of Object.entries(stands)) for (const o of list) o.visible = k === stand;
       clamps.forEach((c, i) => { c.visible = stand === 'beam' && i < clampX.length; if (c.visible) c.position.x = clampX[i]; });
+    },
+    raiseBar(dy) {
+      if (dy === raised) return;
+      raised = dy;
+      for (const [a, y0] of tall) {
+        for (let i = 1; i < y0.length; i += 3) a.array[i] = y0[i] + (y0[i] > 1.7 ? dy : 0);
+        a.needsUpdate = true;
+      }
+      for (const o of stands.bar) o.traverse((q) => { (q as THREE.Mesh).geometry?.computeBoundingSphere(); });
     },
     tug(x) {
       stands.tow[0].position.x = x;
@@ -134,7 +152,7 @@ export class MassPlates {
   }
 
   write(kg: number) {
-    const s = String(Math.round(kg)), now = performance.now();
+    const s = kg < 9.95 ? kg.toFixed(1) : String(Math.round(kg)), now = performance.now();
     if (s === this.text || now - this.when < 120) return;
     this.text = s; this.when = now;
     const x = this.c.getContext('2d')!;

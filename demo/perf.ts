@@ -10,16 +10,16 @@ export const perf = {
 };
 
 export function speedReadout(el: HTMLElement) {
-  el.title = 'Sahne: ekrana saniyede çizilen görüntü. İp: ip fiziğinin saniyede hesaplanan adımı; kopma ve çarpma milisaniyeler sürdüğü için görüntüden çok daha sık hesaplanır. ms: 24 adımın hesap süresi; bungee\'de atlayanın vücudu da içinde ve hesap birkaç saniye önden gider. Çözünürlük: bilgisayar yetişemeyince görüntü daha az noktayla çizilir; ip hesabı değişmez.';
+  el.title = 'Scene: pictures drawn per second. Rope: steps of the rope physics per second; breaks and impacts last milliseconds, so it is computed far more often than it is drawn. ms: time to compute 24 steps; in the bungee jump this includes the jumper\'s body, and it runs a few seconds ahead. Resolution: on a computer that cannot keep up the picture is drawn with fewer pixels; the rope physics does not change.';
   let frames = 0, since = performance.now();
   return () => {
     frames++;
     const now = performance.now(), s = (now - since) / 1000;
     if (s < 0.5) return;
-    if (perf.where !== 'işlemci') perf.timed = 0;    // a time left over from the scene before
+    if (perf.where !== 'CPU') perf.timed = 0;    // a time left over from the scene before
     const rope = perf.steps > 0
-      ? `<span>İp <b>${Math.round(perf.steps / s / 10) * 10}</b> adım/sn</span><span>${perf.where}${perf.timed ? ` <b>${num(perf.ms / perf.timed)}</b> ms` : ''}</span>` : '';
-    el.innerHTML = `<span>Sahne <b>${Math.round(frames / s)}</b> fps</span>${perf.scale < 1 ? `<span>Çözünürlük <b>%${Math.round(100 * perf.scale)}</b></span>` : ''}${rope}`;
+      ? `<span>Rope <b>${Math.round(perf.steps / s / 10) * 10}</b> steps/s</span><span>${perf.where}${perf.timed ? ` <b>${num(perf.ms / perf.timed)}</b> ms` : ''}</span>` : '';
+    el.innerHTML = `<span>Scene <b>${Math.round(frames / s)}</b> fps</span>${perf.scale < 1 ? `<span>Resolution <b>${Math.round(100 * perf.scale)}%</b></span>` : ''}${rope}`;
     perf.steps = perf.ms = perf.timed = 0;
     frames = 0; since = now;
   };
