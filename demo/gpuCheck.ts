@@ -1,6 +1,7 @@
 // Development check (gpu-check.html): the GPU network evaluator against the CPU one
 // (src/material/ropeNet.ts, float64) on the exported test rows and on random inputs, and its
 // speed. Results go to the page and to window.gpuCheck.
+import { crossCheck } from './crossCheck';
 import { loadRopeModel } from '../src/material/ropeNet';
 import { NET_OUT, RopeNetGPU } from '../src/gpu/ropeNetGPU';
 import { ChainGPU } from '../src/gpu/chainGPU';
@@ -105,6 +106,10 @@ result.batch = gpu.batch;
 // ---- the chain: drop test on the CPU (demo/rope/chain.ts) and on the GPU ----
 const mats = await loadLearnedMaterials();
 const ROPE: Record<string, string> = { nylon_learned: 'rope3', polyester_learned: 'braid', steel_learned: 'steel', shockcord_learned: 'elastic' };
+
+// different ropes in one workgroup; /gpu-check.html?only=cross stops after it
+result.cross = await crossCheck(device, gpu, model, mats, ROPE, log);
+if (location.search.includes('only=cross')) { log('tamam'); await new Promise(() => {}); }
 
 // slack: from a loose loop (the drop scene's start) instead of a straight rope already at speed. With
 // short segments the falling slack rope folds; how the folds open decides the rebound (Chain.foldStop)

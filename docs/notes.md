@@ -1460,6 +1460,36 @@ result is then the same with contact on and off.
 - Nine drops on learned nylon, 240 Hz: energy back 34, 68, 81, 92, 100 % for drops 1-5 (measured 35 and
   96 % for drops 1 and 4). From the sixth on the peaks are past the break load and mean nothing.
 
+### Different ropes touch each other (2026-12-23)
+
+Two ropes of a scene used to pass through each other. Now a contact between segments of two ropes is computed as
+one between two segments of the same rope (`pairContact` in `demo/rope/chain.ts`: same gap rule, friction
+0.25, opening of old overlaps without a velocity); the gap is the mean of what each rope keeps from itself.
+
+- **First try, not kept:** each rope solved alone, then the overlaps parted after every substep (positions, and
+  velocities with friction). Light touches worked; a rope pulled by hand (600 N) against a loaded one went through
+  in 4 of 5 rope pairs. The loaded rope is so stiff sideways that its next solve took the correction back.
+- **Kept:** the ropes go through every constraint pass together (`stepTogether` in `demo/rope/ropeContacts.ts`;
+  `Chain.step` is split into open / predict / relax / solve / finish for it). A single rope gives the same
+  numbers as before to the last digit (hand, knot and self-contact tools).
+- **GPU:** a rope is one workgroup, and workgroups cannot wait for each other within a dispatch. So up to 4 ropes
+  share one (`parts` in `src/gpu/chainGPU.ts`): laid one after the other with a broken segment between them, each
+  with its own constants, network, hand, box, peak and break timer. Limit: 256 nodes together, so the
+  four-rope scene went from 81 to 61 nodes per rope. The scene with the classic law beside the learned one
+  runs both ropes on the CPU, because the classic law has no GPU form.
+
+Checked, `tools/cross_test.ts` (CPU, five rope pairs; a swing into a loaded rope, a rope dropped over a taut one,
+a rope pulled against a loaded one by hand, two loose ropes meeting without gravity): nothing goes through, the
+nearest distance is 0.90-1.00 of the gap (0.90: steel on steel under the hand), momentum stays, kinetic energy is lower at the end.
+`/gpu-check.html?only=cross`: four different ropes in one workgroup move as each does alone (0.00 mm, same peaks);
+touching pairs match the CPU in distance, position and peak; 6.4 ms a frame for the four, 7.8 in a workgroup
+each. A single rope gives the same bits as with the old kernel (capstan, drop, heap). In the demo (GPU) four pairs were
+wound 1.25 turns round each other: 13.9-14.0 of 14.0 mm.
+
+Limits: a rope is as thick as it is drawn (twice the real radius for thin ropes). Two ropes on one bar are compared
+by their chords (no scene has that). The weights' boxes still see each other where they were a frame or two ago:
+pushing one 30 kg box into another by hand gave a polyester rope a 2.6 kN jerk, probably from that; not looked into.
+
 ### A coil let go comes to rest (2026-12-23)
 
 Wound round the pole and let go, the rope trembled on the ground for ever (nylon, 2.5 turns: nodes at
@@ -1743,7 +1773,7 @@ straight up. Two causes:
   it (steel 166 MN). So a node meets its own block only once it has been above it (boxClear; on
   the GPU in the node's x.w). Other ropes' blocks are obstacles too (Chain.obstacles), for the
   rope and for its own block; set every frame from where they are at its start, on the GPU from
-  the read-back, a frame or two old. Ropes still do not touch each other.
+  the read-back, a frame or two old. (Ropes touch each other since 2026-12-23: "Different ropes touch each other".)
 - **A line has no side.** At a break the stored strain energy goes along the rope (the recoil of
   the two pieces), and that is the chain's own physics. A rope hanging straight down then falls
   straight down, and its piece stands on the block as a perfect column: unstable (the knot is a

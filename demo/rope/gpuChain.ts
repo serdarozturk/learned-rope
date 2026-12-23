@@ -3,7 +3,7 @@
 // by an asynchronous readback, so what is drawn and shown is one or two frames old; the
 // simulation itself never waits for it.
 import { Chain } from './chain';
-import { ChainGPU } from '../../src/gpu/chainGPU';
+import { CHAIN_MAX_NODES, ChainGPU, MAX_PARTS } from '../../src/gpu/chainGPU';
 import { RopeNetGPU } from '../../src/gpu/ropeNetGPU';
 import { loadRopeModel, type RopeModel } from '../../src/material/ropeNet';
 
@@ -28,21 +28,43 @@ export async function initGpu(): Promise<GpuContext | null> {
 }
 
 export class GpuChain {
-  readonly gpu: ChainGPU;
+  private gpu: ChainGPU | null = null;   // made at the first step, from the CPU chain as it then is
+  private group: GpuChain[] = [this];    // the ropes this one can touch: one workgroup, stepped by the first
+  private part = 0;
   readonly cpu: Chain;   // set-up data (pins, radii, strengths, bars) and the mirrored state
   readonly n: number;
   readonly onGpu = true;
   peak = 0;
   brokeAt = -1;
   private pending = false;
+  private ctx: GpuContext;
+  private net: string;
 
   constructor(ctx: GpuContext, cpu: Chain) {
-    const key = ROPE[cpu.mat.key.replace(/_learned$/, '')];
+    this.ctx = ctx;
+    this.net = ROPE[cpu.mat.key.replace(/_learned$/, '')];
     this.cpu = cpu;
     this.n = cpu.n;
-    this.gpu = new ChainGPU(ctx.device, ctx.net, cpu, ctx.model.nets[key], {
-      ropes: 1, netKey: key, family: ctx.model.index.families.indexOf(key),
+  }
+
+  /** Lets these ropes touch each other, before their first step. False if they are too many. */
+  static join(ropes: GpuChain[]) {
+    if (ropes.length > MAX_PARTS || ropes.reduce((s, r) => s + r.n, 0) > CHAIN_MAX_NODES) return false;
+    ropes.forEach((r, q) => { r.group = ropes; r.part = q; });
+    return true;
+  }
+
+  private make() {
+    const { device, net, model } = this.ctx, g = this.group;
+    const gpu = new ChainGPU(device, net, g.map((r) => r.cpu), g.map((r) => model.nets[r.net]), {
+      ropes: 1, netKey: g.map((r) => r.net), family: g.map((r) => model.index.families.indexOf(r.net)),
     });
+    for (const r of g) {
+      r.gpu = gpu;
+      if (r.cpu.held >= 0) gpu.hold(r.cpu.held, r.cpu.heldTarget, true, r.part);
+      gpu.setObstacles(r.cpu.obstacles, r.part);
+    }
+    return gpu;
   }
 
   // the fields the preview reads, mirrored from the GPU
@@ -59,20 +81,20 @@ export class GpuChain {
   get radius() { return this.cpu.radius; }
   get held() { return this.cpu.held; }
   get heldTarget() { return this.cpu.heldTarget; }
-  set heldTarget(t: number[]) { this.cpu.heldTarget = t; this.gpu.hold(this.cpu.held, t); }
+  set heldTarget(t: number[]) { this.cpu.heldTarget = t; this.gpu?.hold(this.cpu.held, t, false, this.part); }
 
   boxDrop(i: number) { return this.cpu.boxDrop(i); }
   get obstacles() { return this.cpu.obstacles; }
-  set obstacles(ob: number[]) { this.cpu.obstacles = ob; this.gpu.setObstacles(ob); }
+  set obstacles(ob: number[]) { this.cpu.obstacles = ob; this.gpu?.setObstacles(ob, this.part); }
   hang(i: number, kg: number) {
     this.cpu.hang(i, kg);
-    this.gpu.setNode(i, this.cpu.mass[i], this.cpu.nodeR[i], !!this.cpu.pinned[i]);
-    this.gpu.setBox(this.cpu.boxNode);
+    this.gpu?.setNode(i, this.cpu.mass[i], this.cpu.nodeR[i], !!this.cpu.pinned[i], this.part);
+    this.gpu?.setBox(this.cpu.boxNode, this.part);
   }
-  grab(i: number) { this.cpu.grab(i); this.gpu.hold(i, this.cpu.heldTarget, true); }
+  grab(i: number) { this.cpu.grab(i); this.gpu?.hold(i, this.cpu.heldTarget, true, this.part); }
   pin(i: number, on = true) {
     this.cpu.pin(i, on);
-    this.gpu.setNode(i, this.cpu.mass[i], this.cpu.nodeR[i], on);
+    this.gpu?.setNode(i, this.cpu.mass[i], this.cpu.nodeR[i], on, this.part);
   }
   get handMaxForce() { return this.cpu.handMaxForce; }
   /** Hand force (N), from the read-back position of the held node (a frame or two old). */
@@ -82,12 +104,12 @@ export class GpuChain {
     const d = Math.hypot(t[0] - x[3 * i], t[1] - x[3 * i + 1], t[2] - x[3 * i + 2]);
     return Math.min(this.cpu.handStiffness * d, this.cpu.handMaxForce);
   }
-  release() { this.cpu.release(); this.gpu.hold(-1); }
+  release() { this.cpu.release(); this.gpu?.hold(-1, undefined, false, this.part); }
   ropeLength() { return this.cpu.ropeLength(); }
   /** Cuts a share c of the fibres of segment k (Chain.cutSegment). */
   cutSegment(k: number, c: number) {
     const eff = this.cpu.cutSegment(k, c);
-    this.gpu.setStrength(k, this.cpu.strength[k]);
+    this.gpu?.setStrength(k, this.cpu.strength[k], this.part);
     return eff;
   }
   get cutAt() { return this.cpu.cutAt; }
@@ -95,30 +117,36 @@ export class GpuChain {
   /** Puts the nodes at `points`, at rest, keeping the loading history (Chain.place). */
   place(points: number[][]) {
     this.cpu.place(points);
-    this.gpu.place(this.cpu.x);
+    this.gpu?.place(this.cpu.x, this.part);
     this.peak = 0;
     this.gen++;   // a readback in flight still has the old state
   }
   private gen = 0;
 
+  /** One step of this rope and of those it is joined with: call it for each, the first one steps all. */
   step(dt: number) {
-    this.gpu.step(dt);
+    if (this.part > 0) return;
+    const gpu = this.gpu ?? this.make();
+    gpu.step(dt);
     if (this.pending) return;
     this.pending = true;
-    const gen = this.gen;
-    this.gpu.read().then((r) => {
-      if (gen !== this.gen) { this.pending = false; return; }
-      this.cpu.x.set(r.x);
-      this.cpu.tension.set(r.tension);
-      this.cpu.bendFactor.set(r.bend);
-      for (let k = 0; k < this.n - 1; k++) {
-        this.cpu.epsMax[k] = r.seg(k)[1];
-        if (r.broken[k] && !this.cpu.broken[k]) { this.cpu.broken[k] = 1; if (this.brokeAt < 0) this.brokeAt = k; }
-      }
-      this.peak = r.peak;
+    const gens = this.group.map((r) => r.gen);
+    gpu.readAll().then((all) => {
       this.pending = false;
+      this.group.forEach((r, q) => { if (gens[q] === r.gen) r.mirror(all[q]); });
     });
   }
 
-  destroy() { this.gpu.destroy(); }
+  private mirror(r: Awaited<ReturnType<ChainGPU['read']>>) {
+    this.cpu.x.set(r.x);
+    this.cpu.tension.set(r.tension);
+    this.cpu.bendFactor.set(r.bend);
+    for (let k = 0; k < this.n - 1; k++) {
+      this.cpu.epsMax[k] = r.seg(k)[1];
+      if (r.broken[k] && !this.cpu.broken[k]) { this.cpu.broken[k] = 1; if (this.brokeAt < 0) this.brokeAt = k; }
+    }
+    this.peak = r.peak;
+  }
+
+  destroy() { if (this.part === 0) this.gpu?.destroy(); }
 }

@@ -49,7 +49,7 @@ not work from another device. The demo was developed on an RTX 4060 Ti; other gr
    twist and loading history to an energy; the forces are its derivatives.
 3. **Real-time solver** (`src/`, `demo/rope`). A chain of 41 to 81 nodes, 1440 steps per second, asks the
    learned material how each segment responds. Gravity, impact, friction, winding round a pole and contact
-   of the rope with itself come from the solver, not from training. It runs on the graphics card (WGSL
+   of ropes with themselves and each other come from the solver, not from training. It runs on the graphics card (WGSL
    compute) or on the CPU; the two are checked against each other. The bungee jump uses the CPU.
 
 Added by hand, not learned: stiffening at high speed and creep, the strength lost in a sharp bend (a table
@@ -73,7 +73,7 @@ of falling weights on the fibre ropes to come out roughly 15-20 % high.
 fibre simulation, including set and energy loss, but no published test found so far can tell the two apart.
 No measured drop on thin steel rope and no force record of a real bungee jump was found either.
 
-Known gaps: no knots or splices, different ropes pass through each other, ropes do not touch the
+Known gaps: no knots or splices, ropes do not touch the
 workshop's stands or the canyon walls, and no wear, fatigue, temperature or water. The shock cord is
 trained up to 140 % stretch.
 

@@ -135,7 +135,7 @@ export class Chain {
   // other. The rope's diameter; a preview that draws the rope thicker sets the drawn one.
   selfGap: number;
   private pairs = new Int32Array(512); private nPairs = 0;   // segment pairs near each other
-  private selfD: Float64Array;                               // node corrections of one pass
+  selfD: Float64Array;                               // node corrections of one pass
   // Damping (placeholder for the rope hysteresis of the learned model):
   //  * Kelvin-Voigt time constant (s), capped per segment at critical damping, so it mostly
   //    calms the short stretch waves between neighbouring nodes;
@@ -161,7 +161,7 @@ export class Chain {
   wrapSide: Int8Array; wrapBar: Int16Array;
   wrapAng: Float64Array;      // arc angle of each wrapped segment round its bar (rad)
   wrapPhi: Float64Array;      // angle between its nodes round the bar (continued per substep)
-  private segLen: Float64Array;
+  segLen: Float64Array;
   private nrm: Float64Array; private lam: Float64Array;
   private a: Float64Array; private b: Float64Array; private c: Float64Array; private r: Float64Array;
   private active: Uint8Array;
@@ -365,65 +365,85 @@ export class Chain {
 
   step(dt: number) {
     const S = this.substeps, h = dt / S;
-    const { n, x, p, v, w } = this;
-    const hp = this.held >= 0 && !this.pinned[this.held] ? this.handFrom : null;
-    for (let s = 0; s < S; s++) {
-      this.time += h;
-      this.scaleMasses(h);
-      for (const k of this.kickNext) {   // the two ends of a fresh break part sideways
-        const a = 2.3999632 * k, J = this.breakSeed * this.mat.mu * this.L0[k];
-        for (const [i, sg] of [[k, -1], [k + 1, 1]]) {
-          if (w[i] === 0) continue;
-          const dv = sg * J / this.mass[i];
-          v[3 * i] += dv * Math.cos(a); v[3 * i + 2] += dv * Math.sin(a);
-        }
-      }
-      this.kickNext.length = 0;
-      this.startContacts();
-      this.selfContacts(h, true);
-      for (let i = 0; i < n; i++) {
-        const o = 3 * i;
-        p[o] = x[o]; p[o + 1] = x[o + 1]; p[o + 2] = x[o + 2];
-        if (w[i] === 0) continue;
-        v[o + 1] -= G * h * this.mass[i] * w[i];   // gravity acts on the real mass
-        x[o] += v[o] * h; x[o + 1] += v[o + 1] * h; x[o + 2] += v[o + 2] * h;
-      }
-      if (hp) {   // the hand moves along a straight line to the mouse target; spring, capped
-        const t = (s + 1) / S, o = 3 * this.held, k = this.handStiffness, aim = this.handAim;
-        for (let d = 0; d < 3; d++) aim[d] = hp[d] + (this.heldTarget[d] - hp[d]) * t;
-        const dl = Math.hypot(aim[0] - p[o], aim[1] - p[o + 1], aim[2] - p[o + 2]);
-        if (k * dl > this.handMaxForce) {   // the rope slides through the hand
-          const f = this.handMaxForce / (k * dl);
-          for (let d = 0; d < 3; d++) aim[d] = p[o + d] + (aim[d] - p[o + d]) * f;
-        }
-        const me = 1 / w[this.held], kh = k * h * h;
-        for (let d = 0; d < 3; d++) x[o + d] = (me * x[o + d] + kh * aim[d]) / (me + kh);
-        w[this.held] = 1 / (me + kh);
-      }
-      this.lam.fill(0);
-      this.lamB.fill(0);
-      this.wraps();
-      this.findPairs();
-      // contacts between the constraint passes, the rope constraints last: projecting contacts
-      // after the solve leaves sub-mm length errors that a stiff (steel) rope reads as kN
-      for (let it = 0; it < this.iterations; it++) {
-        if (it > 0) this.ground();
-        if (this.bendOn) for (let sw = 0; sw < this.bendSweeps; sw++) this.bendSolve(h);
-        this.selfContacts(h);   // after the bending, whose moments press a knot's parts together
-        this.solve(h, it);
-      }
-      for (let i = 0; i < 3 * n; i++) v[i] = (x[i] - p[i]) / h;
-      if (hp) {
-        const o = 3 * this.held, a = this.handAim;
-        this.handF = this.handStiffness * Math.hypot(a[0] - x[o], a[1] - x[o + 1], a[2] - x[o + 2]);
-      }
-      this.damp(h);
-      if (this.bars.length) this.vSlip.set(v);
-      for (let k = 0; k < n - 1; k++) this.segLen[k] = this.geom(k);
-      this.bend();
-      this.updateTension(h);
+    this.beginStep();
+    for (let s = 0; s < S; s++) this.substep(h, s, S);
+    this.endStep();
+  }
+  // The parts of a step, for ropes that go through their substeps together (ropeContacts.ts)
+  private hp: number[] | null = null;   // where the hand starts from in this step
+  beginStep() { this.hp = this.held >= 0 && !this.pinned[this.held] ? this.handFrom : null; }
+  endStep() { if (this.hp) this.handFrom = [...this.heldTarget]; }
+  /** Substep s of S, of length h. */
+  substep(h: number, s: number, S: number) {
+    this.open(h);
+    this.selfContacts(h, true); this.applyContacts();
+    this.predict(h, s, S);
+    for (let it = 0; it < this.iterations; it++) {
+      this.relax(h, it);
+      this.selfContacts(h); this.applyContacts();   // after the bending, whose moments press a knot's parts together
+      this.solve(h, it);
     }
-    if (hp) this.handFrom = [...this.heldTarget];
+    this.finish(h);
+  }
+  open(h: number) {
+    const { v, w } = this;
+    this.time += h;
+    this.scaleMasses(h);
+    for (const k of this.kickNext) {   // the two ends of a fresh break part sideways
+      const a = 2.3999632 * k, J = this.breakSeed * this.mat.mu * this.L0[k];
+      for (const [i, sg] of [[k, -1], [k + 1, 1]]) {
+        if (w[i] === 0) continue;
+        const dv = sg * J / this.mass[i];
+        v[3 * i] += dv * Math.cos(a); v[3 * i + 2] += dv * Math.sin(a);
+      }
+    }
+    this.kickNext.length = 0;
+    this.startContacts();
+  }
+  predict(h: number, s: number, S: number) {
+    const { n, x, p, v, w, hp } = this;
+    for (let i = 0; i < n; i++) {
+      const o = 3 * i;
+      p[o] = x[o]; p[o + 1] = x[o + 1]; p[o + 2] = x[o + 2];
+      if (w[i] === 0) continue;
+      v[o + 1] -= G * h * this.mass[i] * w[i];   // gravity acts on the real mass
+      x[o] += v[o] * h; x[o + 1] += v[o + 1] * h; x[o + 2] += v[o + 2] * h;
+    }
+    if (hp) {   // the hand moves along a straight line to the mouse target; spring, capped
+      const t = (s + 1) / S, o = 3 * this.held, k = this.handStiffness, aim = this.handAim;
+      for (let d = 0; d < 3; d++) aim[d] = hp[d] + (this.heldTarget[d] - hp[d]) * t;
+      const dl = Math.hypot(aim[0] - p[o], aim[1] - p[o + 1], aim[2] - p[o + 2]);
+      if (k * dl > this.handMaxForce) {   // the rope slides through the hand
+        const f = this.handMaxForce / (k * dl);
+        for (let d = 0; d < 3; d++) aim[d] = p[o + d] + (aim[d] - p[o + d]) * f;
+      }
+      const me = 1 / w[this.held], kh = k * h * h;
+      for (let d = 0; d < 3; d++) x[o + d] = (me * x[o + d] + kh * aim[d]) / (me + kh);
+      w[this.held] = 1 / (me + kh);
+    }
+    this.lam.fill(0);
+    this.lamB.fill(0);
+    this.wraps();
+    this.findPairs();
+  }
+  // contacts between the constraint passes, the rope constraints last: projecting contacts
+  // after the solve leaves sub-mm length errors that a stiff (steel) rope reads as kN
+  relax(h: number, it: number) {
+    if (it > 0) this.ground();
+    if (this.bendOn) for (let sw = 0; sw < this.bendSweeps; sw++) this.bendSolve(h);
+  }
+  finish(h: number) {
+    const { n, x, p, v, hp } = this;
+    for (let i = 0; i < 3 * n; i++) v[i] = (x[i] - p[i]) / h;
+    if (hp) {
+      const o = 3 * this.held, a = this.handAim;
+      this.handF = this.handStiffness * Math.hypot(a[0] - x[o], a[1] - x[o + 1], a[2] - x[o + 2]);
+    }
+    this.damp(h);
+    if (this.bars.length) this.vSlip.set(v);
+    for (let k = 0; k < n - 1; k++) this.segLen[k] = this.geom(k);
+    this.bend();
+    this.updateTension(h);
   }
 
   // angle from node k to node k+1 round its bar in the wrap's sense, continued from wrapPhi
@@ -623,7 +643,7 @@ export class Chain {
     x[o1] += nx * s1; x[o1 + 1] += ny * s1; x[o1 + 2] += nz * s1;
   }
 
-  private solve(h: number, it = 0) {
+  solve(h: number, it = 0) {
     const { x, p, w, L0, nrm, nrmB, a, b, c, r, active, lam, mat, B, R, CP } = this;
     const m = this.n - 1;
     const gam = this.gam;
@@ -997,14 +1017,10 @@ export class Chain {
   // two parts that crossed within the substep go back. Two segments wrapped round the same bar lie
   // on its surface, their chords do not: they are compared along the bar where their arcs overlap.
   // Turns that cross each other on a bar are left alone (in a real rope one rides over the other).
-  private selfContacts(h: number, open = false) {
-    const { x, p, w, selfD: D, selfGap: gap } = this;
-    if (this.nPairs === 0) return;
-    let any = false;
-    const sn = [0, 0, 0, 0, 0], s0 = [0, 0, 0, 0, 0];
+  selfContacts(h: number, open = false) {
+    const { x, p, selfGap: gap } = this;
     for (let c = 0; c < this.nPairs; c++) {
       const i = this.pairs[2 * c], j = this.pairs[2 * c + 1], a = 3 * i, b = 3 * j;
-      let s = 0, t = 0, nx = 0, ny = 0, nz = 0, sep = 0, sep0 = 0, mu = open ? 0 : SELF_MU;
       if (this.wrapSide[i] !== 0 && this.wrapSide[j] !== 0 && this.wrapBar[i] === this.wrapBar[j]) {
         const B = this.bars[this.wrapBar[i]], [V, A] = barAxes(B);
         // angles round the bar: each segment from its lower to its upper end
@@ -1019,60 +1035,20 @@ export class Chain {
         };
         if (at(x, lo) * at(x, hi) < 0) continue;   // crossing
         const mid = 0.5 * (lo + hi);
-        s = (mid - ai) / f; t = (mid - aj) / g;
-        sep0 = at(open ? x : p, mid); sep = at(x, mid);
-        const sg = sep0 >= 0 ? 1 : -1;
-        sep0 *= sg; sep *= sg; mu = 0;   // (the bar holds them along its surface: contacts())
-        if (A === 1) ny = sg; else nz = sg;
-      } else {
-        closest(x, a, b, sn);
-        if (sn[2] ** 2 + sn[3] ** 2 + sn[4] ** 2 >= gap * gap) {
-          // apart now; crossed within the substep only if the side changed (below)
-          if (!(sn[0] > 0 && sn[0] < 1 && sn[1] > 0 && sn[1] < 1)) continue;
-        }
-        closest(open ? x : p, a, b, s0);
-        s = sn[0]; t = sn[1];
-        const d = Math.hypot(sn[2], sn[3], sn[4]), d0 = Math.hypot(s0[2], s0[3], s0[4]);
-        const inner = s > 0 && s < 1 && t > 0 && t < 1;
-        let crossed = inner && s0[0] > 0 && s0[0] < 1 && s0[1] > 0 && s0[1] < 1 && sn[2] * s0[2] + sn[3] * s0[3] + sn[4] * s0[4] < 0;
-        if (crossed) {   // by motion through each other, not by turning through parallel
-          let m = 0;
-          for (let q = 0; q < 3; q++) {
-            m += s0[2 + q] * ((1 - t) * (x[b + q] - p[b + q]) + t * (x[b + 3 + q] - p[b + 3 + q])
-              - (1 - s) * (x[a + q] - p[a + q]) - s * (x[a + 3 + q] - p[a + 3 + q]));
-          }
-          crossed = m < -0.5 * (d + d0) * d0;
-        }
-        if (d >= gap && !crossed) continue;
-        sep0 = d0; sep = crossed ? -d : d;
-        if (d > 1e-7) { const f = (crossed ? -1 : 1) / d; nx = sn[2] * f; ny = sn[3] * f; nz = sn[4] * f; }
-        else if (d0 > 1e-7) { nx = s0[2] / d0; ny = s0[3] / d0; nz = s0[4] / d0; }
-        else ny = 1;
-      }
-      // (open: the overlap itself, opened a step; else no closer than the substep started)
-      const pen = Math.min(gap, open ? sep0 + Math.max(SELF_OPEN * h, SELF_BACK * (gap - sep0)) : sep0) - sep;
-      if (pen <= 0) continue;
-      const b0 = 1 - s, b1 = s, b2 = 1 - t, b3 = t;
-      const W = w[i] * b0 * b0 + w[i + 1] * b1 * b1 + w[j] * b2 * b2 + w[j + 1] * b3 * b3;
-      if (W === 0) continue;
-      // tangential motion of j's point against i's in this substep, cut by mu x depth
-      let cx = 0, cy = 0, cz = 0;
-      if (mu > 0) {
-        const rel = (q: number) => b2 * (x[b + q] - p[b + q]) + b3 * (x[b + 3 + q] - p[b + 3 + q]) - b0 * (x[a + q] - p[a + q]) - b1 * (x[a + 3 + q] - p[a + 3 + q]);
-        cx = rel(0); cy = rel(1); cz = rel(2);
-        const dn = cx * nx + cy * ny + cz * nz;
-        cx -= dn * nx; cy -= dn * ny; cz -= dn * nz;
-        const dt = Math.hypot(cx, cy, cz), f = dt > 1e-12 ? Math.min(1, mu * pen / dt) : 0;
-        cx *= f; cy *= f; cz *= f;
-      }
-      const l = SELF_RELAX / W;
-      cx = (nx * pen - cx) * l; cy = (ny * pen - cy) * l; cz = (nz * pen - cz) * l;
-      if (!any) { D.fill(0); any = true; }
-      const add = (o: number, f: number) => { D[o] += f * cx; D[o + 1] += f * cy; D[o + 2] += f * cz; };
-      add(a, -w[i] * b0); add(a + 3, -w[i + 1] * b1); add(b, w[j] * b2); add(b + 3, w[j + 1] * b3);
+        const sep0 = at(open ? x : p, mid), sg = sep0 >= 0 ? 1 : -1;
+        // no friction: the bar holds them along its surface (contacts())
+        push(this, i, this, j, (mid - ai) / f, (mid - aj) / g, 0, A === 1 ? sg : 0, A === 1 ? 0 : sg, sg * at(x, mid), sg * sep0, gap, 0, h, open);
+      } else pairContact(this, i, this, j, gap, h, open);
     }
-    if (any) for (let o = 0; o < 3 * this.n; o++) x[o] += D[o];
   }
+  // what the contacts of a pass add up to (selfD), together
+  applyContacts() {
+    if (!this.touched) return;
+    for (let o = 0; o < 3 * this.n; o++) this.x[o] += this.selfD[o];
+    this.selfD.fill(0);
+    this.touched = false;
+  }
+  touched = false;
 
   // Penetration a substep starts with is removed without a velocity, before the prediction: only
   // what the motion of the substep pushes in is a contact. A weight's box grows with the weight
@@ -1339,12 +1315,68 @@ export class Chain {
   }
 }
 
+const sn = [0, 0, 0, 0, 0], s0 = [0, 0, 0, 0, 0];
+/** Contact between the straight segments i of A and j of B, which may be the same rope: its
+ *  correction goes to their selfD (Chain.selfContacts has the reasoning). */
+export function pairContact(A: Chain, i: number, B: Chain, j: number, gap: number, h: number, open: boolean) {
+  const a = 3 * i, b = 3 * j;
+    closest(A.x, a, b, sn, B.x);
+    if (sn[2] ** 2 + sn[3] ** 2 + sn[4] ** 2 >= gap * gap) {
+      // apart now; crossed within the substep only if the side changed (below)
+      if (!(sn[0] > 0 && sn[0] < 1 && sn[1] > 0 && sn[1] < 1)) return;
+    }
+    closest(open ? A.x : A.p, a, b, s0, open ? B.x : B.p);
+    const s = sn[0], t = sn[1];
+    const d = Math.hypot(sn[2], sn[3], sn[4]), d0 = Math.hypot(s0[2], s0[3], s0[4]);
+    const inner = s > 0 && s < 1 && t > 0 && t < 1;
+    let crossed = inner && s0[0] > 0 && s0[0] < 1 && s0[1] > 0 && s0[1] < 1 && sn[2] * s0[2] + sn[3] * s0[3] + sn[4] * s0[4] < 0;
+    if (crossed) {   // by motion through each other, not by turning through parallel
+      let m = 0;
+      for (let q = 0; q < 3; q++) {
+        m += s0[2 + q] * ((1 - t) * (B.x[b + q] - B.p[b + q]) + t * (B.x[b + 3 + q] - B.p[b + 3 + q])
+          - (1 - s) * (A.x[a + q] - A.p[a + q]) - s * (A.x[a + 3 + q] - A.p[a + 3 + q]));
+      }
+      crossed = m < -0.5 * (d + d0) * d0;
+    }
+    if (d >= gap && !crossed) return;
+    let nx = 0, ny = 0, nz = 0;
+    if (d > 1e-7) { const f = (crossed ? -1 : 1) / d; nx = sn[2] * f; ny = sn[3] * f; nz = sn[4] * f; }
+    else if (d0 > 1e-7) { nx = s0[2] / d0; ny = s0[3] / d0; nz = s0[4] / d0; }
+    else ny = 1;
+  push(A, i, B, j, s, t, nx, ny, nz, crossed ? -d : d, d0, gap, open ? 0 : SELF_MU, h, open);
+}
+// the contact at the fractions s and t, normal n from i to j, separation now and at the start
+function push(A: Chain, i: number, B: Chain, j: number, s: number, t: number, nx: number, ny: number, nz: number, sep: number, sep0: number, gap: number, mu: number, h: number, open: boolean) {
+  const a = 3 * i, b = 3 * j;
+  // (open: the overlap itself, opened a step; else no closer than the substep started)
+  const pen = Math.min(gap, open ? sep0 + Math.max(SELF_OPEN * h, SELF_BACK * (gap - sep0)) : sep0) - sep;
+  if (pen <= 0) return;
+  const b0 = 1 - s, b1 = s, b2 = 1 - t, b3 = t;
+  const W = A.w[i] * b0 * b0 + A.w[i + 1] * b1 * b1 + B.w[j] * b2 * b2 + B.w[j + 1] * b3 * b3;
+  if (W === 0) return;
+  // tangential motion of j's point against i's in this substep, cut by mu x depth
+  let cx = 0, cy = 0, cz = 0;
+  if (mu > 0) {
+    const rel = (q: number) => b2 * (B.x[b + q] - B.p[b + q]) + b3 * (B.x[b + 3 + q] - B.p[b + 3 + q]) - b0 * (A.x[a + q] - A.p[a + q]) - b1 * (A.x[a + 3 + q] - A.p[a + 3 + q]);
+    cx = rel(0); cy = rel(1); cz = rel(2);
+    const dn = cx * nx + cy * ny + cz * nz;
+    cx -= dn * nx; cy -= dn * ny; cz -= dn * nz;
+    const dt = Math.hypot(cx, cy, cz), f = dt > 1e-12 ? Math.min(1, mu * pen / dt) : 0;
+    cx *= f; cy *= f; cz *= f;
+  }
+  const l = SELF_RELAX / W;
+  cx = (nx * pen - cx) * l; cy = (ny * pen - cy) * l; cz = (nz * pen - cz) * l;
+  A.touched = B.touched = true;
+  const add = (D: Float64Array, o: number, f: number) => { D[o] += f * cx; D[o + 1] += f * cy; D[o + 2] += f * cz; };
+  add(A.selfD, a, -A.w[i] * b0); add(A.selfD, a + 3, -A.w[i + 1] * b1); add(B.selfD, b, B.w[j] * b2); add(B.selfD, b + 3, B.w[j + 1] * b3);
+}
+
 /** Nearest points of the segments from node offsets a (a..a+3) and b in q: their fractions s, t and
  *  the vector from the first to the second, into out. */
-export function closest(q: ArrayLike<number>, a: number, b: number, out: number[]) {
+export function closest(q: ArrayLike<number>, a: number, b: number, out: number[], r = q) {
   const ux = q[a + 3] - q[a], uy = q[a + 4] - q[a + 1], uz = q[a + 5] - q[a + 2];
-  const vx = q[b + 3] - q[b], vy = q[b + 4] - q[b + 1], vz = q[b + 5] - q[b + 2];
-  const rx = q[a] - q[b], ry = q[a + 1] - q[b + 1], rz = q[a + 2] - q[b + 2];
+  const vx = r[b + 3] - r[b], vy = r[b + 4] - r[b + 1], vz = r[b + 5] - r[b + 2];
+  const rx = q[a] - r[b], ry = q[a + 1] - r[b + 1], rz = q[a + 2] - r[b + 2];
   const A = Math.max(ux * ux + uy * uy + uz * uz, 1e-18), E = Math.max(vx * vx + vy * vy + vz * vz, 1e-18);
   const B = ux * vx + uy * vy + uz * vz, c = ux * rx + uy * ry + uz * rz, f = vx * rx + vy * ry + vz * rz;
   const den = A * E - B * B, cl = (y: number) => Math.min(1, Math.max(0, y));

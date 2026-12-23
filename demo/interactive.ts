@@ -8,6 +8,7 @@ import { Chain, G, weakest, weightSide } from './rope/chain';
 import { CUTS, MATERIALS, RopeMaterial, bendEfficiency } from './rope/materials';
 import { loadLearnedMaterials } from './rope/learned';
 import { GpuChain, initGpu } from './rope/gpuChain';
+import { stepTogether } from './rope/ropeContacts';
 import { RopeMesh, lookOf } from './rope/ropeMesh';
 import { dropShape } from './rope/dropShape';
 import { HITCH_Y, towShape } from './rope/towShape';
@@ -48,6 +49,8 @@ const DROP_HOLD = 0.8;   // s
 // far finer steps without it. Nylon 5.9 and polyester 8.6 kN either way.
 const DROP_SLOW = 4;
 const DROP_N = 41;
+// four ropes that can touch share one GPU workgroup of 256 nodes (src/gpu/chainGPU.ts)
+const COMPARE_N = 61;
 // the compare scene, left to right
 const COMPARE: [string, string][] = [
   ['nylon_learned', 'naylon'], ['polyester_learned', 'polyester'], ['steel_learned', 'çelik'], ['shockcord_learned', 'kordon'],
@@ -168,13 +171,14 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   // ropes: a pool of smooth tubes and weight blocks (one in use, four in the compare scene)
   const massPlates = new MassPlates(), plainBox = new THREE.BoxGeometry(1, 1, 1), plainMat = new THREE.MeshStandardMaterial({ color: 0x3a4048 });
   const pool = COMPARE.map(() => {
-    const mesh = new RopeMesh(N - 1), dropMesh = new RopeMesh(DROP_N - 1);   // one of them shows
+    const meshes = new Map([N, COMPARE_N, DROP_N].map((n) => [n, new RopeMesh(n - 1)]));   // by nodes; one of them shows
     const weight = new THREE.Group();        // fills a 1 m cube, scaled to the block's side
     weight.add(new THREE.Mesh(plainBox, plainMat));
-    mesh.mesh.visible = dropMesh.mesh.visible = weight.visible = false;
+    weight.visible = false;
+    for (const m of meshes.values()) { m.mesh.visible = false; scene.add(m.mesh); }
     const fray = new Fray();
-    scene.add(mesh.mesh, dropMesh.mesh, weight, fray.group);
-    return { mesh, dropMesh, weight, fray };
+    scene.add(weight, fray.group);
+    return { meshes, weight, fray };
   });
   // the workshop: loaded with the first scene that shows it (the bungee jump does without)
   let shop: Workshop | null = null, shopLoading = false;
@@ -283,7 +287,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const heatIn = ui.querySelector<HTMLInputElement>('#heat')!;
   const legend = ui.querySelector<HTMLDivElement>('#legend')!;
   heatIn.onchange = () => {
-    for (const p of pool) for (const q of [p.mesh, p.dropMesh]) q.setHeat(heatIn.checked);
+    for (const p of pool) for (const q of p.meshes.values()) q.setHeat(heatIn.checked);
     legend.style.display = heatIn.checked ? '' : 'none';
   };
 
@@ -301,8 +305,9 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     const visR = Math.max(mat.diameter, 0.006);   // drawn at 2x the real radius so thin ropes stay visible
     cpu.selfGap = 2 * visR;                       // and kept that far from itself, so its turns do not sink into each other
     setup(cpu);
-    const chain = gpuCtx && gpuIn.checked && mat.branch ? new GpuChain(gpuCtx, cpu) : cpu;
-    const { weight, fray } = pool[slot], mesh = pts.length === DROP_N ? pool[slot].dropMesh : pool[slot].mesh;
+    // (the classic law has no GPU form, and the two ropes of its scene can touch: both on the CPU)
+    const chain = gpuCtx && gpuIn.checked && mat.branch && scenario !== 'classic' ? new GpuChain(gpuCtx, cpu) : cpu;
+    const { weight, fray } = pool[slot], mesh = pool[slot].meshes.get(pts.length)!;
     mesh.setLook(lookOf(mat.key), visR / (mat.diameter / 2));
     mesh.mesh.visible = true;
     fray.setLook(lookOf(mat.key));
@@ -399,7 +404,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   }
   function rebuild() {
     for (const r of ropes) if (r.chain instanceof GpuChain) r.chain.destroy();
-    for (const p of pool) { p.mesh.mesh.visible = p.dropMesh.mesh.visible = false; p.weight.visible = false; p.fray.group.visible = false; }
+    for (const p of pool) { for (const m of p.meshes.values()) m.mesh.visible = false; p.weight.visible = false; p.fray.group.visible = false; }
     closeup.show(false); near = 0; slowBy = 1; broke = null; brokeFor = 0; known.clear(); tied.clear();
     scenario = scnSel.value as Scenario;
     showBungee(scenario === 'bungee');
@@ -420,8 +425,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       ropes = COMPARE.map(([key, name], j) => {
         const mat = ALL.find((m) => m.key === key)!;
         const x0 = (j - (COMPARE.length - 1) / 2) * COMPARE_DX;
-        const pts = Array.from({ length: N }, (_, i) => [x0, BEAM_Y - i * LENGTH / (N - 1), 0]);
-        return makeRope(mat, pts, j, name, LENGTH, N - 1, (c) => c.pin(0));
+        const pts = Array.from({ length: COMPARE_N }, (_, i) => [x0, BEAM_Y - i * LENGTH / (COMPARE_N - 1), 0]);
+        return makeRope(mat, pts, j, name, LENGTH, COMPARE_N - 1, (c) => c.pin(0));
       });
     } else if (scenario === 'drop') {
       // the weights hang on the ropes at once (held), and are let go after DROP_HOLD
@@ -502,6 +507,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         }
       })];
     }
+
+    if (ropes.length > 1 && ropes.every((r) => r.chain instanceof GpuChain)) GpuChain.join(ropes.map((r) => r.chain as GpuChain));
 
     // camera: framed for the scene when the scene changes (a reset keeps the user's view)
     const view = (s: Scenario) => (s === 'tow' ? 3 : s === 'free' ? 4 : s === 'pole' ? 2 : MULTI(s) ? 1 : 0);
@@ -895,7 +902,9 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         stepHook?.(simT); moveHand(hs);
         if (scenario === 'tow') driveVehicle(hs);
         const c0 = performance.now();
-        for (const r of ropes) r.chain.step(hs);
+        // ropes that can touch go through their steps together
+        if (ropes.length > 1 && ropes.every((r) => r.chain instanceof Chain)) stepTogether(ropes.map((r) => r.chain as Chain), hs);
+        else for (const r of ropes) r.chain.step(hs);
         const gpus = ropes.filter((r) => r.chain instanceof GpuChain).length;
         perf.steps += ropes[0].chain instanceof GpuChain ? ropes[0].chain.cpu.substeps : ropes[0].chain.substeps;
         perf.where = gpus === 0 ? 'işlemci' : gpus === ropes.length ? 'ekran kartı' : 'ekran kartı + işlemci';
