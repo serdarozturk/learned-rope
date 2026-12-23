@@ -341,6 +341,38 @@ Simulation: `RD_PULSE=1 RD_RUN=0.7 RD_HZ=480 RD_ROPES=nylon_learned` `tools/redr
 - One sample of another maker's rope, so treat it as a strong hint, not proof.
 - The first version of this comparison (2026-12-22) blamed the learned law for losing far too much energy. The law was fine; the chain's fold rule was wrong (docs/notes.md, "The fold rule ate the rebound").
 
+### Spliced lanyards and 1945 nylon: drops without knots (added 2026-12-23)
+
+Sources: [NBSIR 76-1146](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/nbsir76-1146.pdf) (1976), Tables A-11
+to A-13 and Fig. A-11; Newman & Wheeler, "Impact Strength of Nylon and Sisal Ropes",
+J. Res. NBS 35, 417 (1945), Table 6. Both are scans, read by eye and from their text layer.
+**Neither has a drop on steel wire rope.**
+
+**1976.** Commercial lanyards, eyes spliced (no knots, no belt), rigid weight falling 6 ft. Peak force in
+lbf as measured by a manufacturer, and as NBS calculated it from slow pulls of two samples of each type:
+
+| lanyard (observed break, lbf) | length ft | 250 lb: measured | calculated | 350 lb: measured | calculated |
+|---|---|---|---|---|---|
+| 1/2 in nylon (5840) | 6 | 2597 | 3319, 2729 | 3896 | 4560, 3726 |
+| | 8 | 2277 | 2754, 2287 | 3130 | 3823, 3152 |
+| | 10 | 1910 | 2371, 1999 | 3143 | 3322, 2786 |
+| 5/8 in nylon (8710, snap hook failed first) | 6 | 2565 | 3314, 3363 | 3410 | 4429, 4341 |
+| | 8 | 2465 | 2737, 2826 | 3145 | 3692, 3698 |
+| | 10 | 2330 | 2359, 2474 | 2930 | 3212, 3257 |
+| 1/2 in polyester (5583) | 6 | 4130, off scale | 4302, 4286 | off scale | 5620, 5581 |
+| | 8 | 3762 | 3610, 3617 | off scale | 4736, 4830 |
+| | 10 | 3483 | 3154, 3176 | 4582 | 4147, 4163 |
+
+- Slow pull to drop, mean calculated / measured: 1/2 in nylon 1.09, 5/8 in nylon 1.17, polyester 0.93.
+- Pulse width at half height: nylon 0.11-0.18 s, polyester 0.07-0.10 s, longer for longer lanyards.
+- Stretch at break of the whole lanyard, read off the figure (about +-1 %): 1/2 in nylon 39 and 53 %,
+  5/8 in nylon 47 %, 1/2 in polyester 25 and 36 %. Two samples of one type differ by a third.
+
+**1945.** Three-strand 7/16 in nylon, spliced eyes: breaks at 4200 lbf and 52.7 % stretch in a slow pull. In
+falls of twice the length it held 254-309 lb (5 ft) and 268-328 lb (10 ft); breaks began at 278 and
+298 lb, where the slow curve's energy predicts 247 and 249. So an impact takes some 12-20 % more
+energy than the slow curve holds, at about the same stretch. No force was measured.
+
 ### Bungee: design strain of 2–3 with peak tension near 3× body weight
 
 | Quantity | Value | Conditions | Source | Quality |

@@ -1519,8 +1519,29 @@ lowest point against the weight's lost height).
   nodes, 60 or 240 Hz.
 - Nine measured drops again, energy back in drops 1-4: learned 44, 73, 97, 109 %, classic 55, 94, 106, 117 %
   (measured 35 and 96 % in drops 1 and 4). **The earlier exact match of drop 1 (35 %) was the drag.**
-- No measured drop on thin steel rope found. Three candidates could not be read (two behind a robot check;
-  NBSIR 76-1146 and J. Res. NBS 35, 417 are over the reader's size limit).
+- No measured drop on thin steel rope found. Two candidates sit behind a robot check. NBSIR 76-1146 and
+  J. Res. NBS 35, 417 have since been read: no steel in either, but nylon and polyester (next section).
+
+### Drops of spliced lanyards: the ropes differ more than the method errs (2026-12-23)
+
+Data in [literature.md](literature.md), "Spliced lanyards"; tool `tools/lanyard_drops.ts`. These are the first
+measured drops here without knots. Mean peak against measured, as a share of the break load:
+
+| | method: slow curve of the same rope | ours, weight scaled by break load | ours, scaled by stretch at break too |
+|---|---|---|---|
+| 1/2 in nylon | 1.09 | learned 1.21, classic 1.24 | 0.90, 0.94 |
+| 5/8 in nylon | 1.17 | 1.36, 1.41 | 1.02, 1.06 |
+| 1/2 in polyester | 0.93 | 1.11, 1.07 | 0.59, 0.64 (not a fair scaling, see below) |
+
+- **Method.** Predicting a drop from a slow pull is 9-17 % high for nylon (PMI's 39 drops, not nylon alone: 14 %)
+  and 7 % low for polyester. NBS used no rate term; ours raises nylon's force further. Nylon takes up
+  more energy in a fast pull than in a slow one (1945 paper: 12-20 %), which a pure stiffening cannot give.
+- **Rope.** Our nylon breaks at 31 %, these at 39-53 %. Ours follows its own datasheet (Marlow, 20 %
+  at half the break load), so this is another product, not an error. It explains most of the 21-41 %.
+- The second scaling assumes curves of the same shape. The polyester lanyards' curves are far more curved
+  than our braid's, so they hold less energy than break load x stretch says; the row shows only that.
+- Classic and learned differ by 2-5 points. This data cannot rank them.
+- Nothing changed in the model or the demo. No retraining follows from this.
 
 ### The fold rule ate the rebound (2026-12-23)
 
