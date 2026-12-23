@@ -1514,7 +1514,9 @@ in one frame (30 kg: 4.3 kN on average over it). Most pushes stay at 0.5-1.5 kN 
 Contact between ropes, drop scene and tow scene: the same numbers as before to the last digit.
 
 Open: the GPU chain still takes the other boxes as walls (`setObstacles`), so the four-rope scene in the demo
-changes only when the kernel has the same contact.
+changes only when the kernel has the same contact. It is written on the branch `gpu-weights`, type-checked
+but not run (the GPU was busy with the shock cord data): run `/gpu-check.html?only=cross`, then the full page,
+then merge.
 
 ### A coil let go comes to rest (2026-12-23)
 
