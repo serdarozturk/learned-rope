@@ -2872,3 +2872,16 @@ tests 1.03 / 0.73 / 0.68. The model file carries the v11 table for nylon (`cut_t
 - Settling: 100 kg 0.94-1.03 -> 0.98-0.99 kN, 225 kg +-0.04 -> +-0.05, 300 kg and 600 kg as before.
 - Within 3 %: single drops, drop scene, lanyards, tow scene, hand. Capstan holds at 1.5 : 1 and slides at 2.5 : 1 as before. Pole at most 0.95 kN.
 - Bending 10 % softer (cantilever 0.2 m: 38 -> 43 mm), within what one training differs from the next.
+
+## Shock cord to 175 %: data in parts (started 2026-12-23)
+
+- **Cases.** `axlk` in `dataset.py`: 12 straight cases whose first peaks fill 115-175 % strain. Even ones load to 0.7-1.0 of the
+  peak again and unload (the bounces of a jump), odd ones are pulled on past the peak to 175 %. The order spreads any
+  first few over the whole range, so a part of the set is usable. 300 records per 250 % instead of 150: the lock is steep.
+- **Stop and resume inside a case.** `run_case(checkpoint=..., stop=...)` saves the solver, the drive and the records
+  every 5 minutes and at a stop; `gen` run again goes on from there. A nylon case stopped twice differs
+  from an uninterrupted one by as much as two uninterrupted ones from each other (load 0.1 N of 1090).
+- **To go on:** three at a time, in `ml/`:
+  `DS_PART=k/3 DS_SCENARIOS=axlk DS_START_UNTIL=23:15 DS_UNTIL=23:55 .venv/bin/python scripts/dataset.py gen 0 12 elastic`, k = 0, 1, 2.
+- **Then:** add `axlk` to the straight scenarios of `train.py` (and to the shock cord's set table in `export_model.py`),
+  retrain the shock cord alone, check it against its old tests and the bungee jump.

@@ -6,8 +6,10 @@ whose ends are pulled and whose arcs are laid on or lifted off, in any order.
   free bending    no pins, the arcs keep their length and their curvature goes up and down
                   (the shape a rope bent by its ends takes by itself), at low tension
 """
+import os
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 import warp as wp
@@ -36,6 +38,7 @@ class Case:
     preload: float = 0.0            # free bending: tension before bending (fraction of mbl)
     cuts: list = field(default_factory=list)      # [(fiber, height as a fraction of the length)]
     stop_strain: float | None = None   # final pull ends here instead of at failure
+    records: int = 150              # records over a pull to about the break strain
     seed: int = 0
 
 
@@ -140,11 +143,44 @@ class ProtocolSim(PinsSim):
 BEND_SUBSTEPS = 40000     # one full bend, as in pins.run_pins
 SETTLE_SUBSTEPS = 4000
 FRAME = 100
-RECORDS_PER_PULL = 150    # records over a pull to about the break strain
 MAX_RECORDS = 4000
 
 
-def run_case(spec, case: Case, verbose=False):
+class Stopped(Exception):
+    """run_case ended before the case was done; its checkpoint holds the state."""
+
+
+def save_state(path, sim, log, case, elapsed):
+    """The whole state after a step: every warp array of the sim, the drive and all records so far.
+    Atomic (tmp file, then rename)."""
+    b, path = sim.bend, Path(path)
+    out = {f"sim__{k}": v.numpy() for k, v in vars(sim).items() if isinstance(v, wp.array)}
+    out.update({f"log__{k}": np.array(v) for k, v in log.items()})
+    out.update({f"rec__{k}": np.array(v) for k, v in sim.recorder.rec.items()})
+    tmp = path.with_name(path.name + ".tmp.npz")
+    np.savez(tmp, case=repr(case), elapsed=elapsed, tick=sim.tick, centres=sim.centres, dissip_total=sim.dissip_total,
+             drive=np.array([b["t"], b["lam"], *b["u"], *b["v"]]), **out)
+    os.replace(tmp, path)
+
+
+def load_state(z, sim):
+    """Restore a state of save_state into a sim set up for the same case."""
+    b = sim.bend
+    for k in z.files:
+        if k.startswith("sim__"):
+            getattr(sim, k[5:]).assign(z[k])
+        elif k.startswith("rec__"):
+            sim.recorder.rec[k[5:]] = list(z[k])
+    sim.tick, sim.centres, sim.dissip_total = int(z["tick"]), z["centres"], z["dissip_total"].copy()
+    d = [float(q) for q in z["drive"]]
+    b["t"], b["lam"], b["u"], b["v"] = d[0], d[1], d[2:4], d[4:6]
+
+
+def run_case(spec, case: Case, verbose=False, checkpoint=None, save_every=300.0, stop=None):
+    """checkpoint: .npz path; the state goes there every save_every seconds, and a run that finds it
+    continues from it. stop: function asked after every step; when true the state is saved and Stopped
+    raised. Continuing repeats the load program with the logged loads up to the saved step (no
+    simulation), then restores the state, so the program itself needs no saving."""
     cfg = SimConfig(seed=case.seed, iterations=spec.solver_iterations, **QS_CFG)
     sim = ProtocolSim(spec, cfg)
     for fiber, where in case.cuts:
@@ -167,7 +203,27 @@ def run_case(spec, case: Case, verbose=False):
         ends = ends[1:]
     legs = [np.where((rec.s > lo) & (rec.s < hi))[0] for lo, hi in ends]
 
+    done, n_done, before = None, 0, 0.0
+    if checkpoint and Path(checkpoint).exists():
+        with np.load(checkpoint) as z:
+            done = {k: z[k] for k in z.files if k.startswith("log__")}
+            n_done, before = len(z["log__load"]), float(z["elapsed"])
+            if str(z["case"]) != repr(case):
+                raise ValueError(f"{checkpoint} is the state of another case")
+    saved = time.time()
+
     def step(frames, stage):
+        nonlocal saved
+        i = len(log["load"])
+        if i < n_done:
+            for k in log:
+                v = done["log__" + k][i]
+                log[k].append(v.copy() if np.ndim(v) else v.item())
+            b["u"], b["lam"] = list(log["u"][-1]), log["lam"][-1]
+            if i == n_done - 1:
+                with np.load(checkpoint) as z:
+                    load_state(z, sim)
+            return log["load"][-1], log["strain"][-1], log["n_broken"][-1]
         for _ in range(frames):
             sim.frame(FRAME)
         F = rec.record()
@@ -184,6 +240,13 @@ def run_case(spec, case: Case, verbose=False):
         if verbose and len(log["load"]) % 25 == 0:
             print(f"  {stage:5s} lam {b['lam']:.2f} strain {strain:8.4f} load {load:9.1f} N broken {nb:4d} "
                   f"util {rec.rec['util'][-1].max():.2f}  {time.time() - t0:5.0f} s", flush=True)
+        if checkpoint:
+            ending = stop is not None and stop()
+            if ending or time.time() - saved > save_every:
+                save_state(checkpoint, sim, log, case, before + time.time() - t0)
+                saved = time.time()
+            if ending:
+                raise Stopped(f"{len(log['load'])} records, strain {strain:.3f}")
         return load, strain, nb
 
     def bend(lam):
@@ -199,7 +262,7 @@ def run_case(spec, case: Case, verbose=False):
     ends_speed = min(QS_SPEED * sim.min_wave_speed, max_strain * gauge / (96000 * cfg.dt))
     v = 0.5 * ends_speed
     per_pull = (max_strain / 6.0 if spec.max_strain is None else max_strain) * gauge / (2 * v * cfg.dt * FRAME)
-    stride = max(1, int(round(per_pull / RECORDS_PER_PULL)))
+    stride = max(1, int(round(per_pull / case.records)))
 
     def go(sign):
         sim.set_speed(0.0 if case.pull == "one" else -sign * v, sign * (2 * v if case.pull == "one" else v))
@@ -243,5 +306,5 @@ def run_case(spec, case: Case, verbose=False):
     out.update(name=spec.name, gauge=gauge, length=spec.length, mbl=case.mbl, stride=stride, seed=case.seed,
                curve_s=c["s"], curve_kappa=c["kappa"], centres=sim.centres, edge=edge, mu_pin=case.mu_pin,
                strand=np.array(spec.strand), break_time=sim.break_time.numpy()[sim.break_time.numpy() >= 0],
-               finished=len(log["load"]) < MAX_RECORDS, elapsed=time.time() - t0)
+               finished=len(log["load"]) < MAX_RECORDS, elapsed=before + time.time() - t0)
     return out

@@ -8,7 +8,12 @@ scenario always has the same parameters, so a set can be extended without redoin
   uv run python scripts/dataset.py set 0 5 rope3 steel   # the real set: blocks 0..4, one block = 20 cases per
                                                          # rope in the shares of SCENARIOS
   uv run python scripts/dataset.py report                # coverage and run times of what is on disk
-Env: DS_SCENARIOS=ax,pin  DS_DIR=ml/data/dataset  DS_UNTIL=22:15 (start no new case after this time)
+Env: DS_SCENARIOS=ax,pin  DS_DIR=ml/data/dataset  DS_UNTIL=22:15 (stop at this time)
+     DS_START_UNTIL=21:30 (start no new case after this time; those running go on to DS_UNTIL)
+     DS_PART=0/3 (only every third case, from the first: for three runs at the same time)
+
+A case that is stopped (DS_UNTIL, or the process ends) continues from its last state when `gen` / `set` is
+run again: <case>.state.npz next to the results, saved every 5 minutes and at the stop.
 """
 import json
 import os
@@ -23,7 +28,7 @@ from rope_sim.geometry import RopeSpec
 from rope_sim.materials import STEEL
 from rope_sim.pins import PinPath, path_length, run_pins
 from rope_sim.products import PRODUCTS
-from rope_sim.protocol import Case, run_case
+from rope_sim.protocol import Case, Stopped, run_case
 from rope_sim.record import slab_strains
 from rope_sim.tensile import run_tensile
 
@@ -47,7 +52,10 @@ STRAIGHT = 0.20       # specimen length (m); 0.13 m between the protected ends
 # the break load, where a drop catch goes; the targets below stop at 75 %)
 # (axst: nylon only, 40 cases spread evenly over the STRAIN the unloading starts from, 2-30 %; not
 # part of the blocks: DS_SCENARIOS=axst dataset.py gen 0 40 rope3)
-SCENARIOS = {"ax": 4, "cut": 3, "pin": 5, "slide": 3, "two": 3, "free": 2, "axhi": 1, "axst": 0}
+# (axlk: shock cord only, 12 cases of cycles up to 175 % strain, into the sheath lock: DS_SCENARIOS=axlk
+# dataset.py gen 0 12 elastic. Any first few of them cover the strains evenly)
+SCENARIOS = {"ax": 4, "cut": 3, "pin": 5, "slide": 3, "two": 3, "free": 2, "axhi": 1, "axst": 0, "axlk": 0}
+CORD_LOCK = 1.75      # converged at 4 iterations up to here (notes, "Shock cord past sheath lock")
 # first loading of the simulated nylon rope (rope3_ax_000), strain -> load / mbl
 NYLON_VIRGIN = ((0, 0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.22, 0.24, 0.26, 0.28, 0.30),
                 (0, 0.028, 0.067, 0.107, 0.151, 0.198, 0.248, 0.304, 0.366, 0.434, 0.509, 0.592, 0.677, 0.777, 0.884, 0.951))
@@ -96,6 +104,19 @@ def targets_strata(rng, i):
     return out + [h, down(h)], float(peaks[-1])
 
 
+def targets_lock(rng, i):
+    """Shock cord cycles and the strain the last loading ends at. The first peaks fill 115-175 % evenly.
+    Even cases load to 0.7-1.0 of the peak again and unload, as the bounces of a jump do; odd ones
+    are pulled on to 175 %, past the peak. Half of the unloadings go to slack."""
+    top = 1.15 + (CORD_LOCK - 1.15) * ((5 * i + 11) % 12 + rng.random()) / 12
+    down = lambda h: float(h * rng.choice([0.0, rng.uniform(0.1, 0.6)]))
+    out = [float(top), down(top)]
+    if i % 2:
+        return out, CORD_LOCK
+    again = float(top * rng.uniform(0.7, 1.0))
+    return out + [again, down(again)], 1e-6      # ends with the unloading
+
+
 def free_path(arc, angles, d):
     """Path whose arcs have the total length `arc` and the given angles. PinPath wants a pin
     radius; its arc radius is that plus half the rope and a 2 % clearance."""
@@ -129,6 +150,10 @@ def make_case(key, scenario, i):
         t, top = targets_strata(rng, i)
         # no pull to failure: the last loading ends just past the largest strain so far
         return Case(STRAIGHT, targets=t, **dict(kw, stop_strain=top + 0.01))
+    if scenario == "axlk":
+        assert key == "elastic"
+        t, end = targets_lock(rng, i)
+        return Case(STRAIGHT, targets=t, records=300, **dict(kw, stop_strain=end))
     if scenario == "free":
         # the whole rope between the clamps bends, over three lay lengths or more (clamped
         # ends stop the fibers from sliding; over whole lays the length differences cancel)
@@ -182,15 +207,22 @@ def cases(lo, hi, keys, blocks=False):
 def gen(lo, hi, keys, blocks=False):
     OUT.mkdir(parents=True, exist_ok=True)
     until = os.environ.get("DS_UNTIL")
-    for key, sc, i in cases(lo, hi, keys, blocks):
+    late = lambda t=until: bool(t) and time.strftime("%H:%M") >= t
+    part, parts = (int(q) for q in os.environ.get("DS_PART", "0/1").split("/"))
+    for key, sc, i in list(cases(lo, hi, keys, blocks))[part::parts]:
         path = OUT / f"{key}_{sc}_{i:03d}.npz"
         if path.exists():
             continue
-        if until and time.strftime("%H:%M") >= until:
+        if late() or (late(os.environ.get("DS_START_UNTIL")) and not path.with_suffix(".state.npz").exists()):
             print(f"stopped at {time.strftime('%H:%M')} before {path.name}")
             return
         case = make_case(key, sc, i)
-        res = run_case(PRODUCTS[key][0](case.length), case)
+        state = path.with_suffix(".state.npz")
+        try:
+            res = run_case(PRODUCTS[key][0](case.length), case, checkpoint=state, stop=late)
+        except Stopped as e:
+            print(f"stopped at {time.strftime('%H:%M')} in {path.stem}: {e}")
+            return
         p = case.path
         meta = dict(rope=key, scenario=sc, index=i, d=ROPES[key]["d"], lay=ROPES[key]["lay"], pull=case.pull,
                     pins=case.pins and p is not None, pin_radius=p.pin_radius if p else 0.0,
@@ -199,6 +231,7 @@ def gen(lo, hi, keys, blocks=False):
         tmp = path.with_suffix(".tmp.npz")   # a stopped run must not leave half a file
         np.savez_compressed(tmp, meta=json.dumps(meta), **res)
         tmp.rename(path)
+        state.unlink(missing_ok=True)
         print(f"{time.strftime('%H:%M')} {path.stem:16s} {res['elapsed']:4.0f} s  {len(res['load']):4d} records x "
               f"{len(res['s'])} planes  {path.stat().st_size / 1e6:4.1f} MB  peak {res['load'].max() / case.mbl:.3f}  "
               f"broken {res['n_broken'][-1]}  {'' if res['finished'] else 'RECORD LIMIT  '}{describe(case)}", flush=True)
@@ -301,7 +334,7 @@ def check_work():
 def report():
     rows = []
     for path in sorted(OUT.glob("*.npz")):
-        if path.name.endswith(".tmp.npz"):
+        if path.name.endswith((".tmp.npz", ".state.npz")):
             continue
         z = np.load(path)
         meta = json.loads(str(z["meta"]))
@@ -312,7 +345,7 @@ def report():
         ok = z["n_broken"] == 0
         k = np.linalg.norm(q["kappa"], axis=2) * d
         # straight ropes: range of the force along the rope before the first break (0 if quasi-static)
-        straight = meta["scenario"] in ("ax", "cut", "axhi", "axst") and ok.any()
+        straight = meta["scenario"] in ("ax", "cut", "axhi", "axst", "axlk") and ok.any()
         Fz = run["F"][ok][:, (run["s"] > float(z["edge"])) & (run["s"] < float(z["length"]) - float(z["edge"])), 2]
         uneven = float(np.ptp(Fz, axis=1).max() / Fz.max()) if straight else np.nan
         bad = sum(int((~np.isfinite(q[n])).sum()) for n in ("eps", "kappa", "N", "M"))

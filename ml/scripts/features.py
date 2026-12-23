@@ -219,7 +219,7 @@ def build(keys):
     OUT.mkdir(parents=True, exist_ok=True)
     for key in keys:
         parts, metas = [], []
-        for p in sorted(SRC.glob(f"{key}_*.npz")):
+        for p in sorted(p for p in SRC.glob(f"{key}_*.npz") if p.name.count(".") == 1):
             if p.name.endswith(".tmp.npz"):
                 continue
             f, m = case_features(p)
