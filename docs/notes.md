@@ -1481,12 +1481,51 @@ bending on at the bar, steel was thrown off a 2 cm bar (40-100 kN), stuck at 2.1
 friction (1.87) lets it slide, and read 44 kN in a coil put round the pole. A limit by EI / R^2 instead of
 EI passed the bar and rest tests but not the last two, which only gpu-check has.
 
-`tools/rest_test.ts`, 1.25-4 turns, 7-8 s after the release: mean node speed 0-8 mm/s in all four ropes,
+**Steel, later the same day:** it now has its bending at the bar once the hand has let it go, with no weight
+on it, below about 20 N (`Chain.letGo`, `WRAP_STIFF_T`); ropes that are held or loaded are bit for bit as
+before. `rest_test` steel, 1.25-3 turns, 6 s: 1-8 mm/s (1.5 turns: 4-5, was 50-70). By the tension alone (without
+"let go") a rope laid tight round a bar threw itself off before its weight came on (100 kN).
+
+Before that: `tools/rest_test.ts`, 1.25-4 turns, 7-8 s after the release: mean node speed 0-8 mm/s in all four ropes,
 but for **steel with 1.5 turns, which keeps moving at 50-70 mm/s (nodes at up to 1 m/s)**; it did before
 too (90-190 mm/s). Single nylon nodes flicker at up to 60 mm/s (one hop of 7 mm seen). In the demo (GPU), 5 s
 after the release: nylon, polyester and shock cord 0.5-3.3 mm/s, steel 0.2 (1.75 turns) and 16 mm/s (2.5
 turns, one node still at 0.7 m/s). gpu-check has a row for it. Tried and dropped: sharing node mass among contacts, lower relaxation, bending along the
 bar's tangent, bringing the bending back slowly, five times the bending loss.
+
+### A slack rope going taut: segments left long without tension (2026-12-23)
+
+A steel coil of 1.25 turns pulled tight broke at 5 MN, 1.5 turns at a wider radius at 0.6 MN; 1.4 turns read
+61 kN and held. Cause, in the length solve (`Chain.solve`): a segment a little shorter than its rest length may only
+push. When its neighbours went taut in the same substep they stretched it past its rest length, it was not
+allowed to pull, and it ended the substep 3-100 % too long with no tension. The error ran along the
+rope and flung nodes at up to 100 m/s.
+
+Such a row now comes back into the active set, pulling from its rest length, if the solution without it
+stretches it (CPU and GPU, up to 12 passes, was 8). Substeps with a segment over 3 % long and no tension, in
+eight pole runs: 4-123 in the steel and polyester ones before, 0 after. Peaks:
+
+| Pole scene, CPU | before | after |
+|---|---|---|
+| steel 1.25 turns | 5317 kN, broke | 3.0 kN |
+| steel 1.5 turns, wide | 567 kN, broke | 2.1 kN |
+| steel 1.4 turns | 61 kN | 2.5 kN |
+| steel 1.2 turns | 8.3 kN | 2.5 kN |
+| steel 2.5 turns, wide | 6.4 kN | 3.9 kN |
+| steel 1.75 turns | 3.4 kN | 3.8 kN |
+| nylon, polyester 2.5 turns | 0.94, 1.03 kN | the same |
+
+- Demo (GPU), wound, pulled and let go: steel 1, 1.25, 1.4, 1.5 and 2.5 turns 2.1-5.1 kN, none broke, 2-8 mm/s
+  5-6 s after the release; polyester, nylon and cord 0.04-0.9 kN, at most 1 mm/s.
+- **Settling peaks went up in two hand-test set-ups** (weight coming onto a slack rope): steel between posts
+  4.7 -> 8.3 kN, polyester over a bar 2.4 -> 3.7 kN. Finer steps (48-192 substeps) take both versions to the
+  same values, 21 and 3.9 kN, and the new one is nearer: the old low peaks were the error. Steel between
+  posts is still far from converged at the demo's 24 substeps.
+- The same or within about 1 % otherwise: drops, bar breaks, cantilever, lift, settling, tow, cut; bungee
+  2.41 -> 2.42 kN. The capstan and pole tests hold and slide as before. gpu-check: GPU as CPU.
+- Not the cause, tried first: too few passes (32 changed nothing), bringing stretched rows back.
+- Old and still there: a drop started with the rope's two arms exactly on top of each other (polyester, 1 m)
+  reads MN; 1 mm apart it does not. The demo starts them 4 cm apart.
 
 ### Drop forces: the mass that was not there (2026-12-23)
 
@@ -2010,11 +2049,9 @@ Scene: `demo/bungee/`, loaded when first picked (about 13 MB). Models and light:
     +-0.05 kN without decay; the material's small loops are narrow (item 13) and the solver's
     damping is all that takes it out. A small-loop loss (bedded-in ropes lose a few % a cycle)
     would settle them.
-18. Steel coils pulled fast: the lock-in and the release break are fixed ("Letting go of a coil;
-    locked coils"), no run breaks. Open: short spikes where a wrapped segment sits between two
-    stuck nodes (it moves almost only by its own stretch): steel at 1.25 turns 25 kN for two
-    substeps, 114 kN for one (below the 3-substep break rule). Part of the 2-8 kN snatch peaks is
-    the mass scaling (~2.5x the wave force v sqrt(EA rho)). Also: a held weight block with the rope under it (above).
+18. Steel coils pulled fast: closed 2026-12-23 ("A slack rope going taut"); the spikes and breaks came from
+    segments left long without tension. Part of the 2-5 kN snatch peaks is the mass scaling (~2.5x the
+    wave force v sqrt(EA rho)). Open: a held weight block with the rope under it (above).
 
 ## Phase 2-pilot: first learned rope material, end to end (2026-12-13)
 
@@ -2658,3 +2695,13 @@ rope with a knot at each end, all on their measured slow-pull curves, nothing fi
 - **Nine-drop test, stiffness question answered:** mostly knots (docs/literature.md, "Nine drops",
   `tools/knot_drop.py`). It also means that test does not say which law is better, the learned or the
   classic one. A test that could: repeated drops or load cycles on spliced or clamped rope.
+
+## Automatic resolution (2026-12-23)
+
+`demo/resolution.ts`: when pictures come slower than about 48 per second for 2 s, the drawing resolution goes
+down in steps (85, 70, 55 % per side, not under 0.7 drawn pixels per CSS pixel); the finest step about as fast as
+the best stays. If no step is faster (a browser held at 30 fps, a busy processor) it goes back to full and
+does not try again. The header shows the resolution while it is reduced. The physics is untouched.
+
+Checked: `tools/resolution_test.ts` on nine simulated machines; in the browser at 30 fps (tried 85 and 70 %, went back)
+and the picture at 70 %. **Not checked on a slow machine**; the one it is meant for is a MacBook Air M2.

@@ -17,8 +17,10 @@ export const FOLD_GAP_SEG = 0.64;   // at most this share of the segment length 
 // s after a break in which the rest of the rope does not break (Chain.breakHold)
 export const BREAK_HOLD = 0.1;
 export const BEND_LOSS = 0.02;   // s, damping time of the bending moment (Chain.damp; assumed)
+export const ACTIVE_PASSES = 12;   // of the active-set loop in Chain.solve, at most
 export const WRAP_BEND = [1.3, 2.1];   // rad, see Chain.wrapBend
-export const WRAP_EI = 0.05;     // N m^2, a stiffer rope (steel) has no bending next to a bar (same)
+export const WRAP_EI = 0.05;     // N m^2, a stiffer rope (steel) has bending next to a bar only once let go (same)
+export const WRAP_STIFF_T = 20;  // N, and only below about this tension
 export const WRAP_LOSS_T = 20;   // N, tension above which the bending loss is off next to a bar (Chain.damp)
 // The rope against itself (Chain.selfContacts)
 export const SELF_RELAX = 0.8;   // share of a contact's correction applied per pass (Jacobi)
@@ -201,7 +203,7 @@ export class Chain {
   private tT: Float64Array;       // slip direction of a stuck node (zero vector for the others)
   private cMphi: Float64Array;    // mu phi of a node on a bar (0: none), contacts()
   private cU: Float64Array;       // its slip speed in the last substep
-  private lenTmp: Float64Array;
+  private lenTmp: Float64Array; private up: Float64Array; private rel: Uint8Array;   // see solve()
   private vSlip: Float64Array;    // node velocities at the end of the last substep
   capstanSlip = 1e-3;             // m/s: a node arriving on a bar faster than this slides
 
@@ -239,7 +241,7 @@ export class Chain {
     this.cState = new Int8Array(n); this.cQ = new Float64Array(n).fill(1);
     this.cBar = new Int32Array(n).fill(-1); this.tT = new Float64Array(3 * n);
     this.cMphi = new Float64Array(n); this.cU = new Float64Array(n);
-    this.lenTmp = new Float64Array(m); this.vSlip = new Float64Array(3 * n);
+    this.lenTmp = new Float64Array(m); this.up = new Float64Array(m); this.rel = new Uint8Array(m); this.vSlip = new Float64Array(3 * n);
     for (let k = 0; k < m; k++) this.segLen[k] = this.L0[k];
     this.radius = mat.diameter / 2;
     this.selfGap = mat.diameter; this.selfD = new Float64Array(3 * n);
@@ -354,9 +356,10 @@ export class Chain {
   cutAt = -1; cutFrac = 0;
   grab(i: number) {
     this.held = i; this.heldTarget = [this.x[3 * i], this.x[3 * i + 1], this.x[3 * i + 2]];
-    this.handFrom = [...this.heldTarget]; this.handF = 0;
+    this.handFrom = [...this.heldTarget]; this.handF = 0; this.letGo = false;
   }
-  release() { this.held = -1; this.handF = 0; }
+  release() { if (this.held >= 0) this.letGo = true; this.held = -1; this.handF = 0; }
+  letGo = false;              // the hand held the rope and has let it go (wrapBend)
   /** Force of the hand on the rope (N). */
   handForce() { return this.held < 0 ? 0 : this.handF; }
 
@@ -527,12 +530,17 @@ export class Chain {
   // Only while slack (T below Tc = EI / R^2, what it takes to bend the rope onto the bar), and only
   // for ropes soft enough to lie on the bar (WRAP_EI; nylon 0.0015, polyester 0.018 N m^2). A steel
   // rope (0.34) fought the bar contact: thrown off a 2 cm bar (40-100 kN, wrong break point), stuck
-  // on a 3 cm one where friction lets it slide, 44 kN in a coil put round a 10 cm pole.
+  // on a 3 cm one where friction lets it slide, 44 kN in a coil put round a 10 cm pole. It has its
+  // bending there only once the hand has let it go, with no weight on it (letGo) and hardly any
+  // tension (WRAP_STIFF_T): without, a coil of 1.5 turns let go never came to rest (50-70 mm/s on
+  // average); by the tension alone, a rope laid tight round a bar threw itself off before its
+  // weight came on (100 kN).
   private EI0 = 0;
   private wrapBend(k: number) {
     if (this.wrapSide[k] === 0) return 1;
-    if (this.EI0 > WRAP_EI) return 0;
-    const R = this.bars[this.wrapBar[k]].r + this.radius, T = this.tension[k], Tc = this.EI0 / (R * R);
+    if (this.EI0 > WRAP_EI && !(this.letGo && this.boxNode < 0)) return 0;
+    const R = this.bars[this.wrapBar[k]].r + this.radius, T = this.tension[k];
+    const Tc = this.EI0 > WRAP_EI ? WRAP_STIFF_T : this.EI0 / (R * R);
     return Math.min(1, Math.max(0, (WRAP_BEND[1] - this.wrapPhi[k]) / (WRAP_BEND[1] - WRAP_BEND[0])))
       * (T > Tc ? (Tc / T) ** 2 : 1);
   }
@@ -619,7 +627,7 @@ export class Chain {
     const { x, p, w, L0, nrm, nrmB, a, b, c, r, active, lam, mat, B, R, CP } = this;
     const m = this.n - 1;
     const gam = this.gam;
-    const lens = this.lenTmp;
+    const lens = this.lenTmp, up = this.up, rel = this.rel;
     const tT = this.tT;
     if (it === 0) {   // friction states for this substep, from the directions at its start
       for (let k = 0; k < m; k++) this.geom(k);
@@ -692,6 +700,7 @@ export class Chain {
       this.pushOnly[k] = this.bendOn && d < -1e-3 && this.wrapSide[k] === 0 ? (d < -0.5 ? 2 : 1) : 0;
       // on a bar too, for the ropes that keep their bending there (wrapBend)
       if (this.bendOn && d < -1e-3 && (this.wrapSide[k] === 0 || this.EI0 <= WRAP_EI)) target = Math.min(target, this.segLen[k] + this.unbuckleSpeed * h);
+      up[k] = L0[k] * (1 + es) - target;
       R[k] = -(len - target) - alpha * lam[k] - g * rate;
     }
     // coupling of rows k and k+1 through node k+1 (row k is scaled by its own 1 + gamma)
@@ -718,7 +727,12 @@ export class Chain {
       const pe = Math.PI * Math.PI * tab.M[1] / (kd1 / mat.diameter) * h * h;
       for (let k = 0; k < m; k++) cap[k] = this.pushOnly[k] === 2 ? Infinity : pe / (L0[k] * L0[k]);
     }
-    for (let pass = 0; pass < 8; pass++) {
+    // A shortened row (pushOnly) released because it would pull comes back if the others stretch it
+    // past its rest length after all, pulling from there. Left out, a segment 1 % short in a slack
+    // rope going taut ended the substep 3-100 % long with no tension; the error ran along the rope,
+    // flung its nodes at up to 100 m/s and a steel coil pulled tight round a pole broke at MN.
+    rel.fill(0);
+    for (let pass = 0; pass < ACTIVE_PASSES; pass++) {
       for (let k = 0; k < m; k++) {
         if (active[k]) {
           b[k] = B[k]; r[k] = R[k];
@@ -744,7 +758,17 @@ export class Chain {
         for (let k = 0; k < m; k++) {
           if (!active[k] || !(lam[k] + r[k] > cap[k] || (this.pushOnly[k] && lam[k] + r[k] < 0))) continue;
           if (pri === 0 && lens[k] / L0[k] - 1 - this.epsSet[k] - this.creep[k] > 0) continue;
-          active[k] = 0; changed = true;
+          if (rel[k] === 2) continue;
+          active[k] = 0; rel[k] = 1; changed = true;
+        }
+      }
+      if (!changed) {
+        for (let k = 0; k < m; k++) {
+          if (rel[k] !== 1 || !this.pushOnly[k]) continue;
+          const need = R[k] + up[k] - (k > 0 ? (1 + gam[k]) * this.fB[k - 1] * CP[k - 1] * r[k - 1] : 0)
+            - (k + 1 < m ? (1 + gam[k]) * this.fA[k + 1] * CP[k] * r[k + 1] : 0);
+          if (lam[k] + need / B[k] >= 0) continue;
+          active[k] = 1; rel[k] = 2; this.pushOnly[k] = 0; R[k] += up[k]; changed = true;
         }
       }
       if (!changed) break;

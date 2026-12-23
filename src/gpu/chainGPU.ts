@@ -17,7 +17,7 @@
 // when the segment unloads or comes within half a band of it (the CPU builds it on first use),
 // so the first substep of an unloading leg can use the previous table; unloading points past the
 // trained strain continue with the smallest slope (0.5 break load per reference strain).
-import { BEND_LOSS, BREAK_HOLD, type Chain, FOLD_GAP, FOLD_GAP_SEG, SELF_BACK, SELF_MU, SELF_OPEN, SELF_RELAX, stiffnessFloor, WRAP_BEND, WRAP_EI, WRAP_LOSS_T } from '../../demo/rope/chain';
+import { ACTIVE_PASSES, BEND_LOSS, BREAK_HOLD, type Chain, FOLD_GAP, FOLD_GAP_SEG, SELF_BACK, SELF_MU, SELF_OPEN, SELF_RELAX, stiffnessFloor, WRAP_BEND, WRAP_EI, WRAP_LOSS_T, WRAP_STIFF_T } from '../../demo/rope/chain';
 import { RATE_DECAY_TAU, RATE_T_MIN } from '../material/timeEffects';
 import type { RopeNet } from '../material/ropeNet';
 import { NET_OUT, RopeNetGPU } from './ropeNetGPU';
@@ -202,11 +202,12 @@ fn len0(t: u32, s: f32, b: u32, ph0: f32) -> f32 {
   return length(e);
 }
 // share of the bending stiffness kept next to segment k (Chain.wrapBend)
-fn wrapBend(k: u32, T: f32) -> f32 {
+fn wrapBend(k: u32, T: f32, free: bool) -> f32 {
   if (sBar[k] == 0) { return 1.0; }
   let EI = C(${C.bmEI0}u); let R = C(${C.bars}u + 8u * u32(sBar[k] - 1) + 2u) + 0.5 * C(${C.diam}u);
-  if (EI > ${WRAP_EI.toFixed(4)}) { return 0.0; }
-  let q = min(1.0, EI / (R * R * max(T, 1e-6)));
+  if (EI > ${WRAP_EI.toFixed(4)} && !free) { return 0.0; }
+  let Tc = select(EI / (R * R), ${WRAP_STIFF_T.toFixed(4)}, EI > ${WRAP_EI.toFixed(4)});
+  let q = min(1.0, Tc / max(T, 1e-6));
   return clamp((${WRAP_BEND[1].toFixed(4)} - abs(sAng[k])) / ${(WRAP_BEND[1] - WRAP_BEND[0]).toFixed(4)}, 0.0, 1.0) * q * q;
 }
 
@@ -740,7 +741,8 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
         for (var col = 0u; col < 3u; col++) {
           if (isNode && t >= 1u && t + 1u < N && (t - 1u) % 3u == col
               && sbrk[t - 1u] < 0.5 && sbrk[t] < 0.5) {
-            let onBar = wrapBend(t - 1u, segs[gk - 1u].tension) * wrapBend(t, segs[gk].tension);
+            let free = held == -1 && ropes[r].boxI < 0;   // let go (-2: never held), no weight: Chain.letGo
+            let onBar = wrapBend(t - 1u, segs[gk - 1u].tension, free) * wrapBend(t, segs[gk].tension, free);
             let e1 = (gp(t) - gp(t - 1u)) + (gd(t) - gd(t - 1u));
             let e2 = (gp(t + 1u) - gp(t)) + (gd(t + 1u) - gd(t));
             let l1 = length(e1); let l2 = length(e2);
@@ -818,6 +820,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
 
     // rows: B, R, gamma; normals
     var act = false; var Bk = 1.0; var Rk = 0.0; var pushO = false; var dSeg = 0.0;
+    var up = 0.0; var rel = 0u;   // a released row coming back (Chain.solve: up, rel)
     var capL = 0.0;   // largest pushing multiplier: Euler load of the segment; past it the row is
                       // released (Chain.solve)
     if (isSeg) {
@@ -835,6 +838,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       if (pushO && d < -0.5) { capL = 1e30; }   // no Euler cap under half its length
       var lTgt = L0 * (1.0 + es);
       if (bmOn && d < -1e-3 && (wSide == 0.0 || C(${C.bmEI0}u) <= ${WRAP_EI.toFixed(4)})) { lTgt = min(lTgt, len0(t, wSide, wBar, wPhi) + 0.1 * h); }
+      up = L0 * (1.0 + es) - lTgt;
       gam = 0.0;
       if (!brk && act) {
         // secant at the current strain (Chain.solve): a lagged one creates energy on a
@@ -865,7 +869,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
 
     // active-set passes, each a direct solve of the chain
     var sol = 0.0;
-    for (var ps = 0u; ps < 8u; ps++) {
+    for (var ps = 0u; ps < ${ACTIVE_PASSES}u; ps++) {
       if (isSeg) {
         if (act) {
           sB[t] = Bk; sR[t] = Rk;
@@ -899,13 +903,25 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       var out = false;
       if (isSeg) {
         sol = sR[t] / sB[t];
-        out = act && (lam + sol > capL || (pushO && lam + sol < 0.0));
+        out = act && rel != 2u && (lam + sol > capL || (pushO && lam + sol < 0.0));
         if (out && dSeg <= 0.0) { flagS = 1u; }
       }
       let anyS = workgroupUniformLoad(&flagS);
-      if (out && (dSeg <= 0.0 || anyS == 0u)) { act = false; flag = 1u; }
+      if (out && (dSeg <= 0.0 || anyS == 0u)) { act = false; rel = 1u; flag = 1u; }
       let changed = workgroupUniformLoad(&flag);
-      if (changed == 0u) { break; }
+      if (changed == 0u) {
+        // a shortened row released because it would pull comes back if the others stretch it past
+        // its rest length (Chain.solve)
+        if (isSeg) { sdl[t] = sol; }
+        workgroupBarrier();
+        if (isSeg && rel == 1u && pushO) {
+          var need = Rk + up;
+          if (t > 0u) { need -= (1.0 + gam) * sqrt(qOf(t)) * sCP[t - 1u] * sdl[t - 1u]; }
+          if (t + 1u < m) { need -= (1.0 + gam) / sqrt(qOf(t + 1u)) * sCP[t] * sdl[t + 1u]; }
+          if (lam + need / Bk < 0.0) { act = true; rel = 2u; pushO = false; Rk += up; flag = 1u; }
+        }
+        if (workgroupUniformLoad(&flag) == 0u) { break; }
+      }
     }
     if (isSeg) {
       var dl = sol;
@@ -1274,7 +1290,7 @@ export class ChainGPU {
     device.queue.writeBuffer(this.bufs.cst, 0, c);
     this.ropeCtrl = new ArrayBuffer(R * ROPE_WORDS * 4);
     const ri = new Int32Array(this.ropeCtrl);
-    for (let r = 0; r < R; r++) { ri[r * ROPE_WORDS + 1] = -1; ri[r * ROPE_WORDS + 7] = cpu.boxNode; }   // nobody holds the rope; the box
+    for (let r = 0; r < R; r++) { ri[r * ROPE_WORDS + 1] = -2; ri[r * ROPE_WORDS + 7] = cpu.boxNode; }   // nobody has held the rope yet; the box
     device.queue.writeBuffer(this.bufs.ropes, 0, this.ropeCtrl);
 
     const mod = (code: string) => {
@@ -1312,7 +1328,7 @@ export class ChainGPU {
   hold(node: number, target?: number[], grab = false) {
     const f = new Float32Array(this.ropeCtrl), i = new Int32Array(this.ropeCtrl);
     for (let r = 0; r < this.ropes; r++) {
-      i[r * ROPE_WORDS + 1] = node;
+      if (node >= 0 || i[r * ROPE_WORDS + 1] !== -2) i[r * ROPE_WORDS + 1] = node;   // -1: let go
       if (target) f.set(target, r * ROPE_WORDS + 2);
       if (target && grab) f.set(target, r * ROPE_WORDS + 16);
     }
