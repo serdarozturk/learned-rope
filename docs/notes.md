@@ -1490,7 +1490,7 @@ wound 1.25 turns round each other: 13.9-14.0 of 14.0 mm.
 Limits: a rope is as thick as it is drawn (twice the real radius for thin ropes). Two ropes on one bar are compared
 by their chords (no scene has that).
 
-### Weights push each other, they are not walls (2026-12-23, CPU chain; GPU still to do)
+### Weights push each other, they are not walls (2026-12-23, GPU 2026-12-24)
 
 Pushing one 30 kg weight into the next by hand had given a polyester rope a 2.6 kN jerk. `tools/box_push.ts`
 (two hanging ropes, one weight pulled 1.2 m past the other by the 600 N hand, 3 speeds x 4 heights) shows it was
@@ -1513,10 +1513,20 @@ The 7.5 kN is an impact: the weight hits the neighbour's rope just above its kno
 in one frame (30 kg: 4.3 kN on average over it). Most pushes stay at 0.5-1.5 kN (fibre ropes) and 1-4 kN (steel).
 Contact between ropes, drop scene and tow scene: the same numbers as before to the last digit.
 
-Open: the GPU chain still takes the other boxes as walls (`setObstacles`), so the four-rope scene in the demo
-changes only when the kernel has the same contact. It is written on the branch `gpu-weights`, type-checked
-but not run (the GPU was busy with the shock cord data): run `/gpu-check.html?only=cross`, then the full page,
-then merge.
+The GPU chain has the same contact (`boxPush`, for the ropes of one workgroup; `setObstacles` is left for
+walls). Every node sums its own corrections; the weight goes through the nodes near it, picked once per
+substep. Going through all of them in every pass cost 8.3 ms per frame for four ropes instead of 6.9 ms (6.4 ms
+without this contact). `/gpu-check.html`, a 30 kg weight pushed into its neighbour's:
+
+| pushed into | speed, height | weights apart CPU / GPU, at most | peaks CPU / GPU (kN) |
+|---|---|---|---|
+| nylon into nylon | 1 m/s, level | 4.5 mm | 0.92 / 0.92 and 0.74 / 0.66 |
+| polyester into polyester | 1 m/s, 30 cm up | 1.0 mm | 1.10 / 1.10 and 1.19 / 1.20 |
+| steel into polyester | 3 m/s, 10 cm up | 0.2 mm | 1.51 / 1.51 and 1.30 / 1.30 |
+| nylon into steel | 1 m/s, 30 cm up | 7.3 mm | 0.74 / 0.66 and 2.14 / 2.12 |
+
+The rest of the page is unchanged. In the four-rope scene, five pushes at 30 kg gave at most 2.1 kN, two at 225 kg
+at most 3.4 kN; no break, no overlap.
 
 ### A coil let go comes to rest (2026-12-23)
 

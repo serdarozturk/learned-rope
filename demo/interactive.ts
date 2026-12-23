@@ -926,8 +926,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       const h = 1 / 60;
       const hs = (DROPS(scenario) ? h / DROP_SLOW : h) / slowBy;   // simulated time per frame
       const t0 = simT;
-      // each rope keeps out of the other ropes' boxes (where they are at the frame start; on the
-      // GPU the read-back positions, a frame or two old)
+      // each rope keeps out of the other ropes' boxes (where they are at the frame start). Only for ropes
+      // stepped alone: together they push each other's boxes (ropeContacts.ts, GpuChain.join)
       if (ropes.length > 1) for (const r of ropes) {
         const ob: number[] = [];
         for (const o of ropes) {

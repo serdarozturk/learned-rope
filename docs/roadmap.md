@@ -200,7 +200,7 @@ scale with the full fiber simulation.
      the phase 4 WebGPU solver should be designed for it;
    - contact: done for a rope with itself (`Chain.selfContacts`; an overhand knot holds with segments
      of about one diameter) and between different ropes (`demo/rope/ropeContacts.ts`), both
-     2026-12-23; between weights with their masses on the CPU, the GPU still to do. Open: free objects
+     2026-12-23; between weights with their masses 2026-12-24. Open: free objects
      caught in the net.
    A homogenised cloth-like net (as in three-drape) is the cheaper alternative but cannot
    show single meshes breaking.

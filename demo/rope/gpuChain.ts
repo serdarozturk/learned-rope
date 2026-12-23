@@ -62,7 +62,7 @@ export class GpuChain {
     for (const r of g) {
       r.gpu = gpu;
       if (r.cpu.held >= 0) gpu.hold(r.cpu.held, r.cpu.heldTarget, true, r.part);
-      gpu.setObstacles(r.cpu.obstacles, r.part);
+      gpu.setObstacles(g.length > 1 ? [] : r.cpu.obstacles, r.part);
     }
     return gpu;
   }
@@ -85,7 +85,8 @@ export class GpuChain {
 
   boxDrop(i: number) { return this.cpu.boxDrop(i); }
   get obstacles() { return this.cpu.obstacles; }
-  set obstacles(ob: number[]) { this.cpu.obstacles = ob; this.gpu?.setObstacles(ob, this.part); }
+  // (ropes in one workgroup push each other's weights there, with their masses)
+  set obstacles(ob: number[]) { this.cpu.obstacles = ob; if (this.group.length === 1) this.gpu?.setObstacles(ob, this.part); }
   hang(i: number, kg: number) {
     this.cpu.hang(i, kg);
     this.gpu?.setNode(i, this.cpu.mass[i], this.cpu.nodeR[i], !!this.cpu.pinned[i], this.part);

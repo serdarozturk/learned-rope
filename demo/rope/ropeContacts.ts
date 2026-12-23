@@ -7,7 +7,7 @@
 // went through.)
 //
 // Not covered: two ropes wrapped round the same bar are compared by their chords.
-import { type Chain, pairContact, SELF_BACK, SELF_OPEN } from './chain';
+import { BOX_MU, type Chain, pairContact, SELF_BACK, SELF_OPEN } from './chain';
 
 /** Distance the centre lines of two ropes keep: half of what each keeps from itself. */
 export const ropeGap = (a: Chain, b: Chain) => 0.5 * (a.selfGap + b.selfGap);
@@ -44,8 +44,6 @@ function bounds(c: Chain) {
   return b;
 }
 
-const BOX_FRICTION = 0.6;   // as Chain.groundFriction
-
 // The weights against each other and against the other ropes: the box (centre, half side) of node j of B
 // against node i of A, which is a rope node or A's own weight. They part through the face they are least
 // deep behind (Chain.pushOut), each by its share of the inverse masses, so what one gains in momentum
@@ -76,7 +74,7 @@ function boxContact(A: Chain, i: number, B: Chain, h: number, open: boolean) {
   if (!open) {   // friction: the substep's motion across the face, cut by mu x depth
     const t = [0, 1, 2].map((m) => (m === k ? 0 : A.x[a + m] - A.p[a + m] - B.x[b + m] + B.p[b + m]));
     const l = Math.hypot(t[0], t[1], t[2]);
-    if (l > 1e-12) { const f = Math.min(1, BOX_FRICTION * pen / l); for (let m = 0; m < 3; m++) c[m] -= t[m] * f; }
+    if (l > 1e-12) { const f = Math.min(1, BOX_MU * pen / l); for (let m = 0; m < 3; m++) c[m] -= t[m] * f; }
   }
   for (let m = 0; m < 3; m++) { A.selfD[a + m] += c[m] * A.w[i] / W; B.selfD[b + m] -= c[m] * B.w[j] / W; }
   A.touched = B.touched = true;

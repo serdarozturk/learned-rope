@@ -88,5 +88,31 @@ export async function crossCheck(device: GPUDevice, net: RopeNetGPU, model: Rope
       + `middle of the loaded rope at x ${mid.map((v) => (v * 1e3).toFixed(0)).join(' / ')} mm; peaks ${[cpu[0].peak, pk[0]].map((v) => (v / 1e3).toFixed(2)).join(' / ')} and ${[cpu[1].peak, pk[1]].map((v) => (v / 1e3).toFixed(2)).join(' / ')} kN`);
     g.destroy();
   }
+
+  // one weight pushed into its neighbour's by hand (tools/box_push.ts): level, and set down on it
+  for (const [ka, kb, speed, up] of [['nylon', 'nylon', 1, 0], ['polyester', 'polyester', 1, 0.3], ['steel', 'polyester', 3, 0.1], ['nylon', 'steel', 1, 0.3]] as const) {
+    const N = 61, e = 3 * (N - 1);
+    const mk = () => [ka, kb].map((k, j) => {
+      const c = new Chain(mat(k), line(N, [0.8 * j, 3.2, 0], [0.8 * j, 1.2, 0]), 1 + j);
+      c.pin(0); c.hang(N - 1, 30); c.selfGap = 2 * Math.max(c.mat.diameter, 0.006);
+      return c;
+    });
+    const cpu = mk(), g = join(mk());
+    let apart = 0, r = await g.readAll();
+    for (let s = 0; s < 150; s++) {
+      if (s >= 30) {
+        const q = (s - 30) * H * speed, to = [Math.min(1.2, q), 1.2 + up * Math.min(1, q / 0.4), 0], start = s === 30;
+        if (start) cpu[0].grab(N - 1); else cpu[0].heldTarget = to;
+        g.hold(N - 1, cpu[0].heldTarget, start, 0);
+      }
+      stepTogether(cpu, H); g.step(H);
+      r = await g.readAll();
+      for (const q of [0, 1]) apart = Math.max(apart, Math.hypot(...[0, 1, 2].map((d) => cpu[q].x[e + d] - r[q].x[e + d])));
+    }
+    out[`boxes_${ka}_${kb}_${speed}_${up}`] = [apart, cpu[0].peak, r[0].peak, cpu[1].peak, r[1].peak];
+    log(`${ka}'s 30 kg pushed into ${kb}'s at ${speed} m/s, ${up * 100} cm up: weights at most ${(apart * 1e3).toFixed(1)} mm apart CPU / GPU; peaks `
+      + `${[cpu[0].peak, r[0].peak].map((v) => (v / 1e3).toFixed(2)).join(' / ')} and ${[cpu[1].peak, r[1].peak].map((v) => (v / 1e3).toFixed(2)).join(' / ')} kN`);
+    g.destroy();
+  }
   return out;
 }

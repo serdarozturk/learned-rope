@@ -25,6 +25,7 @@ export const WRAP_LOSS_T = 20;   // N, tension above which the bending loss is o
 // The rope against itself (Chain.selfContacts)
 export const SELF_RELAX = 0.8;   // share of a contact's correction applied per pass (Jacobi)
 export const SELF_OPEN = 0.2;    // m/s at which an overlap already there opens, at least
+export const BOX_MU = 0.6;       // friction of a weight against other weights and other ropes (ropeContacts.ts)
 export const SELF_BACK = 0.2;    // share of it that opens per substep, if that is faster
 export const SELF_MU = 0.25;     // rope on rope friction (assumed: as polyester-covered rope on metal)
 export const weightSide = (kg: number) => Math.cbrt(kg / 7850);   // steel block side (m)

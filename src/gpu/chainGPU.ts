@@ -21,7 +21,7 @@
 // when the segment unloads or comes within half a band of it (the CPU builds it on first use),
 // so the first substep of an unloading leg can use the previous table; unloading points past the
 // trained strain continue with the smallest slope (0.5 break load per reference strain).
-import { ACTIVE_PASSES, BEND_LOSS, BREAK_HOLD, type Chain, FOLD_GAP, FOLD_GAP_SEG, SELF_BACK, SELF_MU, SELF_OPEN, SELF_RELAX, stiffnessFloor, WRAP_BEND, WRAP_EI, WRAP_LOSS_T, WRAP_STIFF_T } from '../../demo/rope/chain';
+import { ACTIVE_PASSES, BEND_LOSS, BOX_MU, BREAK_HOLD, type Chain, FOLD_GAP, FOLD_GAP_SEG, SELF_BACK, SELF_MU, SELF_OPEN, SELF_RELAX, stiffnessFloor, WRAP_BEND, WRAP_EI, WRAP_LOSS_T, WRAP_STIFF_T } from '../../demo/rope/chain';
 import type { RopeNet } from '../material/ropeNet';
 import { NET_OUT, RopeNetGPU } from './ropeNetGPU';
 
@@ -372,6 +372,59 @@ fn bendEff(Dd: f32, wrap: f32) -> f32 {
   return 1.0 - (1.0 - (a + (b - a) * f)) * min(1.0, max(wrap, 0.0) / 3.14159265);
 }
 
+// ---- weights against the other ropes of the workgroup (boxContact in ropeContacts.ts) ----
+// node a of part pa (its weight when aBox) against the weight of part pb: the correction over the
+// sum of the inverse masses, for a (the weight gets the opposite)
+fn boxPair(a: u32, pa: u32, aBox: bool, pb: u32, h: f32, open: bool) -> vec3f {
+  let b = u32(CP(pb, ${C.first}u)) + u32(wBoxI[pb]); let W = sw[a] + sw[b];
+  let ra = select(0.5 * CP(pa, ${C.diam}u), wBox[pa].w, aBox); let E = wBox[pb].w + ra;
+  var r0 = gp(a) - gp(b);
+  r0.y += wBox[pb].w + 0.5 * CP(pb, ${C.diam}u) - select(0.0, wBox[pa].w + 0.5 * CP(pa, ${C.diam}u), aBox);
+  let dd = gd(a) - gd(b);
+  let rel = r0 + select(dd, vec3f(0.0), open);
+  let pe = vec3f(E) - abs(rel);
+  if (pe.x <= 0.0 || pe.y <= 0.0 || pe.z <= 0.0 || W == 0.0) { return vec3f(0.0); }
+  let o = boxOut(rel, pe); let dep = length(o); let nn = o / dep;
+  var pen = dep;
+  if (!aBox) {   // a rope node: no deeper than it was, an old overlap opens slowly
+    let sep = E - dep;
+    let sep0 = select(dot(nn, r0), sep + max(${SELF_OPEN.toFixed(4)} * h, ${SELF_BACK.toFixed(4)} * dep), open);
+    pen = min(E, sep0) - sep;
+    if (pen <= 0.0) { return vec3f(0.0); }
+  }
+  var c = nn * pen;
+  if (!open) {
+    let tg = dd - dot(dd, nn) * nn; let l = length(tg);
+    if (l > 1e-12) { c -= tg * min(1.0, ${BOX_MU.toFixed(4)} * pen / l); }
+  }
+  return c / W;
+}
+// all of them on node n of part pt
+// bx: for a weight, the rope nodes of other parts that may touch it in this substep, as bits
+fn boxPush(n: u32, pt: u32, isBox: bool, bx: array<u32, 8>, h: f32, open: bool) -> vec3f {
+  var c = vec3f(0.0);
+  for (var q = 0u; q < u32(CP(0u, ${C.nParts}u)); q++) {
+    if (q == pt) { continue; }
+    let n0 = u32(CP(q, ${C.first}u));
+    if (wBoxI[q] >= 0) {
+      // (two weights: seen from the first part by both, so the corrections are opposite)
+      if (isBox && q < pt) { c -= boxPair(n0 + u32(wBoxI[q]), q, true, pt, h, open); }
+      else { c += boxPair(n, pt, isBox, q, h, open); }
+    }
+  }
+  if (isBox) {
+    for (var a = 0u; a < 8u; a++) {
+      var bits = bx[a];
+      while (bits != 0u) {
+        let i = 32u * a + firstTrailingBit(bits);
+        bits &= bits - 1u;
+        c -= boxPair(i, partOf(i), false, pt, h, open);
+      }
+    }
+  }
+  return sw[n] * c;
+}
+
 // ---- the rope against itself (Chain.selfContacts) ----
 struct Near { s: f32, t: f32, v: vec3f }
 // nearest points of the segments a0 + s u and a0 - r + t v (Chain.closest): fractions, and the
@@ -676,7 +729,8 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
   let sweeps = u32(most(${C.bmSweeps}u));
   let iters = u32(most(${C.iterations}u));
   // the segments that may touch this node's two segments in this substep (Chain.findPairs), as bits
-  let selfOn = most(${C.selfGap}u) > 0.0;
+  let boxOn = CP(0u, ${C.nParts}u) > 1.5;   // several ropes: their weights push each other and the ropes
+  let selfOn = most(${C.selfGap}u) > 0.0 || boxOn;
   var near: array<array<u32, 8>, 2>;
   if (isSeg) { sAng[t] = wSide * wPhi; }
   if (C(${C.selfGap}u) > 0.0 && isNode && w > 0.0) {
@@ -697,6 +751,19 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       }
     }
   }
+  var bx: array<u32, 8>;
+  if (boxOn && isNode && li == wBoxI[pt]) {
+    let c = gp(t) - vec3f(0.0, q.z + 0.5 * C(${C.diam}u), 0.0);
+    for (var qp = 0u; qp < u32(CP(0u, ${C.nParts}u)); qp++) {
+      if (qp == pt) { continue; }
+      let n0 = u32(CP(qp, ${C.first}u)); let E = q.z + 0.5 * CP(qp, ${C.diam}u) + 0.02;
+      for (var i = 0u; i < u32(CP(qp, ${C.partN}u)); i++) {
+        if (i32(i) == wBoxI[qp]) { continue; }
+        let j = n0 + i; let d = abs(gp(j) - c + gd(j) - gd(t));
+        if (max(d.x, max(d.y, d.z)) < E) { bx[j / 32u] |= 1u << (j % 32u); }
+      }
+    }
+  }
   workgroupBarrier();
   // overlaps the substep starts with open without a velocity: the start position moves, the
   // predicted displacement stays (Chain.selfContacts, open)
@@ -714,6 +781,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
           }
         }
       }
+      if (boxOn) { push += boxPush(t, pt, li == wBoxI[pt], bx, h, true); }
     }
     workgroupBarrier();
     if (dot(push, push) > 0.0) { putp(t, gp(t) + push); }
@@ -835,6 +903,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
             }
           }
         }
+        if (boxOn) { push += boxPush(t, pt, li == wBoxI[pt], bx, h, false); }
       }
       workgroupBarrier();
       if (dot(push, push) > 0.0) { putd(t, gd(t) + push); }
@@ -1419,8 +1488,8 @@ export class ChainGPU {
     }
   }
 
-  /** Other ropes' boxes every rope keeps out of (Chain.obstacles: centre, half side; at most
-   *  MAX_OB), sent with the next step. */
+  /** Boxes every rope keeps out of as out of walls (Chain.obstacles: centre, half side; at most
+   *  MAX_OB), sent with the next step. The weights of ropes in one workgroup need none (boxPush). */
   setObstacles(ob: number[], part = 0) {
     const f = new Float32Array(this.ropeCtrl), u = new Uint32Array(this.ropeCtrl);
     const n = Math.min(MAX_OB, Math.floor(ob.length / 4));
