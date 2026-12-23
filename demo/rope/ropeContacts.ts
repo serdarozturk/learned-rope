@@ -46,71 +46,51 @@ function bounds(c: Chain) {
 
 const BOX_FRICTION = 0.6;   // as Chain.groundFriction
 
-// The weights of different ropes against each other: two boxes part through the face they are least
-// deep behind, each by its share of the inverse masses, so what one gains in momentum the other loses.
-// (Each used to keep out of the other's box as out of a wall: a 30 kg weight set down on its neighbour
-// by a 600 N hand drove it down whatever its rope said, 15-24 kN, and the rope broke.) All corrections
-// are taken from the same positions. open: old overlaps are parted without a velocity, no friction.
-function boxPairs(chains: Chain[], open = false) {
-  const has = chains.filter((c) => c.boxNode >= 0);
-  if (has.length < 2) return;
-  const d = has.map(() => [0, 0, 0]);
-  for (let a = 0; a < has.length; a++) for (let b = a + 1; b < has.length; b++) {
-    const A = has[a], B = has[b], i = A.boxNode, j = B.boxNode, oa = 3 * i, ob = 3 * j;
-    const wa = A.w[i], wb = B.w[j], W = wa + wb;
-    if (W === 0) continue;
-    const E = A.nodeR[i] + B.nodeR[j];
-    const r = [A.x[oa] - B.x[ob], A.x[oa + 1] - A.boxDrop(i) - B.x[ob + 1] + B.boxDrop(j), A.x[oa + 2] - B.x[ob + 2]];
-    const p = r.map((v) => E - Math.abs(v));
-    if (p[0] <= 0 || p[1] <= 0 || p[2] <= 0) continue;
-    const k = p[0] < p[1] && p[0] <= p[2] ? 0 : p[2] < p[1] ? 2 : 1;   // as Chain.pushOut
-    const c = [0, 0, 0];
-    c[k] = r[k] >= 0 ? p[k] : -p[k];
-    if (!open) slip(A, oa, B, ob, k, p[k], c);
-    for (let m = 0; m < 3; m++) { d[a][m] += c[m] * wa / W; d[b][m] -= c[m] * wb / W; }
+// The weights against each other and against the other ropes: the box (centre, half side) of node j of B
+// against node i of A, which is a rope node or A's own weight. They part through the face they are least
+// deep behind (Chain.pushOut), each by its share of the inverse masses, so what one gains in momentum
+// the other loses. As walls (each kept out of the other's box, which felt nothing), a 30 kg weight set
+// down on its neighbour by a 600 N hand broke it (15-24 kN), and the box of a weight pulled on past its
+// neighbour stretched the neighbour's rope with no end (14 kN polyester, 55 kN steel).
+// Two boxes part in full, an old overlap without a velocity (open). A rope node, as between
+// ropes, comes no deeper than it was at the start of the substep, and an old overlap opens slowly: opened
+// at once, the box would be a wall for the rope again. The corrections go to selfD, with those of
+// the ropes' contacts, all from the same positions.
+function boxContact(A: Chain, i: number, B: Chain, h: number, open: boolean) {
+  const j = B.boxNode, a = 3 * i, b = 3 * j, box = i === A.boxNode, W = A.w[i] + B.w[j];
+  const E = B.nodeR[j] + (box ? A.nodeR[i] : A.radius);
+  const rx = A.x[a] - B.x[b], rz = A.x[a + 2] - B.x[b + 2], drop = B.boxDrop(j) - A.boxDrop(i), ry = A.x[a + 1] - B.x[b + 1] + drop;
+  const px = E - Math.abs(rx), py = E - Math.abs(ry), pz = E - Math.abs(rz);
+  if (px <= 0 || py <= 0 || pz <= 0 || W === 0) return;
+  const k = px < py && px <= pz ? 0 : pz < py ? 2 : 1, dep = k === 0 ? px : k === 1 ? py : pz;
+  const sg = (k === 0 ? rx : k === 1 ? ry : rz) >= 0 ? 1 : -1;
+  let pen = dep;
+  if (!box) {
+    const sep = E - dep;
+    const sep0 = open ? sep + Math.max(SELF_OPEN * h, SELF_BACK * dep) : sg * (A.p[a + k] - B.p[b + k] + (k === 1 ? drop : 0));
+    pen = Math.min(E, sep0) - sep;
+    if (pen <= 0) return;
   }
-  has.forEach((c, a) => { for (let m = 0; m < 3; m++) c.x[3 * c.boxNode + m] += d[a][m]; });
+  const c = [0, 0, 0];
+  c[k] = sg * pen;
+  if (!open) {   // friction: the substep's motion across the face, cut by mu x depth
+    const t = [0, 1, 2].map((m) => (m === k ? 0 : A.x[a + m] - A.p[a + m] - B.x[b + m] + B.p[b + m]));
+    const l = Math.hypot(t[0], t[1], t[2]);
+    if (l > 1e-12) { const f = Math.min(1, BOX_FRICTION * pen / l); for (let m = 0; m < 3; m++) c[m] -= t[m] * f; }
+  }
+  for (let m = 0; m < 3; m++) { A.selfD[a + m] += c[m] * A.w[i] / W; B.selfD[b + m] -= c[m] * B.w[j] / W; }
+  A.touched = B.touched = true;
 }
 
-// The nodes of a rope against another rope's box, both ways: the rope pushes the box back. (As a wall the
-// box of a hand-held weight, pulled on past its neighbour, stretched the neighbour's rope with no
-// end: 14 kN polyester, 55 kN steel from a 600 N hand.) As between ropes, a node comes no deeper than it
-// was at the start of the substep, and an old overlap opens slowly: opened at once it would be a wall again.
-function boxRopes(chains: Chain[], h: number, open = false) {
+function boxContacts(chains: Chain[], h: number, open: boolean) {
   for (const B of chains) {
-    const j = B.boxNode, ob = 3 * j;
-    if (j < 0) continue;
-    const drop = B.boxDrop(j), wb = B.w[j], d = [0, 0, 0];
+    if (B.boxNode < 0) continue;
     for (const A of chains) {
       if (A === B) continue;
-      const E = B.nodeR[j] + A.radius;
-      for (let i = 0; i < A.n; i++) {
-        const o = 3 * i, W = A.w[i] + wb;
-        if (i === A.boxNode || W === 0 || Math.abs(A.x[o] - B.x[ob]) >= E || Math.abs(A.x[o + 2] - B.x[ob + 2]) >= E) continue;
-        const r = [A.x[o] - B.x[ob], A.x[o + 1] - B.x[ob + 1] + drop, A.x[o + 2] - B.x[ob + 2]];
-        const p = r.map((v) => E - Math.abs(v));
-        if (p[0] <= 0 || p[1] <= 0 || p[2] <= 0) continue;
-        const k = p[0] < p[1] && p[0] <= p[2] ? 0 : p[2] < p[1] ? 2 : 1, sg = r[k] >= 0 ? 1 : -1, sep = E - p[k];
-        const sep0 = open ? sep + Math.max(SELF_OPEN * h, SELF_BACK * (E - sep)) : sg * (A.p[o + k] - B.p[ob + k] + (k === 1 ? drop : 0));
-        const pen = Math.min(E, sep0) - sep;
-        if (pen <= 0) continue;
-        const c = [0, 0, 0];
-        c[k] = sg * pen;
-        if (!open) slip(A, o, B, ob, k, pen, c);
-        for (let m = 0; m < 3; m++) { A.x[o + m] += c[m] * A.w[i] / W; d[m] -= c[m] * wb / W; }
-      }
+      // (two boxes are one contact: taken once)
+      for (let i = 0; i < A.n; i++) if (i !== A.boxNode || chains.indexOf(A) < chains.indexOf(B)) boxContact(A, i, B, h, open);
     }
-    for (let m = 0; m < 3; m++) B.x[ob + m] += d[m];
   }
-}
-
-// friction: the substep's motion of node a against node b across the axis k, cut by mu x depth
-function slip(A: Chain, a: number, B: Chain, b: number, k: number, pen: number, c: number[]) {
-  const t = [0, 1, 2].map((m) => (m === k ? 0 : A.x[a + m] - A.p[a + m] - B.x[b + m] + B.p[b + m]));
-  const l = Math.hypot(t[0], t[1], t[2]);
-  if (l < 1e-12) return;
-  const f = Math.min(1, BOX_FRICTION * pen / l);
-  for (let m = 0; m < 3; m++) c[m] -= t[m] * f;
 }
 
 function contacts(chains: Chain[], pairs: number[], h: number, open = false) {
@@ -119,8 +99,8 @@ function contacts(chains: Chain[], pairs: number[], h: number, open = false) {
     const A = chains[pairs[k]], B = chains[pairs[k + 2]];
     pairContact(A, pairs[k + 1], B, pairs[k + 3], ropeGap(A, B), h, open);
   }
+  if (chains[0].boxesPaired) boxContacts(chains, h, open);
   for (const c of chains) c.applyContacts();
-  if (chains[0].boxesPaired) { boxPairs(chains, open); boxRopes(chains, h, open); }
 }
 
 /** Steps the ropes of a scene together by dt, with contact between them. */

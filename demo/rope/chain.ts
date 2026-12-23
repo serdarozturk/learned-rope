@@ -119,7 +119,7 @@ export class Chain {
   // centre x, y, z and half the side, 4 numbers per box.
   obstacles: number[] = [];
   // Stepped together, the boxes and the other ropes push each other with their masses instead
-  // (boxPairs, boxRopes in ropeContacts.ts).
+  // (boxContact in ropeContacts.ts).
   boxesPaired = false;
   // Fixed solids the rope keeps out of (CPU only; the bungee's bridge, bungeeSim.ts), called with
   // the other contacts.
