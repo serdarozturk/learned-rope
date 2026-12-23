@@ -38,17 +38,22 @@ CONTEXT_SCALE = [("eps_lay", "ref"), ("kd_lay", "k_ref"), ("twd_lay", "t_ref"), 
 assert [n for n, _ in CONTEXT_SCALE][:len(train.CONTEXT)] == [n for n in train.CONTEXT]
 
 
+# straight pulls read for the set table, where more than the plain "ax" ones count
+SET_CASES = {"rope3": ("ax", "axhi", "axst"), "elastic": ("ax", "axlk")}
+
+
 def set_table(key, step=0.05, top=1.3):
     """Set / ref against the largest strain so far / ref, pure tension, intact rows: the median
     per bin, made monotone. The set does not recover on unloading in the data (the unloading
     medians match the loading ones within the p10-p90 band), so the solver reads it from eps_max.
     Bins without data continue the last slope. The near-break and strain-spread cycles count for
-    nylon only: the other ropes' tables stay as published (v13)."""
+    nylon only, the cycles to 175 % for the shock cord (SET_CASES): the tables of polyester and
+    steel stay as published (v13)."""
     z = np.load(train.FEAT / f"{key}.npz")
     metas = json.loads(str(z["meta"]))
     ref = float(z["eps_ref"])
     sc = np.array([m["scenario"] for m in metas])[z["case"]]
-    m = z["inner"] & ~z["failed"] & np.isin(sc, train.STRAIGHT if key == "rope3" else ("ax",)) & (z["brk"] <= z["cut"] + 1e-6) & (z["near32"] < 0.01)
+    m = z["inner"] & ~z["failed"] & np.isin(sc, SET_CASES.get(key, ("ax",))) & (z["brk"] <= z["cut"] + 1e-6) & (z["near32"] < 0.01)
     em, st = z["eps_max"][m] / ref, z["set"][m] / ref
     grid = np.arange(0.0, top + 1e-9, step)
     val = np.full(len(grid), np.nan)

@@ -2,6 +2,7 @@
 
   uv run python scripts/features.py build [rope ...]   # data/dataset/*.npz -> data/features/<rope>.npz
   uv run python scripts/features.py summary [rope ...] # ranges and coverage
+  env: FT_OUT  output folder (default data/features)
 
 One row per record and slab (one rope diameter long), ordered by case, record, slab, so the
 neighbours of row i along the rope are rows i - 1 and i + 1 when `case`, `t` agree. All values
@@ -41,6 +42,7 @@ Flags
   failed      record after the rope failed: fibers broken and the load under 70 % of its peak so far
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -52,7 +54,7 @@ from rope_sim.record import slab_strains, wire_strain  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "data" / "dataset"
-OUT = ROOT / "data" / "features"
+OUT = Path(os.environ.get("FT_OUT", ROOT / "data" / "features"))
 # reference strain per rope: about the strain at the straight break (shock cord: the data limit)
 EPS_REF = {"rope3": 0.24, "braid": 0.13, "steel": 0.016, "elastic": 1.4}
 # ropes whose strain input in bends comes from the mean fiber strain x this factor (fit on
@@ -72,6 +74,12 @@ STAGES = ["bend", "hold", "up", "down", "pull"]
 # the one break in its set (slide 2) is a numerical release: the core, held at strain 1.0 on the
 # pin while the legs unload to 0.05, jumps to strain 6 in one record at 3 % of the break load.
 STOP_AT_BREAK = ("elastic",)
+# Scenarios whose slabs all get the mean strain and tension of the free length. Above ~165 %
+# strain the sheath of the shock cord locks from the ends inwards, and the tension of the sections
+# spreads (137 N near the ends, 95 N in the middle at 174 %), though a straight rope at rest has
+# one tension. The mean hardly depends on the pull speed, the spread does (notes, "Shock cord to
+# 175 %").
+MEAN_ALONG = ("axlk",)
 TIMED = ("stage", "u", "lam", "load", "strain", "n_broken", "dissip", "X", "c", "R", "F", "M", "T", "util",
          "broken", "set")
 COLUMNS = ["eps", "eps_c", "kd", "twd", "eps_lay", "kd_lay", "twd_lay", "eps_max", "eps_rev", "dir", "kd_max", "on_pin", "pin_dd", "qn", "cut", "brk", "near2",
@@ -154,6 +162,10 @@ def case_features(path):
         w = np.clip((np.linalg.norm(q["kappa"], axis=2) * d - WIRE_KD[0]) / (WIRE_KD[1] - WIRE_KD[0]), 0.0, 1.0)
         q["eps"] = eps_c + w * (WIRE_STRAIN[key] * wire_strain(z["c"], z["X"], use) - eps_c)
     T, J = q["eps"].shape
+    inner = (q["s"] > float(z["edge"])) & (q["s"] < float(z["length"]) - float(z["edge"]))
+    if meta["scenario"] in MEAN_ALONG:
+        for k in ("eps", "N"):
+            q[k] = np.repeat(q[k][:, inner].mean(1, keepdims=True), J, axis=1)
     kap = q["kappa"]
     kn = np.linalg.norm(kap, axis=2)
     kd = kn * d
@@ -197,7 +209,6 @@ def case_features(path):
     load = z["load"].astype(np.float64)
     failed = (z["n_broken"] > 0) & (load < 0.7 * np.maximum.accumulate(load))
     failed = np.maximum.accumulate(failed)
-    inner = (q["s"] > float(z["edge"])) & (q["s"] < float(z["length"]) - float(z["edge"]))
 
     win = max(1, int(round(meta["lay"] / d)))
     box = lambda a: _box(a, win)

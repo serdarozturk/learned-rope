@@ -27,7 +27,7 @@ curve), which inverted small loops and created energy in the solver (notes, open
   uv run python scripts/train.py [rope ...]   one model per rope in TR_OUT/<rope>/
   TR_EVAL=1 uv run python scripts/train.py [rope ...]   branch conditions of TR_OUT/<rope>/model.pt only
   env: TR_STEPS, TR_HIDDEN, TR_BATCH, TR_DEVICE, TR_OUT, TR_FEAT, TR_FOLD, TR_BRANCH
-Straight pulls (ax, axhi, axst) are one group of rows with STRAIGHT_PARTS parts of a batch, drawn
+Straight pulls (ax, axhi, axst, axlk) are one group of rows with STRAIGHT_PARTS parts of a batch, drawn
 evenly over the largest strain so far and over loading / unloading. As a scenario of its own axhi
 (five cases near the break) had as many rows in a batch as all other pulls together, and nylon lost
 its set at small strain (notes, "Near-break cycles").
@@ -50,7 +50,7 @@ FEAT = Path(os.environ.get("TR_FEAT", ROOT / "data" / "features"))
 FOLD = int(os.environ.get("TR_FOLD", 9))     # held-out cases: file number % 10 == FOLD
 FAMILIES = ["rope3", "braid", "steel", "elastic"]
 CONTEXT = ["eps_lay", "kd_lay", "twd_lay", "eps_max", "eps_rev", "dir", "kd_max", "pin_curv", "qn", "cut", "brk", "near2", "near8", "near32", "set"]
-STRAIGHT = ("ax", "axhi", "axst")
+STRAIGHT = ("ax", "axhi", "axst", "axlk")
 STRAIGHT_PARTS = 2
 N_RESERVED = 1          # rate, zero until its data exists
 X_MAX = 2.0            # rows with a strain above this many eps_ref are left out
