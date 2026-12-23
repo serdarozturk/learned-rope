@@ -45,7 +45,12 @@ STRAIGHT = 0.20       # specimen length (m); 0.13 m between the protected ends
 # scenario -> cases in one block of the set
 # (axhi, added last so the seeds of the others stay: straight cycles that unload from 60-95 % of
 # the break load, where a drop catch goes; the targets below stop at 75 %)
-SCENARIOS = {"ax": 4, "cut": 3, "pin": 5, "slide": 3, "two": 3, "free": 2, "axhi": 1}
+# (axst: nylon only, 40 cases spread evenly over the STRAIN the unloading starts from, 2-30 %; not
+# part of the blocks: DS_SCENARIOS=axst dataset.py gen 0 40 rope3)
+SCENARIOS = {"ax": 4, "cut": 3, "pin": 5, "slide": 3, "two": 3, "free": 2, "axhi": 1, "axst": 0}
+# first loading of the simulated nylon rope (rope3_ax_000), strain -> load / mbl
+NYLON_VIRGIN = ((0, 0.02, 0.04, 0.06, 0.08, 0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.22, 0.24, 0.26, 0.28, 0.30),
+                (0, 0.028, 0.067, 0.107, 0.151, 0.198, 0.248, 0.304, 0.366, 0.434, 0.509, 0.592, 0.677, 0.777, 0.884, 0.951))
 
 
 def targets(rng, key):
@@ -67,6 +72,28 @@ def targets_high(rng, key):
     for h in np.sort(rng.uniform(hi[0], hi[1], int(rng.integers(1, 4)))):
         out += [float(h), float(h * rng.choice([0.0, rng.uniform(0.0, 0.6)], p=[0.5, 0.5]))]
     return out
+
+
+def targets_strata(rng, i):
+    """Nylon cycles whose unloading strains fill 2-24 % (cases 0-24) and 24-29.5 % (25-39) evenly,
+    and the largest strain. Cases 0-24: two rising peaks 11 points apart; 25-39: every other case
+    starts with a peak at 8-22 %. After the last peak the rope is loaded to it again (0.6-1.0 of
+    the load) and unloaded, as a weight dropped again does. Two in three unloadings go to slack."""
+    if i < 25:
+        first = 0.02 + 0.11 * (7 * i % 25 + rng.random()) / 25
+        peaks = [first, first + 0.11]
+    else:
+        k = i - 25
+        peaks = [0.24 + 0.055 * (4 * k % 15 + rng.random()) / 15]
+        if k % 2:
+            peaks.insert(0, float(rng.uniform(0.08, 0.22)))
+    out = []
+    down = lambda h: float(h * rng.choice([0.0, rng.uniform(0.0, 0.6)], p=[2 / 3, 1 / 3]))
+    for e in peaks:
+        h = float(np.interp(e, *NYLON_VIRGIN))
+        out += [h, down(h)]
+    h *= float(rng.uniform(0.6, 1.0))
+    return out + [h, down(h)], float(peaks[-1])
 
 
 def free_path(arc, angles, d):
@@ -97,6 +124,11 @@ def make_case(key, scenario, i):
         return Case(STRAIGHT, targets=t, cuts=cuts(0.0) if scenario == "cut" else [], **kw)
     if scenario == "axhi":
         return Case(STRAIGHT, targets=targets_high(rng, key), **kw)
+    if scenario == "axst":
+        assert key == "rope3"
+        t, top = targets_strata(rng, i)
+        # no pull to failure: the last loading ends just past the largest strain so far
+        return Case(STRAIGHT, targets=t, **dict(kw, stop_strain=top + 0.01))
     if scenario == "free":
         # the whole rope between the clamps bends, over three lay lengths or more (clamped
         # ends stop the fibers from sliding; over whole lays the length differences cancel)
@@ -280,7 +312,7 @@ def report():
         ok = z["n_broken"] == 0
         k = np.linalg.norm(q["kappa"], axis=2) * d
         # straight ropes: range of the force along the rope before the first break (0 if quasi-static)
-        straight = meta["scenario"] in ("ax", "cut") and ok.any()
+        straight = meta["scenario"] in ("ax", "cut", "axhi", "axst") and ok.any()
         Fz = run["F"][ok][:, (run["s"] > float(z["edge"])) & (run["s"] < float(z["length"]) - float(z["edge"])), 2]
         uneven = float(np.ptp(Fz, axis=1).max() / Fz.max()) if straight else np.nan
         bad = sum(int((~np.isfinite(q[n])).sum()) for n in ("eps", "kappa", "N", "M"))

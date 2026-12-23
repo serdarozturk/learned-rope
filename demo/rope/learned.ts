@@ -222,13 +222,15 @@ function learned(base: RopeMaterial, net: RopeNet): RopeMaterial {
 // tests (docs/notes.md, "Cut ropes in the chain"): steel 0.87 / 0.75 / 0.57 for 1 / 2 / 3 outer
 // wires (0.84 / 0.70 / 0.53), nylon 0.78 / 0.62 for three yarns / a strand (0.73 / 0.68),
 // polyester 0.83 for a core yarn (0.90). Tabulated for c 0 .. 0.5 on first use (only the cut
-// scene needs it): a coarse scan of the strain and a bisection, ~0.1 s per rope.
+// scene needs it): a coarse scan of the strain and a bisection, ~0.1 s per rope. Nylon brings its
+// table with the model (cut_table): it is the one of its v11 networks, closer to the cut tests than the
+// one of the v14 networks (docs/notes.md, "Nylon keeps its set up to the break").
 const CUT_N = 20, CUT_MAX = 0.5;
 function cutTable(net: RopeNet) {
   let f: ((c: number) => number) | null = null;
-  return (c: number) => (f ??= buildCutTable(net))(c);
+  return (c: number) => (f ??= readCutTable(net.info.cut_table ?? buildCutTable(net)))(c);
 }
-function buildCutTable(net: RopeNet) {
+function buildCutTable(net: RopeNet): number[] {
   const { ref, mbl, eps_train_max: eTop } = net.info;
   const x = new Float64Array(3), ctx = new Float64Array(net.nCtx), dg = new Float64Array(3), u = new Float64Array(2);
   const col = (n: string) => net.index.context.findIndex((c) => c.name === n);
@@ -259,9 +261,13 @@ function buildCutTable(net: RopeNet) {
     const r = e > 0 ? ev(e, c)[0] / mbl : 0;
     tab.push(Math.min(tab[j - 1], Math.max(r, 0)));   // more cut, not stronger
   }
+  return tab;
+}
+function readCutTable(tab: number[]) {
+  const n = tab.length - 1;
   return (c: number) => {
-    const v = Math.min(Math.max(c, 0) / CUT_MAX, 1) * CUT_N;
-    const i = Math.min(Math.floor(v), CUT_N - 1), f = v - i;
+    const v = Math.min(Math.max(c, 0) / CUT_MAX, 1) * n;
+    const i = Math.min(Math.floor(v), n - 1), f = v - i;
     return tab[i] + (tab[i + 1] - tab[i]) * f;
   };
 }

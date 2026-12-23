@@ -27,6 +27,10 @@ curve), which inverted small loops and created energy in the solver (notes, open
   uv run python scripts/train.py [rope ...]   one model per rope in TR_OUT/<rope>/
   TR_EVAL=1 uv run python scripts/train.py [rope ...]   branch conditions of TR_OUT/<rope>/model.pt only
   env: TR_STEPS, TR_HIDDEN, TR_BATCH, TR_DEVICE, TR_OUT, TR_FEAT, TR_FOLD, TR_BRANCH
+Straight pulls (ax, axhi, axst) are one group of rows with STRAIGHT_PARTS parts of a batch, drawn
+evenly over the largest strain so far and over loading / unloading. As a scenario of its own axhi
+(five cases near the break) had as many rows in a batch as all other pulls together, and nylon lost
+its set at small strain (notes, "Near-break cycles").
 Cases whose file number (rope3_pin_013.npz: 13) % 10 == TR_FOLD (default 9) are held out, so the
 split stays put when cases of a new scenario are added (it used the running index over all files
 before 2026-12-19: runs up to v12 held out other cases).
@@ -46,6 +50,8 @@ FEAT = Path(os.environ.get("TR_FEAT", ROOT / "data" / "features"))
 FOLD = int(os.environ.get("TR_FOLD", 9))     # held-out cases: file number % 10 == FOLD
 FAMILIES = ["rope3", "braid", "steel", "elastic"]
 CONTEXT = ["eps_lay", "kd_lay", "twd_lay", "eps_max", "eps_rev", "dir", "kd_max", "pin_curv", "qn", "cut", "brk", "near2", "near8", "near32", "set"]
+STRAIGHT = ("ax", "axhi", "axst")
+STRAIGHT_PARTS = 2
 N_RESERVED = 1          # rate, zero until its data exists
 X_MAX = 2.0            # rows with a strain above this many eps_ref are left out
 STEPS = int(os.environ.get("TR_STEPS", 6000))
@@ -195,13 +201,21 @@ def fit(keys, out):
     groups = []
     for di, d in enumerate(data):
         for s in np.unique(d["sc"]):
-            idx = np.where(~d["test"] & (d["sc"] == s))[0]
-            groups.append((di, idx))
+            if s not in STRAIGHT:
+                groups.append((di, np.where(~d["test"] & (d["sc"] == s))[0], None))
+        idx = np.where(~d["test"] & np.isin(d["sc"], STRAIGHT))[0]
+        cell = 2 * np.floor(d["c"][idx, I_EM] / 0.1).astype(int).clip(0, 15) + d["unload"][idx]
+        n = np.bincount(cell)
+        # cells with few rows are not repeated more than ten times as often as the average row
+        w = 1.0 / np.maximum(n[cell], 0.1 * len(idx) / np.count_nonzero(n))
+        groups += [(di, idx, np.cumsum(w) / w.sum())] * STRAIGHT_PARTS
     per = max(1, BATCH_PER_ROPE * len(data) // len(groups))
+    def draw(idx, cum):
+        return np.random.choice(idx, per) if cum is None else idx[np.minimum(np.searchsorted(cum, np.random.random(per)), len(idx) - 1)]
     tens = [{k: T(d[k]) for k in ("x", "c", "N", "M", "Q", "U")} | {"m_ok": T(d["m_ok"].astype(np.float32))} for d in data]
     t0 = time.time()
     for step in range(STEPS + 1):
-        parts = [(di, torch.as_tensor(np.random.choice(idx, per), device=DEV)) for di, idx in groups]
+        parts = [(di, torch.as_tensor(draw(idx, cum), device=DEV)) for di, idx, cum in groups]
         cat = lambda k: torch.cat([tens[di][k][i] for di, i in parts])
         x, c, N, M, Q, U, mok = cat("x"), cat("c"), cat("N"), cat("M"), cat("Q"), cat("U"), cat("m_ok")
         hs = slice(0, 512)

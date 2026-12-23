@@ -109,7 +109,7 @@ uv run python scripts/export_model.py runs/mine           # writes public/model/
 cd .. && node tools/check_model.ts                        # browser inference against PyTorch
 ```
 
-The published model (v13) combines networks from several runs; [the notes](docs/notes.md) say which.
+The published model (v14) combines networks from several runs; [the notes](docs/notes.md) say which.
 
 ## License
 

@@ -15,6 +15,7 @@ export interface RopeInfo {
   hidden: number; n_x: number; n_in: number;
   energy: LayerInfo[]; util: LayerInfo[];
   set_table: { step: number; values: number[] };   // set / ref against eps_max / ref
+  cut_table?: number[];                              // break load ratio with 0 .. 1/2 of the fibres cut, evenly spaced
   eps_train_max: number;                             // largest training strain (99.9th percentile)
   test: { x: number[]; c: number[]; g: number; dg: number[]; util: number[] }[];
 }

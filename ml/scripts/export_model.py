@@ -13,7 +13,10 @@ set_table gives the set (input `set`) from the largest strain so far, for the so
 Test rows hold the network outputs computed here (g, dg/dx, util) for a few held-out rows, so
 the browser inference can be checked against PyTorch.
 
-  uv run python scripts/export_model.py [run_dir]     (default runs/train_v13)
+  uv run python scripts/export_model.py [run_dir]     (default runs/train_v14)
+
+A run folder of a rope may hold cut_table.json: break load of a section with 0, 1/20 .. 1/2 of its
+fibres cut over the intact one, used instead of the one the browser works out from the networks.
 """
 import json
 import sys
@@ -39,12 +42,13 @@ def set_table(key, step=0.05, top=1.3):
     """Set / ref against the largest strain so far / ref, pure tension, intact rows: the median
     per bin, made monotone. The set does not recover on unloading in the data (the unloading
     medians match the loading ones within the p10-p90 band), so the solver reads it from eps_max.
-    Bins without data continue the last slope."""
+    Bins without data continue the last slope. The near-break and strain-spread cycles count for
+    nylon only: the other ropes' tables stay as published (v13)."""
     z = np.load(train.FEAT / f"{key}.npz")
     metas = json.loads(str(z["meta"]))
     ref = float(z["eps_ref"])
     sc = np.array([m["scenario"] for m in metas])[z["case"]]
-    m = z["inner"] & ~z["failed"] & (sc == "ax") & (z["brk"] <= z["cut"] + 1e-6) & (z["near32"] < 0.01)
+    m = z["inner"] & ~z["failed"] & np.isin(sc, train.STRAIGHT if key == "rope3" else ("ax",)) & (z["brk"] <= z["cut"] + 1e-6) & (z["near32"] < 0.01)
     em, st = z["eps_max"][m] / ref, z["set"][m] / ref
     grid = np.arange(0.0, top + 1e-9, step)
     val = np.full(len(grid), np.nan)
@@ -117,6 +121,8 @@ def main(run):
             eps_train_max=float(np.percentile(d["x"][:, 0], 99.9) * d["ref"]),
             test=[dict(x=x[i].tolist(), c=c[i].tolist(), g=float(g[i]), dg=dg[i].tolist(), util=u[i].tolist())
                   for i in range(len(rows))])
+        if (rd / "cut_table.json").exists():
+            index["ropes"][key]["cut_table"] = json.loads((rd / "cut_table.json").read_text())
         print(f"{key}: mbl {mbl:.0f} N, d {diam * 1e3:.1f} mm, {n_in} inputs, hidden {ck['hidden']}, {len(rows)} test rows")
     (OUT / "weights.bin").write_bytes(b"".join(blobs))
     index["n_floats"] = offset
@@ -125,4 +131,4 @@ def main(run):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else ROOT / "runs" / "train_v13")
+    main(sys.argv[1] if len(sys.argv) > 1 else ROOT / "runs" / "train_v14")

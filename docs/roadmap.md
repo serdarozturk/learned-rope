@@ -179,7 +179,7 @@ scale with the full fiber simulation.
    (homogenised to coarse segments, many seeds and parameters). Done: four ropes, the
    full set plus near-break cycles (`ml/scripts/dataset.py`, notes.md).
 5. Phase 3: train the material model (PyTorch), export weights to the browser format.
-   Done: model v13, frozen 2026-12-19 (nylon v11, polyester v12, steel and shock cord v13);
+   Done: model v14, 2026-12-23 (nylon v14, polyester v12, steel and shock cord v13);
    remaining gaps are listed as known limits in notes.md ("Open items").
 6. Phase 4: WebGPU rod solver with the learned material; interactive scenarios
    (grab, drag, hang weights, throw at a pole, bungee, towing, cut fibers) and a

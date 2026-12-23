@@ -2051,9 +2051,7 @@ Scene: `demo/bungee/`, loaded when first picked (about 13 MB). Models and light:
     the set is fitted to one source (Feng et al. 2024); the bedded-in loop (slip 10 %) and the
     first-cycle loss have no polyester measurement. Steel and shock cord have near-break
     cycles since v13; nylon's axhi net lost its small-strain set ("Near-break cycles ... v13
-    frozen"), so nylon keeps v11 with ~25 % less set than the reference near break and none
-    above ~29 %. A nylon retrain needs axhi weighted below 1/7 of a batch (it is a scenario of
-    its own now) or merged into ax.
+    frozen"). Nylon: fixed in v14 ("Nylon keeps its set up to the break").
 13. Learned branch levels: the training loss now carries continuity at reversals and loop
     dissipation ("Branch conditions in training"); the gaps fell 2-5x, but steel loops are still
     inverted in about half of the samples (by 0.75 % of mbl), so the demo keeps its anchoring.
@@ -2787,7 +2785,7 @@ Set and loss after a first loading, learned law against the fibre data it was tr
 
 Plan, in order; each step is one round, kept only if every rope's old tests hold:
 
-1. **Nylon near the break.** About 25 more straight cases spread over 2-24 % and 15 that unload from 24-30 %,
+1. **Nylon near the break** (done the same day, see "Nylon keeps its set up to the break"). About 25 more straight cases spread over 2-24 % and 15 that unload from 24-30 %,
    then train nylon alone. 1.5 min a case, ~15 min of training, then the checks: 2-3 h together. The last attempt
    (five near-break cases) fixed the top and lost the set at small strain: hence the cases at small strain,
    and both ends are the test. Shows in repeated drops above ~85 % of the break load.
@@ -2824,3 +2822,53 @@ and the picture at 70 %. **Not checked on a slow machine**; the one it is meant 
   shows it from rest without the brake; 4-5 s of waiting here. 75 kg on 50 cords: 23.5 m of cord, 57 % stretch.
   The new "Wide" camera shows it from the bridge to the jumper.
 - The interface is in English, as the repository is; numbers have a decimal point.
+
+## Nylon keeps its set up to the break: model v14 (2026-12-23)
+
+The published nylon (v11 networks) lost its set above ~27 % strain, so a rope dropped on again and again
+went slack at zero stretch from the third drop on and its peaks became erratic.
+
+**Cause: the weights of the training batch, not the data.** Every scenario had an equal part of a batch, so
+the five near-break cases (axhi) counted as much as the twenty ordinary pulls: with them the set was lost at
+small strain, without them at large strain. `train.py` now takes all straight pulls as one group (2 parts of a
+batch) and draws their rows evenly over the largest strain so far and over loading / unloading.
+
+**New data.** Scenario `axst` (`dataset.py`): 40 nylon pulls whose unloadings fill 2-29.5 % strain evenly, each
+with a repeat to 60-100 % of the last peak. 47 min for all, three at a time.
+
+Strain where an unloading rope goes slack, by the strain it unloads from (fibre simulation: at 1 % of the break load):
+
+| from | fibre simulation | v13 (published) | v14: old data, new weights | old + new data, new weights |
+|---|---|---|---|---|
+| 16 % | 9.2 % | 8.4 % | 8.8 % | 9.3 % |
+| 20 % | 11.4 % | 9.9 % | 11.1 % | 11.5 % |
+| 24 % | 13.5 % | 10.8 % | 13.3 % | 13.5 % |
+| 28 % | 15.7 % | 2.0 % | 15.6 % | 15.8 % |
+
+Force error over the 40 new cases, which neither v13 nor v14 has seen (rms, % of the break load): unloading from
+20-24 % 0.76 -> 0.59, 24-27 % 1.56 -> 0.88, above 27 % 2.72 -> 1.55; loading slightly worse at 12-20 %
+(0.30-0.42 -> 0.43-0.61).
+
+**Why the net with the new data is not the published one.** It fits best (1.55 -> 0.85 above 27 %, on the held-out cases), but small
+cycles at 3 % strain give back 1 % more energy than they take. A 30 kg weight on it does not come to
+rest (0.05-0.48 kN after 10 s; v13 0.25-0.34, v14 0.27-0.33), and over a 6 cm bar 20 against 30 kg creeps 45 mm in 2 s where it should
+hold (v14 3 mm). The branch terms of the loss are absolute, in % of the break load, so they do not see loops at 2 %
+of it. No further round was made. If one is: weigh the loop term by the force, or have the law never let a
+reloading branch fall below the unloading one. (v14 has a loop of -1.3 % too, at 1.5 +- 0.3 %; it does not show in these tests.)
+
+**Cut nylon keeps its table.** The strength of a cut section comes from the utilisation net, which differs from
+training to training: for 1 yarn / 3 yarns / a strand v11 0.93 / 0.78 / 0.62, v14 0.91 / 0.88 / 0.64, with the new data 0.80 / 0.64 / 0.41, cut
+tests 1.03 / 0.73 / 0.68. The model file carries the v11 table for nylon (`cut_table`), so the cut scene is as before.
+
+**To export v14 again:** its set table comes from the features without the 40 new cases
+(`data/features/rope3_v13.npz.bak`; point `TR_FEAT` at a folder with that file as `rope3.npz`). `rope3.npz` now holds the new cases.
+
+**Chain tests, v13 -> v14** (`runs/train_v14`; polyester, steel and shock cord are byte for byte v13):
+
+- Nine drops (43.6 kg, 0.8 m on 0.8 m): peaks 5.6, 7.9, 8.8, 8.2, 8.1, 7.7, 5.8, 5.5, 7.8 -> 5.7, 7.6, 8.5, 9.5, 9.2, 9.5, 9.3, 9.5, 9.4 kN: they rise and
+  level off, as measured (+67 % at the fifth drop, here +62 %). From the fourth on they are past the break load (these runs do not break).
+- Slowly loaded rope: breaks at its weakest piece (0.955, 0.872, 1.134 of the break load for three draws; v13 gave way at
+  0.905, 0.867, 0.904, because the set jumped).
+- Settling: 100 kg 0.94-1.03 -> 0.98-0.99 kN, 225 kg +-0.04 -> +-0.05, 300 kg and 600 kg as before.
+- Within 3 %: single drops, drop scene, lanyards, tow scene, hand. Capstan holds at 1.5 : 1 and slides at 2.5 : 1 as before. Pole at most 0.95 kN.
+- Bending 10 % softer (cantilever 0.2 m: 38 -> 43 mm), within what one training differs from the next.
