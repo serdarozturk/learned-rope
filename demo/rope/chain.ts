@@ -118,6 +118,9 @@ export class Chain {
   // Other weights' boxes this rope must keep out of (other ropes in the scene), set every frame:
   // centre x, y, z and half the side, 4 numbers per box.
   obstacles: number[] = [];
+  // Stepped together, the boxes and the other ropes push each other with their masses instead
+  // (boxPairs, boxRopes in ropeContacts.ts).
+  boxesPaired = false;
   // Fixed solids the rope keeps out of (CPU only; the bungee's bridge, bungeeSim.ts), called with
   // the other contacts.
   solids: ((x: Float64Array, p: Float64Array, w: Float64Array) => void) | null = null;

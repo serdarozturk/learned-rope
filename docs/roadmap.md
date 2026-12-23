@@ -25,9 +25,9 @@ solver if the local behaviour is right, and they are used for **validation**.
 | Rope over several bars: same-direction bends (U, L shapes) and reverse bending (S shape); bars closer than ~a lay length interact | local, but spans several contacts when the bars are close | **yes**: pin count, spacing (in lay lengths), bend direction | reference sim done (phase 2a, notes "Several bars"); U against S depends on rope type and spacing; no measured data to validate it (Feyrer, "Wire Ropes" still wanted) |
 | A few fibers/wires cut (residual strength, where it breaks next) | local, damage state | **yes**: pre-cut fibers at varied fractions and positions | sim supports it, no data yet |
 | Twist / torque (unlaying of twisted ropes under load) | local | yes | todo |
-| Cyclic loading, hysteresis (energy loss; bungee oscillation decay) | local, history | **yes** | todo: needs unloading + rubber/nylon hysteresis model |
+| Cyclic loading, hysteresis (energy loss; bungee oscillation decay) | local, history | **yes** | done: unloading and hysteresis of all four ropes in the data and the model |
 | Fast / shock loading (snatch when towing, bungee catch) | local, rate | **yes** | rate and creep are closed-form rope-level terms (`time_effects.py`, decided 2026-12-16), inertia comes from the real-time solver; no fiber-level dynamic mode. Check: drop test in phase 4 |
-| Rope wrapped around a pole holds or slips (capstan friction) | global solver + local friction | partly: effective rope-on-surface friction | todo: rigid obstacles in the web solver |
+| Rope wrapped around a pole holds or slips (capstan friction) | global solver + local friction | partly: effective rope-on-surface friction | done: bars and poles with friction (`capstan_test`, `pole_scene`) |
 | Throwing a rope at a pole: wraps or falls back, depending on weight and speed | global | no | phase 4 demo |
 | Bungee jump with different body masses | global + hysteresis + rate | no (validation) | phase 4 demo |
 | Vehicle towing another vehicle; does the rope survive | global + rate + damage | no (validation) | phase 4 demo |
@@ -172,7 +172,8 @@ scale with the full fiber simulation.
    quasi-static pull speed rule, solver iterations for stiff ropes, recalibration
    (notes.md), cut tests at the QS speed, several pins incl. reverse bending, rate and
    creep (as rope-level terms, no simulation). Imposed twist is still open.
-   **Phase 2c:** shock cord only up to 140 % strain (notes, open item 1).
+   **Phase 2c:** shock cord only up to 140 % strain (notes, open item 1); cases to 175 % are being
+   generated since 2026-12-23 (notes, "Shock cord to 175 %"), then the shock cord is trained again, once.
 3. Phase 2b: validate each extension against published data (targets with sources in
    [literature.md](literature.md)).
 4. Phase 2c: decide the items in "Decisions" and generate the dataset
@@ -197,8 +198,9 @@ scale with the full fiber simulation.
      ~50-85 % of the straight rope, [literature.md](literature.md));
    - a solver for a graph of ropes (several segments meet at a joint), not only a chain;
      the phase 4 WebGPU solver should be designed for it;
-   - self-contact: done for one rope (2026-12-23, `Chain.selfContacts`; an overhand knot holds with
-     segments of about one diameter). Open: contact between different ropes and with objects caught
-     in the net (shared with "throw at a pole").
+   - contact: done for a rope with itself (`Chain.selfContacts`; an overhand knot holds with segments
+     of about one diameter) and between different ropes (`demo/rope/ropeContacts.ts`), both
+     2026-12-23; between weights with their masses on the CPU, the GPU still to do. Open: free objects
+     caught in the net.
    A homogenised cloth-like net (as in three-drape) is the cheaper alternative but cannot
    show single meshes breaking.

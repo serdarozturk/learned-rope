@@ -1488,8 +1488,33 @@ each. A single rope gives the same bits as with the old kernel (capstan, drop, h
 wound 1.25 turns round each other: 13.9-14.0 of 14.0 mm.
 
 Limits: a rope is as thick as it is drawn (twice the real radius for thin ropes). Two ropes on one bar are compared
-by their chords (no scene has that). The weights' boxes still see each other where they were a frame or two ago:
-pushing one 30 kg box into another by hand gave a polyester rope a 2.6 kN jerk, probably from that; not looked into.
+by their chords (no scene has that).
+
+### Weights push each other, they are not walls (2026-12-23, CPU chain; GPU still to do)
+
+Pushing one 30 kg weight into the next by hand had given a polyester rope a 2.6 kN jerk. `tools/box_push.ts`
+(two hanging ropes, one weight pulled 1.2 m past the other by the 600 N hand, 3 speeds x 4 heights) shows it was
+worse: set down on its neighbour, the weight broke it (polyester 15-24 kN, nylon 15-124 kN). Old positions of the
+boxes were not the reason (the same with none, one and two frames of delay). Each weight and each rope kept out of
+the other rope's box as out of a wall, so whatever held the box pushed with no limit, and the box felt nothing.
+
+Now, in `demo/rope/ropeContacts.ts`, with the same rules as rope on rope:
+- box on box (`boxPairs`): parted by the shares of their inverse masses, friction 0.6. Alone this left up to
+  14 kN (polyester) and 55 kN (steel): with the rope-on-box contact switched off they were gone;
+- rope on another rope's box (`boxRopes`): the rope pushes the box back, and an old overlap opens slowly.
+
+| pushed rope, highest peak of the 12 pushes (kN) | before | now |
+|---|---|---|
+| nylon | 124, broke | 4.6 |
+| polyester | 24, broke | 7.5 |
+| steel | 0.3 (the held weight stopped dead at it) | 4.0 |
+
+The 7.5 kN is an impact: the weight hits the neighbour's rope just above its knot at 4.5 m/s and loses 2.4 m/s
+in one frame (30 kg: 4.3 kN on average over it). Most pushes stay at 0.5-1.5 kN (fibre ropes) and 1-4 kN (steel).
+Contact between ropes, drop scene and tow scene: the same numbers as before to the last digit.
+
+Open: the GPU chain still takes the other boxes as walls (`setObstacles`), so the four-rope scene in the demo
+changes only when the kernel has the same contact.
 
 ### A coil let go comes to rest (2026-12-23)
 
@@ -2893,3 +2918,13 @@ tests 1.03 / 0.73 / 0.68. The model file carries the v11 table for nylon (`cut_t
   Above ~170 % expect about +-10 %.
 - **Then:** add `axlk` to the straight scenarios of `train.py` (and to the shock cord's set table in `export_model.py`),
   retrain the shock cord alone, check it against its old tests and the bungee jump.
+
+Code for the training is ready (tried on the one finished case with 300 steps, in a scratch folder):
+`features.py` gives all slabs of an `axlk` record the mean strain and mean tension of the free length
+(`MEAN_ALONG`; all rows of the old 25 cases unchanged, `FT_OUT` sets the output folder), `axlk` belongs to
+the straight pulls in `train.py`, and `export_model.py` reads the shock cord's set table from `ax` + `axlk`
+(`SET_CASES`). An export with a new shock cord leaves the other three ropes' entries and weights identical.
+The held-out case is `axlk_009`. Training needs no GPU to speak of: 300 steps took 30 s on four CPU threads.
+First look at the law: 78 N at 160 %, 87 N at 170 %, 108 N at 175 % on a first loading. The hand-made lock
+of the bungee (`LOCK` in `demo/rope/bungeeSim.ts`) adds 62 N at 175 %; against the slope below the lock
+the data shows only about 25 N there: to be refitted from 175 % on when the new law is in.
