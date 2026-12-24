@@ -2962,3 +2962,35 @@ The held-out case is `axlk_009`. Training needs no GPU to speak of: 300 steps to
 First look at the law: 78 N at 160 %, 87 N at 170 %, 108 N at 175 % on a first loading. The hand-made lock
 of the bungee (`LOCK` in `demo/rope/bungeeSim.ts`) adds 62 N at 175 %; against the slope below the lock
 the data shows only about 25 N there: to be refitted from 175 % on when the new law is in.
+
+### Shock cord to 175 %: training (2026-12-24, NOT taken over)
+
+All 12 cases are done, no fibre broke. Two rounds of 6000 steps (13 min on 4 threads each), features in
+`ml/data/features_lk`, runs `cord_lk`, `cord_lk_f3` (loss as before), `cord_n10`, `cord_n10_f3`, `cord_n04` (tension
+measured against 0.1 / 0.1 / 0.04 of the break load). `_f3` holds out case 3 instead of 9. **The demo keeps v14.**
+
+First loading of the held-out case 9, N:
+
+| strain | fibres | v14 (trained to 142 %) | cord_lk | cord_n10 |
+|---|---|---|---|---|
+| 140 % | 67.8 | 68.3 | 70.0 | 69.8 |
+| 150 % | 72.1 | 72.3 | 75.7 | 75.3 |
+| 160 % | 76.8 | 76.2 | 81.9 | 81.2 |
+| 170 % | 86.1 | 79.6 | 87.8 | 87.2 |
+| 175 % (+-0.8) | 113.2 | 81.1 | 90.8 | 90.5 |
+
+- **v14 is right up to 165 %**, 23 points past its training, and misses the lock.
+- **The new models round the lock off**: 3-5 N too high at 150-165 %, 23 N too low at 175 %. The same in all five runs,
+  whatever case is held out and however the tension is weighted, so weighting is not the cause. The slope goes
+  from 45 N to about 1000 N per unit strain within 0.1 of strain, and a case has only 7-9 first-loading records above
+  170 % (cells of the sampler do not tell first loading from loading again). Which of the two it is was not tested.
+- **The weighting is worth keeping** (`N_SCALE` in `train.py`, shock cord only). Rms error, v14 -> cord_n10: pin 4.2 -> 1.6 N,
+  slide 7.2 -> 5.7, two pins 2.4 -> 1.6, cut 1.6 -> 1.0, unloading from 143-170 % 2.6-3.0 -> 0.9-1.5. No loop creates
+  energy beyond 0.05 % of its work (v14: 0.5 % at 60 % strain).
+- **The hand-made lock is too stiff** where there is data now: v14 + `LOCK` gives 109 / 121 / 143 N at 172 / 173 / 175 %, the
+  fibres 92-93 / 96-98 / 106-118 N.
+- The control on the old data (`cord_ctrl`) trained but was not saved: fold 9 holds out no old case, and the report fails on it.
+
+**Next, one round:** take the lock out of the targets as a fixed curve of strain fitted to the fibre data (165-175 %), train the
+network on the rest with `N_SCALE`, and add the curve back in the law. If that does not beat v14 at 140-165 %, keep v14
+and only refit `LOCK` to the fibre data.

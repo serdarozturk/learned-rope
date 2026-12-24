@@ -61,6 +61,11 @@ DEV = os.environ.get("TR_DEVICE", "cpu")
 OUT = Path(os.environ.get("TR_OUT", ROOT / "runs" / "train_v1"))
 W_BRANCH = float(os.environ.get("TR_BRANCH", 1.0))
 I_LAY, I_EM, I_ER, I_DIR, I_SET = (CONTEXT.index(k) for k in ("eps_lay", "eps_max", "eps_rev", "dir", "set"))
+# Working force of a rope / its break load, where that is far below 1: errors of the tension count
+# relative to it. The shock cord works at 30-150 N and breaks at 1440 N; measured against the break
+# load its tension hardly counted beside its bending moment. On pins the error fell from 3.1 to 1.6 N
+# (notes, "Shock cord to 175 %: training"). TR_NSCALE overrides it.
+N_SCALE = {"elastic": 0.1}
 torch.set_num_threads(4)
 torch.manual_seed(0)
 
@@ -191,6 +196,7 @@ def main(keys):
 def fit(keys, out):
     data = [load(k) for k in keys]
     n_ctx = data[0]["c"].shape[1]
+    w_n = 1.0 / float(os.environ.get("TR_NSCALE", N_SCALE.get(keys[0], 1.0) if len(keys) == 1 else 1.0)) ** 2
     n_x = data[0]["x"].shape[1]
     energy, util = MLP(n_x + n_ctx, 1, HIDDEN).to(DEV), MLP(n_x + n_ctx, 2, HIDDEN).to(DEV)
     opt = torch.optim.Adam(list(energy.parameters()) + list(util.parameters()), 2e-3)
@@ -227,13 +233,13 @@ def fit(keys, out):
         loss_u = ((u - U) ** 2).mean()
         # Hessian positive semi-definite: penalise negative eigenvalues
         loss_h = torch.relu(-torch.linalg.eigvalsh(H)).sum(1).mean()
-        loss = loss_n + loss_m + loss_u + 1e-3 * loss_h
+        loss = w_n * loss_n + loss_m + loss_u + 1e-3 * loss_h
         loss_b = torch.zeros((), device=DEV)
         if W_BRANCH > 0:
             top, bot, loop, _ = branch_terms(energy, x[:512], c[:512])
             if len(top):
                 loss_b = (top ** 2).mean() + (bot ** 2).mean() + (loop ** 2).mean()
-                loss = loss + W_BRANCH * loss_b
+                loss = loss + W_BRANCH * w_n * loss_b
         opt.zero_grad()
         loss.backward()
         opt.step()
