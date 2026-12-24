@@ -316,13 +316,18 @@ export class Chain {
     }
     this.updateMasses();
   }
-  // hang a steel block of `kg` on node i (contact radius = half its side)
+  // hang a steel block of `kg` on node i (contact radius = half its side). What is added to a
+  // moving weight comes at rest: with the weight's velocity it was energy from nowhere (a weight
+  // raised over 2 s while a steel rope sprang open rose a metre and came down at 25 kN)
   hang(i: number, kg: number) {
+    const was = this.mass[i];
     if (kg > 0) this.extraMass.set(i, kg); else this.extraMass.delete(i);
     this.nodeR[i] = Math.max(this.radius, kg > 0 ? weightSide(kg) / 2 : 0);
     if (this.nodeR[i] > 1.01 * this.radius) this.boxNode = i;   // same test on the GPU
     else if (this.boxNode === i) this.boxNode = -1;
     this.updateMasses();
+    const f = was / this.mass[i];
+    if (f < 1) for (let a = 3 * i; a < 3 * i + 3; a++) this.v[a] *= f;
   }
   /** Puts the nodes at `points`, at rest (a weight lifted back for another drop). The segments
    *  keep their loading history (set, last reversal, rate); the peak starts again. */

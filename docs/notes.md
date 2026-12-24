@@ -1490,6 +1490,28 @@ wound 1.25 turns round each other: 13.9-14.0 of 14.0 mm.
 Limits: a rope is as thick as it is drawn (twice the real radius for thin ropes). Two ropes on one bar are compared
 by their chords (no scene has that).
 
+### Weight added to a moving weight comes at rest (2026-12-24)
+
+Steel between two posts, 225 kg: settling peak 8.3 kN at the demo's 24 substeps, 21-46 kN with finer ones, statics
+2.5 kN. It looked like a solver far from converged; it was energy from nowhere. The scene starts as a V, the
+steel rope springs open and throws up the knot, whose weight is still small because it is raised over 1-2 s. `Chain.hang`
+raised the mass and kept the velocity, so the thrown weight gained momentum with every frame, rose (100 kg,
+72 substeps: to 0.5 m above the posts, the rope taut upwards at 80 kN) and fell into the rope.
+
+Now the added mass is at rest: the node keeps its momentum, v x old / new mass (CPU `hang`; GPU `setNode` sends the old
+mass, the kernel scales the velocity).
+
+| peak while the weight comes on (kN) | before | after | statics |
+|---|---|---|---|
+| steel, posts, 225 kg over 2 s, 24 substeps | 2.62 | 2.53 | 2.53 |
+| the same, 72 substeps | 25.0 | 2.83 | 2.53 |
+| steel, posts, hand test (225 kg over 1 s) | 8.28 | at most 3.39 | 2.53 |
+| polyester over a bar, hand test | 3.68 | at most 2.37 | 2.2 |
+
+(Hand test: the largest tension of the whole run, the hand's pull included.) The rest of the hand, bar break, capstan and oscillation tests: the
+same within 1-4 %, holds and slides as before. gpu-check: GPU as CPU. In the demo steel with 252 kg peaks at 2.92 kN (statics 2.83).
+Rounding the V (radius 0.3 m) also took the 72-substep peak to 3.5 kN; not needed any more.
+
 ### Weights push each other, they are not walls (2026-12-23, GPU 2026-12-24)
 
 Pushing one 30 kg weight into the next by hand had given a polyester rope a 2.6 kN jerk. `tools/box_push.ts`
@@ -1587,8 +1609,8 @@ eight pole runs: 4-123 in the steel and polyester ones before, 0 after. Peaks:
   5-6 s after the release; polyester, nylon and cord 0.04-0.9 kN, at most 1 mm/s.
 - **Settling peaks went up in two hand-test set-ups** (weight coming onto a slack rope): steel between posts
   4.7 -> 8.3 kN, polyester over a bar 2.4 -> 3.7 kN. Finer steps (48-192 substeps) take both versions to the
-  same values, 21 and 3.9 kN, and the new one is nearer: the old low peaks were the error. Steel between
-  posts is still far from converged at the demo's 24 substeps.
+  same values, 21 and 3.9 kN, and the new one is nearer: the old low peaks were the error. **Superseded:** all
+  these peaks came from the weight's growing mass, see "Weight added to a moving weight comes at rest".
 - The same or within about 1 % otherwise: drops, bar breaks, cantilever, lift, settling, tow, cut; bungee
   2.41 -> 2.42 kN. The capstan and pole tests hold and slide as before. gpu-check: GPU as CPU.
 - Not the cause, tried first: too few passes (32 changed nothing), bringing stretched rows back.

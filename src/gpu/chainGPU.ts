@@ -546,6 +546,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
     x = nd.x.xyz; v = nd.v.xyz; q = nd.q; clr = nd.x.w;
     vPrev = v; cst = nd.v.w;
     let mass = q.x;
+    if (q.y < 0.0) { v *= min(1.0, -q.y / mass); q.y = mass; }   // mass added at rest (setNode)
     if (q.w > 0.5) { w = 0.0; q.y = mass; }
     else {
       let tl = select(0.0, sT[max(t, 1u) - 1u], t > 0u);
@@ -1320,6 +1321,7 @@ export class ChainGPU {
     const P = (this.parts = cpus.length);
     this.count = cpus.map((c) => c.n);
     this.first = cpus.map((_, q) => this.count.slice(0, q).reduce((a, b) => a + b, 0));
+    this.mass = cpus.flatMap((c) => [...c.mass]);
     const R = (this.ropes = opt.ropes), N = (this.nodes = this.first[P - 1] + this.count[P - 1]), m = (this.segments = N - 1);
     if (P > MAX_PARTS || N > CHAIN_MAX_NODES) throw new Error(`chainGPU: at most ${MAX_PARTS} ropes with ${CHAIN_MAX_NODES} nodes together`);
     this.device = device; this.net = net;
@@ -1460,12 +1462,17 @@ export class ChainGPU {
   }
 
   // word offsets of a part's control block in every copy
+  private mass: number[];                       // of every node, as last sent
+  private stepped = new Map<number, number>();  // masses at the last step of the nodes changed since
   private entries(part: number) { return Array.from({ length: this.ropes }, (_, r) => (r * this.parts + part) * ROPE_WORDS); }
 
   /** Mass (kg), contact radius and pin flag of node i in every rope (the effective mass restarts
-   *  at the mass). */
+   *  at the mass). What is added to the mass comes at rest (Chain.hang): the effective mass is sent
+   *  as minus the mass at the last step, and the kernel slows the node by the ratio. */
   setNode(i: number, mass: number, radius: number, pinned: boolean, part = 0) {
-    const q = new Float32Array([mass, mass, radius, pinned ? 1 : 0]);
+    const n = this.first[part] + i, was = this.stepped.get(n) ?? this.mass[n];
+    this.stepped.set(n, was); this.mass[n] = mass;
+    const q = new Float32Array([mass, mass > was ? -was : mass, radius, pinned ? 1 : 0]);
     for (let r = 0; r < this.ropes; r++) this.device.queue.writeBuffer(this.bufs.nodes, ((r * this.nodes + this.first[part] + i) * NODE_FLOATS + 8) * 4, q);
   }
 
@@ -1509,6 +1516,7 @@ export class ChainGPU {
   step(dt: number) {
     const R = this.ropes, S = this.substeps, h = dt / S;
     this.frame++;
+    this.stepped.clear();
     const u = new Uint32Array(this.ropeCtrl), f = new Float32Array(this.ropeCtrl);
     const E = R * this.parts;
     for (let r = 0; r < E; r++) { u[r * ROPE_WORDS] = this.frame; u[r * ROPE_WORDS + 5] = S; f[r * ROPE_WORDS + 6] = h; }
