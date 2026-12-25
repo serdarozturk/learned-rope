@@ -14,10 +14,10 @@ export interface WallState { x: Float32Array; tension: Float32Array; broken: Uin
 export interface WallEngine {
   readonly where: Where;
   ready: boolean; failed: boolean;
-  busy: number;                                 // steps asked for and not back yet
+  busy: number;                                 // calls of step asked for and not back yet
   state: WallState | null;                      // of the last step that is back
   done: ((ms: number) => void) | null;          // called for each step that is back, with the time its ropes took
-  step(dt: number): void;
+  step(dt: number, n: number): void;            // n steps of dt
   lift(): void;                                 // the weights of the whole ropes back up, held (only while busy = 0)
   release(): void;
   destroy(): void;
@@ -79,7 +79,7 @@ export class CpuWall implements WallEngine {
 
   private send(w: number, m: ToWall) { this.team[w].worker.postMessage(m); }
   private tell(m: ToWall) { this.team.forEach((_, w) => this.send(w, m)); }
-  step(dt: number) { this.busy++; this.tell({ type: 'step', id: this.id, dt }); }
+  step(dt: number, n: number) { this.busy++; this.tell({ type: 'step', id: this.id, dt, n }); }
   lift() { this.tell({ type: 'lift', id: this.id }); }
   release() { this.tell({ type: 'release', id: this.id }); }
   destroy() { for (const c of this.team) c.hear = null; this.tell({ type: 'stop' }); }
@@ -101,10 +101,10 @@ export class GpuWall implements WallEngine {
       { ropes: seeds.length, netKey: net, family: ctx.model.index.families.indexOf(net), strengths, timing: true });
   }
 
-  step(dt: number) {
+  step(dt: number, n: number) {
     const t0 = performance.now();
     this.busy++;
-    this.gpu.step(dt);
+    for (let i = 0; i < n; i++) this.gpu.step(dt, i, n);
     const read = this.gpu.readCopies();
     this.queue = this.queue.then(() => read).then((s) => {
       if (this.gone) return;

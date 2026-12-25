@@ -3054,7 +3054,7 @@ correction only knows the segments on the bar at one moment. Nothing changes at 
 ### The break wall (2026-12-25)
 A scene for two things: the same product under the same drop breaks in one rope and holds in the next, and what many ropes cost on the
 graphics card and on the processor. `demo/wall/`: up to 64 ropes (more would be too much for an average computer), 1 m each, a
-weight let go 0.5 m above the taut point, shown 4x slower, as in the drop scene. No new physics and no new model.
+weight let go 0.5 m above the taut point, shown 4x slower, as in the drop scene, or 2x slower, or in real time. No new physics and no new model.
 
 **GPU**: one `ChainGPU` with a copy for each rope. New there: `strengths` (each copy its own random strengths), `readCopies`,
 `setNode` / `place` for some of the copies, and `timing` (timestamp-query round the compute pass). Without these options nothing changes.
@@ -3089,4 +3089,10 @@ slowest thread; the page also drew its picture on the same card):
 
 The graphics card hardly notices the number of ropes; the processor's time grows with it. For a few ropes the two are close. When the ropes
 take longer than a picture lasts they move slower (34 % of their speed in the last row), break the same, and the panel names a smaller number.
-Other computers are not measured. The rack is `testrack()` in `art/workshop/workshop.py`.
+Other computers are not measured.
+
+The table is for 4x slow motion, one step of 1/240 s (24 substeps) per picture. In real time a picture takes four of the same steps, so
+the same ropes break at the same loads (within 0.01 kN, 16 nylon) and only the time grows: 16 nylon ropes 9.5 ms on the GPU, 64 ropes
+16 ms on the GPU (just fits, with the page at 30 pictures per second) and 70 ms on the CPU, which then moves them at 26 % of their speed.
+
+The rack is `testrack()` in `art/workshop/workshop.py`.

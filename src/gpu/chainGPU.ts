@@ -1525,7 +1525,7 @@ export class ChainGPU {
   }
 
   /** Advances all ropes by dt (this.substeps substeps): one submission. */
-  step(dt: number) {
+  step(dt: number, nth = 0, of = 1) {
     const R = this.ropes, S = this.substeps, h = dt / S;
     this.frame++;
     this.stepped.clear();
@@ -1541,7 +1541,10 @@ export class ChainGPU {
       f.copyWithin(r * ROPE_WORDS + 16, r * ROPE_WORDS + 2, r * ROPE_WORDS + 5);
     }
     const enc = this.device.createCommandEncoder();
-    const pass = enc.beginComputePass(this.clock && { timestampWrites: { querySet: this.clock.set, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } });
+    // (the nth of `of` steps in a row: timed from the start of the first to the end of the last)
+    const first = nth === 0, last = nth === of - 1;
+    const pass = enc.beginComputePass(this.clock && (first || last) ? { timestampWrites: { querySet: this.clock.set,
+      ...(first && { beginningOfPassWriteIndex: 0 }), ...(last && { endOfPassWriteIndex: 1 }) } } : undefined);
     for (let s = 0; s < S; s++) {
       pass.setPipeline(this.pipes.step); pass.setBindGroup(0, this.binds.step); pass.dispatchWorkgroups(R);
       pass.setPipeline(this.pipes.args); pass.setBindGroup(0, this.binds.args); pass.dispatchWorkgroups(1);
@@ -1549,12 +1552,12 @@ export class ChainGPU {
       pass.setPipeline(this.pipes.gather); pass.setBindGroup(0, this.binds.gather); pass.dispatchWorkgroupsIndirect(this.bufs.args, 32 * MAX_PARTS);
     }
     pass.end();
-    if (this.clock) enc.resolveQuerySet(this.clock.set, 0, 2, this.clock.buf, 0);
+    if (this.clock && last) enc.resolveQuerySet(this.clock.set, 0, 2, this.clock.buf, 0);
     this.device.queue.submit([enc.finish()]);
   }
 
   /** What a picture of all copies needs (one part each): positions, tensions, broken segments and peaks, copy
-   *  after copy; ms: the time the graphics card took for the last step (NaN where it cannot be timed). */
+   *  after copy; ms: the time the graphics card took for the last step, or steps in a row (NaN where it cannot be timed). */
   async readCopies() {
     const R = this.ropes, N = this.nodes, m = this.segments, W = ROPE_WORDS * this.parts;
     const nb = R * N * NODE_FLOATS * 4, sb = R * m * SEG_FLOATS * 4, rb = R * W * 4;

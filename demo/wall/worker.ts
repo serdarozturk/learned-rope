@@ -4,7 +4,7 @@ import type { Chain } from '../rope/chain';
 import { WALL, wallRope, wallStart } from './setup';
 
 export type ToWall = { type: 'make'; id: number; key: string; kg: number; seeds: number[] }
-  | { type: 'step'; id: number; dt: number } | { type: 'lift'; id: number } | { type: 'release'; id: number } | { type: 'stop' };
+  | { type: 'step'; id: number; dt: number; n: number } | { type: 'lift'; id: number } | { type: 'release'; id: number } | { type: 'stop' };
 export type FromWall = { type: 'made'; id: number } | { type: 'failed'; id: number }
   | { type: 'done'; id: number; ms: number; x: Float32Array; tension: Float32Array; broken: Uint8Array; peak: Float32Array };
 
@@ -33,7 +33,7 @@ self.onmessage = async (ev: MessageEvent<ToWall>) => {
     for (const c of ropes) c.pin(M, false);
   } else {
     const t0 = performance.now();
-    for (const c of ropes) c.step(m.dt);
+    for (const c of ropes) for (let i = 0; i < m.n; i++) c.step(m.dt);
     const ms = performance.now() - t0, R = ropes.length;
     const x = new Float32Array(3 * N * R), tension = new Float32Array(M * R), broken = new Uint8Array(M * R), peak = new Float32Array(R);
     ropes.forEach((c, r) => { x.set(c.x, 3 * N * r); tension.set(c.tension, M * r); broken.set(c.broken, M * r); peak[r] = c.peak; });

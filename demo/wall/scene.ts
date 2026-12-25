@@ -21,7 +21,7 @@ const LOADS: Record<string, [number, number, number]> = { nylon: [60, 250, 150],
 const NAMES: [string, string][] = [['nylon', 'Nylon'], ['polyester', 'Polyester'], ['steel', 'Steel']];
 const HOLD = 0.8;                 // s on the screen before the weights are let go
 const drawnRadius = (mat: RopeMaterial) => Math.max(mat.diameter, 0.009);   // seen from farther away than in the other scenes
-const SLOW = Math.round(1 / WALL_DT / 60);   // times slower than it is
+const SPEEDS: [number, string][] = [[1, '4× slower'], [2, '2× slower'], [4, 'Real time']];   // steps of WALL_DT per picture
 const PICTURE = 1000 / 60;        // ms
 const AHEAD = 4;                  // steps under way at once, at most
 
@@ -61,25 +61,29 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
     <div class="chips ropes" role="group" aria-label="Rope">${NAMES.map(([k, n]) => `<button type="button" data-v="${k}"><span class="sw sw-${k}"></span>${n}</button>`).join('')}</div>
     <span class="dim">Ropes</span><select id="wn"></select>
     <span class="dim">Compute the ropes on</span><select id="ww"></select>
+    <span class="dim">Speed</span><select id="wv"></select>
     <div class="slide"><div><span class="dim">Weight on each</span><b id="wkv"></b></div><input id="wk" type="range" step="1" aria-label="Weight on each rope"></div>
     <div class="act"><button id="wd" class="go" type="button" title="lift the weights of the ropes that held and drop them again; the ropes keep their loading history">Drop again</button><button id="wr" type="button" title="hang up new ropes, with other weak places">New ropes</button></div>
     <div id="wb"></div><div id="wt"></div><div id="wh"></div>
     <details><summary>View</summary><div class="sw-list">
       <label title="colour the ropes by tension over local strength"><input id="wc" type="checkbox"> Show tension in colour</label>
       <div class="legend" id="wl" style="display:none"><span>no load</span><span class="bar"></span><span>break</span></div></div></details>
-    <details><summary>How is it computed?</summary><p>All ropes are the same product and get the same weight, let go half a metre above the point where the 1 m rope comes taut; shown ${SLOW}× slower than it is, because the catch is over in a fraction of a second.
+    <details><summary>How is it computed?</summary><p>All ropes are the same product and get the same weight, let go half a metre above the point where the 1 m rope comes taut. The catch is over in a fraction of a second, so it can be shown slower than it is. The steps of the physics stay the same, and so do the breaks; in real time a picture just needs four times as many of them.
       Each piece of a rope has its own random strength, as in real rope, and the rope breaks where the load first passes it. A rope that held is weaker in the next drop: it has lost some of its give, so the weight is stopped more abruptly.
-      The physics is the same on both computers. The graphics card takes all ropes at once; the processor shares them among ${threads()} threads. The times are for the ropes alone, the mean over the drop, for the ${1000 * WALL_DT < 10 ? num(1000 * WALL_DT) : ''} ms of rope time in one picture. To show 60 pictures per second they have to stay under ${num(PICTURE)} ms; otherwise the ropes move slower than they should, but break the same.</p></details>`;
+      The physics is the same on both computers. The graphics card takes all ropes at once; the processor shares them among ${threads()} threads. The times are for the ropes alone, the mean over the drop. To show 60 pictures per second they have to stay under ${num(PICTURE)} ms; otherwise the ropes move slower than they should, but break the same.</p></details>`;
   const $ = <T extends HTMLElement>(id: string) => ui.querySelector<T>('#' + id)!;
-  const nSel = $<HTMLSelectElement>('wn'), whereSel = $<HTMLSelectElement>('ww'), kgIn = $<HTMLInputElement>('wk'), heatIn = $<HTMLInputElement>('wc');
+  const nSel = $<HTMLSelectElement>('wn'), whereSel = $<HTMLSelectElement>('ww'), speedSel = $<HTMLSelectElement>('wv'), kgIn = $<HTMLInputElement>('wk'), heatIn = $<HTMLInputElement>('wc');
   for (const n of COUNTS) nSel.add(new Option(String(n), String(n)));
   nSel.value = '16';
   if (ctx) whereSel.add(new Option('Graphics card (GPU)', 'GPU'));
   whereSel.add(new Option('Processor (CPU)', 'CPU'));
   chips(nSel, 'Number of ropes'); chips(whereSel, 'Compute the ropes on');
+  for (const [v, l] of SPEEDS) speedSel.add(new Option(l, String(v)));
+  chips(speedSel, 'Speed');
 
   let active = false, key = 'nylon', kg = LOADS.nylon[2], first = 1, count = 16;
   let mat = mats[0], engine: WallEngine | null = null, strengths: Float64Array[] = [], at: [number, number][] = [];
+  let per = 1, asked: number[] = [];      // steps per picture, and in each call under way
   let hold = HOLD, lifting = false, drop = 1, acc = 0, falling = 0;
   let broke: { rope: number; load: number; drop: number }[] = [], gone = new Set<number>(), drops: number[] = [];
   let drawn: Float32Array | null = null, fresh = false;
@@ -103,13 +107,14 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
     at = places(count);
     engine = whereSel.value === 'GPU' && ctx ? new GpuWall(ctx, mat, kg, seeds, strengths) : new CpuWall(mat, kg, seeds);
     engine.done = (ms) => {
-      perf.steps += 24; perf.where = engine!.where;
-      if (engine!.where === 'CPU') { perf.ms += ms; perf.timed++; }
+      const n = asked.shift() ?? 1;
+      perf.steps += 24 * n; perf.where = engine!.where;
+      if (engine!.where === 'CPU') { perf.ms += ms; perf.timed += n; }
       back++; fresh = true;
-      if (falling > 0) { sum += ms; steps++; took[engine!.where] = sum / steps; }
+      if (falling > 0 && n === per) { sum += ms; steps++; took[engine!.where] = sum / steps; }
     };
     hold = HOLD; lifting = false; drop = 1; acc = falling = 0; sum = steps = 0;
-    broke = []; gone = new Set(); drops = [0];
+    broke = []; gone = new Set(); drops = [0]; asked = [];
     back = 0; since = performance.now(); speed = 1; slowFor = frames = waits = 0;
 
     // what is drawn, at the start shape until the first step is back
@@ -175,7 +180,7 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
   function show() {
     $('wkv').textContent = `${kgIn.value} kg`;
     const n = broke.length, now = drops[drops.length - 1];
-    put('wb', `<div class="big"><b>${n}</b><span>of ${count} broke</span><span class="r">${hold > 0 ? `drop ${drop}…` : `drop ${drop}: ${now}`}</span></div><div class="dim">${SLOW}× slow motion</div>`);
+    put('wb', `<div class="big"><b>${n}</b><span>of ${count} broke</span><span class="r">${hold > 0 ? `drop ${drop}…` : `drop ${drop}: ${now}`}</span></div>`);
     put('wh', `<div class="dim" style="margin-top:8px">Load at the break, kN</div>${dots()}`);
     // both computers on one scale, with the time of a picture marked
     const top = Math.max(2 * PICTURE, ...Object.values(took).map((v) => 1.05 * v)), who: Where[] = ctx ? ['GPU', 'CPU'] : ['CPU'];
@@ -190,7 +195,7 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
     else if (engine && !engine.ready) say = '<p class="say dim">Preparing the processor’s threads…</p>';
     else if (slowFor > 1.2) {
       const fit = COUNTS.filter((c) => c < count && c <= count * speed).pop();
-      say = `<p class="say warn">The ropes move at ${Math.round(100 * speed)}% of their speed: this computer cannot keep up${fit ? `. Try ${fit} rope${fit > 1 ? 's' : ''}${ctx && engine?.where === 'CPU' ? ' or the GPU' : ''}` : ''}.</p>`;
+      say = `<p class="say warn">The ropes move at ${Math.round(100 * speed)}% of their speed: this computer cannot keep up${fit ? `. Try ${fit} rope${fit > 1 ? 's' : ''}${ctx && engine?.where === 'CPU' ? ', the GPU' : ''}${per > 1 ? ' or slow motion' : ''}` : per > 1 ? '. Try slow motion' : ''}.</p>`;
     }
     put('wt', `<div class="dim" style="margin-top:10px">Time to compute one picture (line: ${num(PICTURE)} ms)</div>${who.map(row).join('')}${say}`);
   }
@@ -214,6 +219,7 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
   range(); press();
   nSel.onchange = () => { took = {}; build(); };
   whereSel.onchange = () => build();
+  speedSel.onchange = () => { per = Number(speedSel.value); took = {}; sum = steps = 0; slowFor = 0; };      // goes on where it is
   kgIn.oninput = () => { $('wkv').textContent = `${kgIn.value} kg`; };
   kgIn.onchange = () => { kg = Number(kgIn.value); build(); };
   $('wr').onclick = () => { first += MOST; build(); };
@@ -250,7 +256,8 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
           while (acc >= 1 / 60 - 1e-6 && e.busy < AHEAD) {
             acc -= 1 / 60;
             if (hold > 0) { hold -= 1 / 60; if (hold <= 0) { e.release(); falling = 1; sum = steps = 0; } }
-            e.step(WALL_DT);
+            const n = hold > 0 ? 1 : per;      // the held ropes settle the same way at every speed
+            asked.push(n); e.step(WALL_DT, n);
           }
           frames++; if (acc >= 1 / 60) waits++;
         }
