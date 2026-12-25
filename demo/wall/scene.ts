@@ -70,7 +70,7 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
       <div class="legend" id="wl" style="display:none"><span>no load</span><span class="bar"></span><span>break</span></div></div></details>
     <details><summary>How is it computed?</summary><p>All ropes are the same product and get the same weight, let go half a metre above the point where the 1 m rope comes taut. The catch is over in a fraction of a second, so it can be shown slower than it is. The steps of the physics stay the same, and so do the breaks; in real time a picture just needs four times as many of them.
       Each piece of a rope has its own random strength, as in real rope, and the rope breaks where the load first passes it. A rope that held is weaker in the next drop: it has lost some of its give, so the weight is stopped more abruptly.
-      The physics is the same on both computers. The graphics card takes all ropes at once; the processor shares them among ${threads()} threads. The times are for the ropes alone, the mean over the drop. To show 60 pictures per second they have to stay under ${num(PICTURE)} ms; otherwise the ropes move slower than they should, but break the same.</p></details>`;
+      The physics is the same on both computers. The graphics card takes all ropes at once; the processor shares them among ${threads()} threads. The times are for the ropes alone, the mean of the last second; they change with what the ropes do. To show 60 pictures per second they have to stay under ${num(PICTURE)} ms; otherwise the ropes move slower than they should, but break the same.</p></details>`;
   const $ = <T extends HTMLElement>(id: string) => ui.querySelector<T>('#' + id)!;
   const nSel = $<HTMLSelectElement>('wn'), whereSel = $<HTMLSelectElement>('ww'), speedSel = $<HTMLSelectElement>('wv'), kgIn = $<HTMLInputElement>('wk'), heatIn = $<HTMLInputElement>('wc');
   for (const n of COUNTS) nSel.add(new Option(String(n), String(n)));
@@ -87,8 +87,9 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
   let hold = HOLD, lifting = false, drop = 1, acc = 0, falling = 0;
   let broke: { rope: number; load: number; drop: number }[] = [], gone = new Set<number>(), drops: number[] = [];
   let drawn: Float32Array | null = null, fresh = false;
-  // times: of this drop (sum, steps), and the last mean on each computer for these ropes
-  let sum = 0, steps = 0, took: Partial<Record<Where, number>> = {};
+  // times (ms): of the last second of pictures, and the last mean on each computer for these ropes. (The
+  // mean since the drop crept up for a minute with steel: its slack ropes in the fall cost little.)
+  let recent: number[] = [], took: Partial<Record<Where, number>> = {};
   // how fast the ropes move, of the speed they should: over the last second
   let back = 0, since = 0, speed = 1, slowFor = 0, frames = 0, waits = 0;   // waits: frames that had to wait for the ropes
 
@@ -111,9 +112,12 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
       perf.steps += 24 * n; perf.where = engine!.where;
       if (engine!.where === 'CPU') { perf.ms += ms; perf.timed += n; }
       back++; fresh = true;
-      if (falling > 0 && n === per) { sum += ms; steps++; took[engine!.where] = sum / steps; }
+      if (falling > 0 && n === per) {
+        recent.push(ms); if (recent.length > 60) recent.shift();
+        took[engine!.where] = recent.reduce((a, b) => a + b) / recent.length;
+      }
     };
-    hold = HOLD; lifting = false; drop = 1; acc = falling = 0; sum = steps = 0;
+    hold = HOLD; lifting = false; drop = 1; acc = falling = 0; recent = [];
     broke = []; gone = new Set(); drops = [0]; asked = [];
     back = 0; since = performance.now(); speed = 1; slowFor = frames = waits = 0;
 
@@ -219,7 +223,7 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
   range(); press();
   nSel.onchange = () => { took = {}; build(); };
   whereSel.onchange = () => build();
-  speedSel.onchange = () => { per = Number(speedSel.value); took = {}; sum = steps = 0; slowFor = 0; };      // goes on where it is
+  speedSel.onchange = () => { per = Number(speedSel.value); took = {}; recent = []; slowFor = 0; };      // goes on where it is
   kgIn.oninput = () => { $('wkv').textContent = `${kgIn.value} kg`; };
   kgIn.onchange = () => { kg = Number(kgIn.value); build(); };
   $('wr').onclick = () => { first += MOST; build(); };
@@ -255,7 +259,7 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
           acc = Math.min(acc + dt, 0.07);
           while (acc >= 1 / 60 - 1e-6 && e.busy < AHEAD) {
             acc -= 1 / 60;
-            if (hold > 0) { hold -= 1 / 60; if (hold <= 0) { e.release(); falling = 1; sum = steps = 0; } }
+            if (hold > 0) { hold -= 1 / 60; if (hold <= 0) { e.release(); falling = 1; recent = []; } }
             const n = hold > 0 ? 1 : per;      // the held ropes settle the same way at every speed
             asked.push(n); e.step(WALL_DT, n);
           }

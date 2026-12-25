@@ -3095,4 +3095,14 @@ The table is for 4x slow motion, one step of 1/240 s (24 substeps) per picture. 
 the same ropes break at the same loads (within 0.01 kN, 16 nylon) and only the time grows: 16 nylon ropes 9.5 ms on the GPU, 64 ropes
 16 ms on the GPU (just fits, with the page at 30 pictures per second) and 70 ms on the CPU, which then moves them at 26 % of their speed.
 
+The panel's times are the mean of the last second of pictures. They were the mean since the drop, which crept up for a minute with
+steel: 64 steel ropes with 50 kg take 3-6 ms on the GPU in the fall and the catch, reach 11 ms after some 10 s on the screen and stay
+there (measured for 32 s); on the CPU 17-23 ms, then 16 ms. Why the GPU takes 10-11 ms at rest with 48 and 50 kg, but 5 ms with 20 or
+35 kg (at most one broken at 35) and with 150 kg (all broken), was not found.
+
+Known and left as it is (the physics is frozen): after the catch a weight on steel can keep a small bounce that does not die down
+(`tools/wall_rest.ts`, CPU, 1 m, ropes made unbreakable). With 50 and 52 kg the tension goes on between 0 and twice the weight, with 45 kg
+between 0.07 and 0.78 kN, for the 10-16 s computed; it does not grow, and the weight moves by about 1 mm. With 48, 60, 80 and 120 kg it
+dies down in 2-10 s, as it should. Something feeds the small loops about as much as the damping takes; what, was not looked into.
+
 The rack is `testrack()` in `art/workshop/workshop.py`.
