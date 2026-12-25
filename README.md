@@ -39,7 +39,7 @@ npm run dev        # then open http://localhost:5173 on the same computer
 ```
 
 Browsers offer WebGPU only on `localhost` or over https, so the network address that Vite also prints does
-not work from another device. The demo was developed on an RTX 4060 Ti; other graphics cards are untested.
+not work from another device. The demo was developed on an RTX 4060 Ti and also tried on a MacBook Air M2; other computers are untested.
 
 ## How it works
 
