@@ -252,6 +252,37 @@ def gantry():
     return p.make("gantry", 0.003)
 
 
+def testrack():
+    """Rack of the wall scene: four gantry beams, 0.7 m apart, under two cross girders on four columns.
+    16 ropes on each beam, x = -2.4 .. 2.4 (demo/wall/scene.ts)."""
+    p = P()
+    zb = BEAM_Z + 0.115
+    h, w, L, X, Y = 0.24, 0.15, 2.92, 2.78, 1.42
+    top = zb + h
+    for y in (-1.05, -0.35, 0.35, 1.05):
+        p.ibeam("yellow", (-L, y, zb + h / 2), (L, y, zb + h / 2), w, h, 0.016)
+        for s in (-1, 1):
+            p.box3("yellow", (s * 2.62 - 0.005, y - w / 2 + 0.004, zb + 0.014), (s * 2.62 + 0.005, y + w / 2 - 0.004, zb + h - 0.014))
+            p.box3("grey", (s * X - 0.08, y - 0.09, top), (s * X + 0.08, y + 0.09, top + 0.014))
+            for k in (-1, 1):
+                p.bolt((s * X + k * 0.055, y - 0.055, top), (0, 0, -1))
+    for s in (-1, 1):
+        p.ibeam("grey", (s * X, -Y - 0.08, top + 0.014 + 0.10), (s * X, Y + 0.08, top + 0.014 + 0.10), 0.14, 0.20, 0.014)
+        for t in (-1, 1):
+            c = np.array((s * X, t * Y, 0))
+            p.box3("grey", c + (-0.055, -0.055, 0.016), c + (0.055, 0.055, top + 0.012))
+            p.box3("grey", c + (-0.13, -0.13, 0), c + (0.13, 0.13, 0.018))
+            for i in (-1, 1):
+                for j in (-1, 1):
+                    p.bolt(c + (i * 0.095, j * 0.095, 0.018), (0, 0, 1), 0.013, 0.014)
+            p.beam("grey", c + (0, -t * 0.02, zb - 0.62), c + (0, -t * 0.62, zb + h - 0.0), 0.05, 0.05, up=(1, 0, 0))
+            stripes(p, s * X + s * 0.055, t * Y - 0.05, t * Y + 0.05, 0.9, 1.5, 0.003, 2, s)
+        p.beam("grey", (s * X, -Y, 0.32), (s * X, Y, 0.32), 0.05, 0.05)
+        p.beam("grey", (s * X, -Y, 0.36), (s * X, Y, 1.75), 0.035, 0.035, up=(1, 0, 0))
+        p.beam("grey", (s * X, -Y, 1.79), (s * X, Y, 1.79), 0.05, 0.05)
+    return p.make("testrack", 0.003)
+
+
 def clamp():
     """Beam clamp and bow shackle; the rope is tied at the origin (the shackle's bow)."""
     p = P()
@@ -474,7 +505,7 @@ def tug():
 
 
 def props():
-    obs = [gantry(), clamp(), post(), anchor(), barstand(), bollard(), ring(), weight()]
+    obs = [gantry(), testrack(), clamp(), post(), anchor(), barstand(), bollard(), ring(), weight()]
     return obs + tug()
 
 
@@ -861,7 +892,7 @@ def main():
                 sc.collection.objects.link(s)
                 shots = [("tug_a", ["tug", "wheel_0", "wheel_1", "wheel_2", "wheel_3"], (-3.6, -5.2, 2.6), (2.0, 0, 0.8)),
                          ("tug_b", ["tug", "wheel_0", "wheel_1", "wheel_2", "wheel_3"], (8.6, -4.4, 2.0), (2.2, 0, 0.9)),
-                         ("gantry", ["gantry"], (2.2, -5.4, 2.0), (0, 0, 1.6)), ("clamp", ["clamp"], (0.25, -0.35, 0.10), (0, 0, 0.05)),
+                         ("gantry", ["gantry"], (2.2, -5.4, 2.0), (0, 0, 1.6)), ("testrack", ["testrack"], (4.0, -8.4, 2.6), (0, 0, 1.7)), ("clamp", ["clamp"], (0.25, -0.35, 0.10), (0, 0, 0.05)),
                          ("weight", ["weight"], (1.6, -2.4, 1.3), (0, 0, 0.0)), ("bollard", ["bollard", "ring"], (0.7, -1.7, 1.2), (0, 0, 0.55)),
                          ("barstand", ["barstand"], (2.4, -3.6, 1.9), (0, 0, 1.2)), ("post", ["post"], (1.1, -1.9, 1.7), (-0.2, 0, 0.8))]
                 for n, names, loc, tgt in shots:

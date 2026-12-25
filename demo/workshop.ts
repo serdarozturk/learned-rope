@@ -14,7 +14,7 @@ export const ROOM = { x0: -12, x1: 15, z0: -5, z1: 9, h: 6.2 };
 const BOARD_Z = -2.2;
 const WHEEL_R = 0.42;
 
-export type Stand = 'beam' | 'posts' | 'bar' | 'pole' | 'tow' | null;
+export type Stand = 'beam' | 'rack' | 'posts' | 'bar' | 'pole' | 'tow' | null;
 export interface Workshop {
   /** Shows the scene's props; clampX: where ropes are tied to the beam. */
   show(stand: Stand, clampX: number[]): void;
@@ -23,6 +23,7 @@ export interface Workshop {
   /** The tug's hitches at x. */
   tug(x: number): void;
   weight: THREE.Mesh | THREE.Group;     // in a 1 m cube
+  clamp: THREE.Object3D;                // the rope is tied at its origin
 }
 
 const image = async (n: string) => {
@@ -77,6 +78,7 @@ export async function loadWorkshop(renderer: THREE.WebGPURenderer, scene: THREE.
   const post = take('post');
   const stands: Record<Exclude<Stand, null>, THREE.Object3D[]> = {
     beam: [take('gantry')],
+    rack: [take('testrack')],
     posts: [put(post, -at.postX, 0, 0), put(post.clone(), at.postX, 0, 0, Math.PI)],
     bar: [take('barstand'), put(take('anchor'), at.anchor[0], 0, 0)],
     pole: [take('bollard'), put(take('ring'), at.stake[0], 0, at.stake[1])],
@@ -96,7 +98,7 @@ export async function loadWorkshop(renderer: THREE.WebGPURenderer, scene: THREE.
   for (const o of [...Object.values(stands).flat(), ...clamps]) { o.visible = false; scene.add(o); }
 
   return {
-    weight,
+    weight, clamp: clamps[0],
     show(stand, clampX) {
       for (const [k, list] of Object.entries(stands)) for (const o of list) o.visible = k === stand;
       clamps.forEach((c, i) => { c.visible = stand === 'beam' && i < clampX.length; if (c.visible) c.position.x = clampX[i]; });

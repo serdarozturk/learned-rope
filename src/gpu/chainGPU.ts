@@ -1298,6 +1298,8 @@ export interface ChainGPUOptions {
   ropes: number;          // copies of the chain
   netKey: string | string[];   // rope in the model (one per part)
   family: number | number[];   // its index in the model's families
+  strengths?: ArrayLike<number>[];   // N per segment, for each copy (one part); without it all copies are equally strong
+  timing?: boolean;            // time the steps on the graphics card, where the device has timestamp-query
 }
 
 /** Many copies of one CPU chain (same material, nodes, pins, weights), stepped on the GPU; or of up
@@ -1314,6 +1316,9 @@ export class ChainGPU {
   private ropeCtrl: ArrayBuffer;
   private frame = 0;
   private cap: number;
+  private strengths?: ArrayLike<number>[];
+  private clock?: { set: GPUQuerySet; buf: GPUBuffer };
+  private spare: GPUBuffer[] = [];   // readback buffers of readCopies not in use
   substeps: number;
 
   constructor(device: GPUDevice, net: RopeNetGPU, chains: Chain | Chain[], cpuNets: RopeNet | RopeNet[], opt: ChainGPUOptions) {
@@ -1330,6 +1335,11 @@ export class ChainGPU {
     const consts = new Float32Array(N_CONST * MAX_PARTS);
     const nodeData = new Float32Array(R * N * NODE_FLOATS);
     const segData = new Float32Array(R * m * SEG_FLOATS);
+    if (opt.timing && device.features.has('timestamp-query')) {
+      this.clock = { set: device.createQuerySet({ type: 'timestamp', count: 2 }),
+        buf: device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }) };
+    }
+    this.strengths = opt.strengths;
     cpus.forEach((cpu, q) => this.setUp(cpu, nets[q], families[q], q, consts.subarray(q * N_CONST, (q + 1) * N_CONST), nodeData, segData));
     const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
     const mk = (size: number, usage = storage) => device.createBuffer({ size: Math.max(16, size), usage });
@@ -1439,7 +1449,7 @@ export class ChainGPU {
         // strength broken over firstKey uEm uEr uDir uLo uSpan - aE aF aDa aD1 aPend bend
         // wSide wBar wPhi wAng
         segData.set([cpu.L0[k], 0, 0, 0, k0, k0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
-          cpu.strength[k], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+          (this.strengths?.[r] ?? cpu.strength)[k], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
           cpu.wrapSide[k], cpu.wrapBar[k], cpu.wrapPhi[k], cpu.wrapAng[k]], o);
         segData.set(first, o + 36);
       }
@@ -1466,14 +1476,16 @@ export class ChainGPU {
   private stepped = new Map<number, number>();  // masses at the last step of the nodes changed since
   private entries(part: number) { return Array.from({ length: this.ropes }, (_, r) => (r * this.parts + part) * ROPE_WORDS); }
 
-  /** Mass (kg), contact radius and pin flag of node i in every rope (the effective mass restarts
+  private all() { return Array.from({ length: this.ropes }, (_, r) => r); }
+
+  /** Mass (kg), contact radius and pin flag of node i in every rope, or in the given copies (the effective mass restarts
    *  at the mass). What is added to the mass comes at rest (Chain.hang): the effective mass is sent
    *  as minus the mass at the last step, and the kernel slows the node by the ratio. */
-  setNode(i: number, mass: number, radius: number, pinned: boolean, part = 0) {
+  setNode(i: number, mass: number, radius: number, pinned: boolean, part = 0, copies = this.all()) {
     const n = this.first[part] + i, was = this.stepped.get(n) ?? this.mass[n];
     this.stepped.set(n, was); this.mass[n] = mass;
     const q = new Float32Array([mass, mass > was ? -was : mass, radius, pinned ? 1 : 0]);
-    for (let r = 0; r < this.ropes; r++) this.device.queue.writeBuffer(this.bufs.nodes, ((r * this.nodes + this.first[part] + i) * NODE_FLOATS + 8) * 4, q);
+    for (const r of copies) this.device.queue.writeBuffer(this.bufs.nodes, ((r * this.nodes + this.first[part] + i) * NODE_FLOATS + 8) * 4, q);
   }
 
   /** The node a weight's box hangs on in every rope (Chain.boxNode, -1: none), from the next step. */
@@ -1482,11 +1494,11 @@ export class ChainGPU {
     for (const o of this.entries(part)) ri[o + 7] = i;
   }
 
-  /** Puts the nodes of every rope at x (3 per node), at rest, and starts the rope peaks again;
+  /** Puts the nodes of every rope (or of the given copies) at x (3 per node), at rest, and starts the rope peaks again;
    *  the segments keep their loading history (as Chain.place). */
-  place(x: ArrayLike<number>, part = 0) {
+  place(x: ArrayLike<number>, part = 0, copies = this.all()) {
     const q = new Float32Array(8), zero = new Float32Array(1);
-    for (let r = 0; r < this.ropes; r++) {
+    for (const r of copies) {
       for (let i = 0; i < this.count[part]; i++) {
         q[0] = x[3 * i]; q[1] = x[3 * i + 1]; q[2] = x[3 * i + 2];
         this.device.queue.writeBuffer(this.bufs.nodes, (r * this.nodes + this.first[part] + i) * NODE_FLOATS * 4, q);
@@ -1529,7 +1541,7 @@ export class ChainGPU {
       f.copyWithin(r * ROPE_WORDS + 16, r * ROPE_WORDS + 2, r * ROPE_WORDS + 5);
     }
     const enc = this.device.createCommandEncoder();
-    const pass = enc.beginComputePass();
+    const pass = enc.beginComputePass(this.clock && { timestampWrites: { querySet: this.clock.set, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } });
     for (let s = 0; s < S; s++) {
       pass.setPipeline(this.pipes.step); pass.setBindGroup(0, this.binds.step); pass.dispatchWorkgroups(R);
       pass.setPipeline(this.pipes.args); pass.setBindGroup(0, this.binds.args); pass.dispatchWorkgroups(1);
@@ -1537,7 +1549,33 @@ export class ChainGPU {
       pass.setPipeline(this.pipes.gather); pass.setBindGroup(0, this.binds.gather); pass.dispatchWorkgroupsIndirect(this.bufs.args, 32 * MAX_PARTS);
     }
     pass.end();
+    if (this.clock) enc.resolveQuerySet(this.clock.set, 0, 2, this.clock.buf, 0);
     this.device.queue.submit([enc.finish()]);
+  }
+
+  /** What a picture of all copies needs (one part each): positions, tensions, broken segments and peaks, copy
+   *  after copy; ms: the time the graphics card took for the last step (NaN where it cannot be timed). */
+  async readCopies() {
+    const R = this.ropes, N = this.nodes, m = this.segments, W = ROPE_WORDS * this.parts;
+    const nb = R * N * NODE_FLOATS * 4, sb = R * m * SEG_FLOATS * 4, rb = R * W * 4;
+    const rd = this.spare.pop() ?? this.device.createBuffer({ size: nb + sb + rb + 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.bufs.nodes, 0, rd, 0, nb);
+    enc.copyBufferToBuffer(this.bufs.segs, 0, rd, nb, sb);
+    enc.copyBufferToBuffer(this.bufs.ropes, 0, rd, nb + sb, rb);
+    if (this.clock) enc.copyBufferToBuffer(this.clock.buf, 0, rd, nb + sb + rb, 16);
+    this.device.queue.submit([enc.finish()]);
+    await rd.mapAsync(GPUMapMode.READ);
+    const map = rd.getMappedRange(), all = new Float32Array(map, 0, (nb + sb + rb) / 4), s0 = nb / 4, r0 = (nb + sb) / 4;
+    const x = new Float32Array(3 * R * N), tension = new Float32Array(R * m), broken = new Uint8Array(R * m), peak = new Float32Array(R);
+    for (let i = 0; i < R * N; i++) for (let d = 0; d < 3; d++) x[3 * i + d] = all[i * NODE_FLOATS + d];
+    for (let k = 0; k < R * m; k++) { tension[k] = all[s0 + k * SEG_FLOATS + 15]; broken[k] = all[s0 + k * SEG_FLOATS + 17] > 0 ? 1 : 0; }
+    for (let r = 0; r < R; r++) peak[r] = all[r0 + r * W + 11];
+    let ms = NaN;
+    if (this.clock) { const [a, b] = new BigUint64Array(map.slice(nb + sb + rb, nb + sb + rb + 16)); ms = Number(b - a) / 1e6; }
+    rd.unmap();
+    if (this.spare.length < 4 && !this.gone) this.spare.push(rd); else rd.destroy();
+    return { x, tension, broken, peak, ms };
   }
 
   /** Reads back node positions (x, y, z per node), segment tensions and rope peaks. */
@@ -1574,5 +1612,10 @@ export class ChainGPU {
     });
   }
 
-  destroy() { for (const b of Object.values(this.bufs)) b.destroy(); }
+  private gone = false;
+  destroy() {
+    this.gone = true;
+    for (const b of [...Object.values(this.bufs), ...this.spare]) b.destroy();
+    this.clock?.set.destroy(); this.clock?.buf.destroy();
+  }
 }

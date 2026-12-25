@@ -147,6 +147,14 @@ export class RopeMesh {
     this.layVis = look.lay * visScale;
   }
 
+  /** The surface of another rope mesh, shared with it (many ropes of one kind). */
+  shareLook(from: RopeMesh) {
+    if (!this.shared) { this.natural.dispose(); this.heat.dispose(); this.shared = true; }
+    this.natural = from.natural; this.heat = from.heat; this.layVis = from.layVis;
+    this.mesh.material = this.heatOn ? this.heat : this.natural;
+  }
+  private shared = false;
+
   setHeat(on: boolean) { this.heatOn = on; this.mesh.material = on ? this.heat : this.natural; }
 
   /** Rebuild from node positions x (3n), rest lengths L0, broken flags; colour(k) gives a

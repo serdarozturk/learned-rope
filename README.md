@@ -13,7 +13,8 @@ fibre.
 - **Bungee jump** (the page it opens with): a jointed body leaps 50 m above a river on a bundle of shock
   cords. Choose the jumper's weight, the number of cords and the camera, or skip to the end, where the
   jumper hangs still. Too few cords break, with a close-up of the weakest spot in slow motion.
-- **Rope laboratory**: ten test scenes in a workshop. Weights caught by four ropes, towing with a slack
+- **Rope laboratory**: eleven test scenes in a workshop. Weights caught by four ropes, a wall of up to
+  64 copies of one rope of which some break and some hold (computed on the GPU or the CPU, with both times shown), towing with a slack
   rope, cut ropes, ropes over a bar, round a bollard and between posts, a free rope on the floor, and the
   learned law next to a classic one. In most scenes the rope can be grabbed, pulled and thrown.
 - **Fibre simulation**, the last entry of the laboratory's menu: recorded pulls of the same four ropes, fibre by
@@ -46,7 +47,7 @@ not work from another device. The demo was developed on an RTX 4060 Ti; other gr
    manufacturers' data sheets. They are pulled, cycled, bent over pins and cut, up to breaking.
 2. **Learned material** (`ml/scripts/train.py`, PyTorch). One small network per rope maps stretch, bending,
    twist and loading history to an energy; the forces are its derivatives.
-3. **Real-time solver** (`src/`, `demo/rope`). A chain of 41 to 81 nodes, 1440 steps per second, asks the
+3. **Real-time solver** (`src/`, `demo/rope`). A chain of 31 to 81 nodes, 1440 steps per second, asks the
    learned material how each segment responds. Gravity, impact, friction, winding round a pole and contact
    of ropes with themselves and each other come from the solver, not from training. It runs on the graphics card (WGSL
    compute) or on the CPU; the two are checked against each other. The bungee jump uses the CPU.
@@ -83,7 +84,7 @@ No measured drop on thin steel rope and no force record of a real bungee jump wa
 - The shock cord is trained up to 142 % stretch. Its way to the break is an estimate: the fibre simulation breaks
   at the clamps there, not in the cord.
 - After its first drop nylon gives back less energy than measured (24 % against 35 %).
-- One specimen's strength is random, as in reality: the same drop can break one rope and not the next.
+- One specimen's strength is random, as in reality: the same drop can break one rope and not the next (the break wall shows it).
 
 **Status:** finished as a demonstration. The model and the solver are frozen; only visible errors get fixed. Knots and
 nets would be a separate version.

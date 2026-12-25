@@ -2,7 +2,7 @@
 // to see, in a sentence.
 import type { Label } from './ui';
 
-export type Scenario = 'hang' | 'span' | 'bar' | 'pole' | 'free' | 'compare' | 'drop' | 'classic' | 'cut' | 'tow' | 'bungee';
+export type Scenario = 'hang' | 'span' | 'bar' | 'pole' | 'free' | 'compare' | 'drop' | 'classic' | 'cut' | 'tow' | 'wall' | 'bungee';
 
 const box = (x: number, y: number, s: number) => `<rect class="f" x="${x - s / 2}" y="${y}" width="${s}" height="${s}" rx="1"/>`;
 
@@ -11,6 +11,8 @@ export const LABELS: (Label & { key: Scenario; title: string; lead: string })[] 
     icon: '<path d="M2 6h28M4 6q12 -1 22 0M6 6v5M14 6v3M22 6v5M3 14q12 -9 24 0"/><path class="r" d="M30 6q5 6 3 14"/><circle class="f" cx="33" cy="29" r="2"/><path d="M33 26.500v-5M33 24l-4 3M33 24l4 3"/>' },
   { key: 'drop', name: 'Drop', title: 'Catch a falling weight', lead: 'The same weight falls on four ropes. A stretchy rope catches it softly, a stiff one breaks.',
     icon: `<path d="M8 3h28"/><path class="r" d="M22 3q-10 14 -5 14t5 -6"/>${box(22, 12, 9)}<path d="M15 25l7 5 7 -5M22 23v7"/>` },
+  { key: 'wall', name: 'Break wall', title: 'One rope, 64 times', lead: 'The same rope and the same drop: some break, some hold. Can your computer keep up?',
+    icon: '<path d="M2 4h40"/><path class="r" d="M6 4v15M14 4v15M22 4v6M22 15v4M30 4v15M38 4v5M38 14v5"/><path class="f" d="M3 19h6v6H3zM11 19h6v6h-6zM19 24h6v6h-6zM27 19h6v6h-6zM35 24h6v6h-6z"/>' },
   { key: 'tow', name: 'Tow', title: 'Towing with a slack rope', lead: 'The tug sets off and the slack rope snaps tight. Nylon flings the block, steel comes close to breaking.',
     icon: `<path d="M25 24v-11h9l6 5v6z"/><circle class="f" cx="29" cy="25" r="3"/><circle class="f" cx="37" cy="25" r="3"/><path class="r" d="M12 22q7 5 13 -1"/>${box(7, 18, 10)}<path d="M2 29h40"/>` },
   { key: 'compare', name: 'Four ropes', title: 'Four ropes side by side', lead: 'The same weight on four ropes. Raise it and watch them break one by one.',

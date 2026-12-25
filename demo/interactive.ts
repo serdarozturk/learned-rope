@@ -14,6 +14,7 @@ import { dropShape } from './rope/dropShape';
 import { HITCH_Y, towShape } from './rope/towShape';
 import { Closeup, Fray } from './closeup';
 import { createBungee, type Bungee } from './bungee/scene';
+import { createWall } from './wall/scene';
 import { LABELS, type Scenario } from './labels';
 import { hashKey, type Nav } from './nav';
 import { perf } from './perf';
@@ -197,6 +198,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       scene.remove(floor);
       for (const q of pool) { q.weight.clear(); q.weight.add(w.weight.clone(), massPlates.plates()); }
       w.show(stand, tiedAt); w.tug(towX); w.raiseBar(BAR.y - BAR_MODEL_Y);
+      wall.dress(w, massPlates);
     }).catch((e) => { console.error('workshop', e); });      // the ropes work without it
   }
   const grabMark = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12),
@@ -212,7 +214,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     <div class="opt"><span class="dim">Fall height</span><select id="fall"></select></div>
     <div class="opt"><span class="dim">Cut</span><select id="cutSel" style="width:100%;margin:4px 0 10px"></select></div>
     <div class="opt"><span class="dim">Speed of the tug</span><select id="speed"></select></div>
-    <div id="bungeeUi" style="display:none"></div><div id="std">
+    <div id="bungeeUi" style="display:none"></div><div id="wallUi" style="display:none"></div><div id="std">
     <div class="slide" id="kgRow"><div><span class="dim" id="kgl">Weight</span><b id="kgv"></b></div><input id="kg" type="range" min="0" max="100" step="0.5" value="30" aria-label="Weight"><small id="kgm" class="dim"></small></div>
     <div class="act"><button id="redrop" class="go" type="button" title="lift the weight to the same place and drop it again; the rope keeps its loading history">Drop again</button><button id="reset" type="button">Start over</button></div>
     <div id="stats"></div>
@@ -380,10 +382,11 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const empty = new THREE.Scene();                  // shown while it loads
   empty.background = new THREE.Color(0x0e1a1e);
   const bungeeUi = ui.querySelector<HTMLDivElement>('#bungeeUi')!, stdUi = ui.querySelector<HTMLDivElement>('#std')!;
+  const OWN_UI = ['mat', 'barD', 'barH', 'fall', 'cutSel', 'speed', 'redrop', 'reset'];   // the controls of this file's scenes
   function showBungee(on: boolean) {
     bungeeUi.style.display = on ? '' : 'none';
     stdUi.style.display = on ? 'none' : '';
-    for (const id of ['mat', 'barD', 'barH', 'fall', 'cutSel', 'speed', 'redrop', 'reset']) ui.querySelector<HTMLElement>(`#${id}`)!.style.display = on ? 'none' : '';
+    for (const id of OWN_UI) ui.querySelector<HTMLElement>(`#${id}`)!.style.display = on ? 'none' : '';
     controls.enabled = !on;
     if (!on) { bungee?.leave(); return; }
     if (bungee) { bungee.enter(); return; }
@@ -394,6 +397,29 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       bungee = b;
       if (scenario === 'bungee') b.enter();
     }).catch((e) => { bungeeLoading = false; bungeeUi.textContent = `The bungee scene could not be loaded: ${e}`; });
+  }
+
+  // the break wall: many ropes with a solver and a panel of their own (demo/wall/), in this file's workshop
+  const wallUi = ui.querySelector<HTMLDivElement>('#wallUi')!, wall = createWall(scene, wallUi, ALL, gpuCtx);
+  function showWall() {
+    ropes = []; heldRope = null; tiedAt = []; stand = 'rack';
+    wallUi.style.display = ''; stdUi.style.display = 'none';
+    for (const id of OWN_UI) ui.querySelector<HTMLElement>(`#${id}`)!.style.display = 'none';
+    grabMark.visible = cutMark.visible = bar.visible = false;
+    sunHome(3.5);
+    if (lastScenario !== 'wall') {
+      camera.fov = 50; camera.updateProjectionMatrix();   // the room is no deeper
+      camera.position.set(1.2, 2.1, 6.0); controls.target.set(0, 1.75, 0); controls.update();
+      fitNext = [[-2.95, 3.6, 1.4], [2.95, 3.6, 1.4], [-2.9, 0, 1.4], [2.9, 0, 1.4]];
+    }
+    lastScenario = 'wall';
+    needShop();
+    wall.enter();
+  }
+  /** The lamp where the room was baked with it, its shadows over `reach` m to each side. */
+  function sunHome(reach: number) {
+    sun.position.set(...SUN_AT); sun.target.position.set(0, 0, 0); sun.target.updateMatrixWorld();
+    Object.assign(sun.shadow.camera, { left: -reach, right: reach }); sun.shadow.camera.updateProjectionMatrix();
   }
 
   /** Title and options of the picked scene. */
@@ -445,6 +471,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     closeup.show(false); near = 0; slowBy = 1; broke = null; brokeFor = 0; known.clear(); tied.clear();
     scenario = scnSel.value as Scenario;
     showBungee(scenario === 'bungee');
+    wall.leave(); wallUi.style.display = 'none';
+    if (scenario === 'wall') { showWall(); return; }
     if (scenario === 'bungee') { ropes = []; heldRope = null; grabMark.visible = false; return; }
     setWeightRange();
     matSel.style.display = MULTI(scenario) && scenario !== 'classic' && scenario !== 'cut' ? 'none' : '';
@@ -550,7 +578,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     if (ropes.length > 1 && ropes.every((r) => r.chain instanceof GpuChain)) GpuChain.join(ropes.map((r) => r.chain as GpuChain));
 
     // camera: framed for the scene when the scene changes (a reset keeps the user's view)
-    const view = (s: Scenario) => (s === 'tow' ? 3 : s === 'free' ? 4 : s === 'pole' ? 2 : s === 'bar' ? 5 : MULTI(s) ? 1 : 0);
+    const view = (s: Scenario) => (s === 'wall' ? 6 : s === 'tow' ? 3 : s === 'free' ? 4 : s === 'pole' ? 2 : s === 'bar' ? 5 : MULTI(s) ? 1 : 0);
     if ((scenario !== lastScenario && view(scenario) !== view(lastScenario)) || (scenario === 'bar' && barMoved)) {
       const [p, t] = [[[2.2, 2.0, 5.6], [0, 1.72, 0]], [[1.4, 2.3, 6.4], [0, 1.8, 0]], [[0.55, 1.15, 1.7], [0, 0.3, 0.15]],
         [[-5.5, 3.6, 8.4], [TOW_VIEW_X, 0.3, 0]], [[0.7, 1.35, 2.9], [0, 0.25, 0]], [[3.4, BAR.y / 2 + 0.3, 4.4], [-0.1, BAR.y / 2, 0]]][view(scenario)];
@@ -565,9 +593,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
 
     const onBeam = scenario === 'hang' || (MULTI(scenario) && scenario !== 'tow');
     // the tow scene moves the camera and the sun along with it; back to the start
-    sun.position.set(...SUN_AT); sun.target.position.set(0, 0, 0); sun.target.updateMatrixWorld();
-    const reach = scenario === 'tow' ? 6 : 3.5;
-    Object.assign(sun.shadow.camera, { left: -reach, right: reach }); sun.shadow.camera.updateProjectionMatrix();
+    sunHome(scenario === 'tow' ? 6 : 3.5);
     if (scenario === 'tow') { camera.position.x += TOW_VIEW_X - controls.target.x; controls.target.x = TOW_VIEW_X; }
     speedSel.style.display = scenario === 'tow' ? '' : 'none';
     bar.visible = scenario === 'bar';
@@ -618,7 +644,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const el = renderer.domElement;
   const toNdc = (e: PointerEvent) => ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   el.addEventListener('pointerdown', (e) => {
-    if (scenario === 'tow' || scenario === 'bungee') return;   // the vehicle holds the ropes; no hand
+    if (scenario === 'tow' || scenario === 'bungee' || scenario === 'wall') return;   // the vehicle holds the ropes; no hand
     toNdc(e);
     let best = -1, bestD = 24, bestRope: Rope | null = null;
     const v = new THREE.Vector3();
@@ -704,6 +730,12 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   }
 
   const V = new THREE.Vector3();
+  function picture() {
+    controls.update();
+    V.copy(camera.position); keepInside(camera.position);
+    if (!V.equals(camera.position)) camera.lookAt(controls.target);
+    renderer.render(scene, camera);
+  }
   let acc = 0, simT = 0, frameSim = 0;   // frameSim: simulated time of this frame
   let stepHook: ((t: number) => void) | null = null;
 
@@ -901,6 +933,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
         if (bungee) bungee.render(dt); else renderer.render(empty, camera);
         return;
       }
+      if (scenario === 'wall') { wall.render(dt); picture(); return; }
       // weights ramp to the slider value over ~1 s, so adding one is not a sudden drop
       const target = ropes[0].weightNode >= 0 ? sliderKg() : 0;
       pick(dt);
@@ -977,10 +1010,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       frameSim = simT - t0;
       draw();
       if (performance.now() > nextStats) { nextStats = performance.now() + 90; updateStats(); }
-      controls.update();
-      V.copy(camera.position); keepInside(camera.position);
-      if (!V.equals(camera.position)) camera.lookAt(controls.target);
-      renderer.render(scene, camera);
+      picture();
       drawCloseup(dt);
     },
     resize() { camera.aspect = innerWidth / innerHeight; frameView(); bungee?.resize(); },

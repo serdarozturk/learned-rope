@@ -6,7 +6,7 @@ textures. Made with Blender 5.3 (Cycles; OptiX if there is an RTX card).
 | Script | Output |
 |---|---|
 | `textures.py` | `a_floor.png`, `a_wall.png`, `a_board.png` in the `tmp` folder: surface colours (ml venv; needs a font, Bahnschrift by default) |
-| `workshop.py props` | `public/workshop/props.glb`: gantry, beam clamp, posts, bar stand, bollard, ring bolt, weight, tow tractor |
+| `workshop.py props` | `public/workshop/props.glb`: gantry, test rack, beam clamp, posts, bar stand, bollard, ring bolt, weight, tow tractor |
 | `workshop.py room` | `public/workshop/room.glb` and `env.hdr`; the baked light as `light_*.npy` in `tmp` |
 | `pack.py` | `public/workshop/*.webp`: surface colour x light x `SCALE` (ml venv) |
 

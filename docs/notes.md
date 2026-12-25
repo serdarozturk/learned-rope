@@ -3050,3 +3050,43 @@ Without friction the rope slides as it stretches and more of its segments pass o
 correction only knows the segments on the bar at one moment. Nothing changes at 180 degrees or off a bar.
 
 **Frozen.** From here on the model (v14), the chain and the fibre simulation are only touched for an error that shows.
+
+### The break wall (2026-12-25)
+A scene for two things: the same product under the same drop breaks in one rope and holds in the next, and what many ropes cost on the
+graphics card and on the processor. `demo/wall/`: up to 64 ropes (more would be too much for an average computer), 1 m each, a
+weight let go 0.5 m above the taut point, shown 4x slower, as in the drop scene. No new physics and no new model.
+
+**GPU**: one `ChainGPU` with a copy for each rope. New there: `strengths` (each copy its own random strengths), `readCopies`,
+`setNode` / `place` for some of the copies, and `timing` (timestamp-query round the compute pass). Without these options nothing changes.
+**CPU**: `Chain`, the ropes shared among worker threads (all but two of the computer's).
+
+**31 nodes instead of the drop scene's 41** (`tools/wall_test.ts`, CPU, 0.5 m, four drops in a row for nylon, three for the others):
+
+| Rope | kg | peaks with 31 nodes, kN | with 41 |
+|---|---|---|---|
+| Nylon | 81 | 5.69 8.10 9.68 10.09 | 5.70 8.10 9.66 10.08 |
+| Nylon | 150 | 8.70 12.53 11.44 11.76 | 8.70 12.52 11.47 11.89 |
+| Polyester | 81 | 8.86 10.34 10.52 | 8.86 10.38 10.59 |
+| Steel | 20 | 20.8 19.1 20.9 | 19.7 19.8 18.6 |
+| Steel | 5 | 8.4 9.1 6.7 | 7.0 7.3 8.4 |
+
+(Breaking switched off.) Steel's peak wanders with either; the lighter the weight, the more. Broken in the first drop: nylon 120 kg 0 of
+32 with 31 nodes and 1 of 32 with 41, polyester 81 kg 18 and 15. The starting weights break 25-55 % of the ropes at once: nylon
+150 kg 17 of 32, polyester 81 kg 18 of 32, steel 48 kg 19 of 64 (at 60 kg all of them).
+
+**GPU against CPU in the demo**: the same ropes break in the same drop, at loads at most 1.1 % apart (nylon 64 ropes in two drops,
+polyester and steel 32 in one).
+
+**Time for the ropes in one picture** (24 substeps, mean over a drop; RTX 4060 Ti by timestamps, 10 threads of a 12-thread processor by the
+slowest thread; the page also drew its picture on the same card):
+
+| Ropes | GPU | CPU |
+|---|---|---|
+| 16 nylon | 4-5.5 ms | 6 ms |
+| 32 polyester / steel | 3.9 / 3.3 ms | 9.8 / 13 ms |
+| 64 nylon | 4.6-5.4 ms | 19-20 ms |
+| 64 nylon, 2 threads | | 52 ms |
+
+The graphics card hardly notices the number of ropes; the processor's time grows with it. For a few ropes the two are close. When the ropes
+take longer than a picture lasts they move slower (34 % of their speed in the last row), break the same, and the panel names a smaller number.
+Other computers are not measured. The rack is `testrack()` in `art/workshop/workshop.py`.

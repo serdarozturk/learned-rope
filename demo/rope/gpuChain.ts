@@ -7,7 +7,7 @@ import { CHAIN_MAX_NODES, ChainGPU, MAX_PARTS } from '../../src/gpu/chainGPU';
 import { RopeNetGPU } from '../../src/gpu/ropeNetGPU';
 import { loadRopeModel, type RopeModel } from '../../src/material/ropeNet';
 
-const ROPE: Record<string, string> = { nylon: 'rope3', polyester: 'braid', steel: 'steel', shockcord: 'elastic' };
+export const ROPE: Record<string, string> = { nylon: 'rope3', polyester: 'braid', steel: 'steel', shockcord: 'elastic' };
 
 export interface GpuContext { device: GPUDevice; net: RopeNetGPU; model: RopeModel }
 
@@ -18,7 +18,9 @@ export async function initGpu(): Promise<GpuContext | null> {
     const adapter = await navigator.gpu?.requestAdapter();
     // the chain kernel keeps 24.6 kB per rope in workgroup memory (src/gpu/chainGPU.ts)
     if (!adapter || adapter.limits.maxComputeWorkgroupStorageSize < 28672) return null;
-    const device = await adapter.requestDevice({ requiredLimits: { maxComputeWorkgroupStorageSize: Math.min(32768, adapter.limits.maxComputeWorkgroupStorageSize) } });
+    // (timestamp-query: the wall scene shows the time the ropes take; not every browser has it)
+    const requiredFeatures: GPUFeatureName[] = adapter.features.has('timestamp-query') ? ['timestamp-query'] : [];
+    const device = await adapter.requestDevice({ requiredFeatures, requiredLimits: { maxComputeWorkgroupStorageSize: Math.min(32768, adapter.limits.maxComputeWorkgroupStorageSize) } });
     const model = await loadRopeModel(import.meta.env.BASE_URL + 'model/');
     return { device, net: new RopeNetGPU(device, model.index, model.weights), model };
   } catch (e) {
