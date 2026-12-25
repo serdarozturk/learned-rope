@@ -1,9 +1,9 @@
 // A share of the wall's ropes on one processor thread (CpuWall in engines.ts).
 import { loadLearnedMaterials } from '../rope/learned';
 import type { Chain } from '../rope/chain';
-import { WALL, wallRope, wallStart } from './setup';
+import { WALL, tautRope, wallRope, wallStart } from './setup';
 
-export type ToWall = { type: 'make'; id: number; key: string; kg: number; seeds: number[] }
+export type ToWall = { type: 'make'; id: number; key: string; kg: number; seeds: number[]; taut: boolean }
   | { type: 'step'; id: number; dt: number; n: number } | { type: 'lift'; id: number } | { type: 'release'; id: number } | { type: 'stop' };
 export type FromWall = { type: 'made'; id: number } | { type: 'failed'; id: number }
   | { type: 'done'; id: number; ms: number; x: Float32Array; tension: Float32Array; broken: Uint8Array; peak: Float32Array };
@@ -22,7 +22,7 @@ self.onmessage = async (ev: MessageEvent<ToWall>) => {
     if (job !== m.id) return;
     if (!mat) { post({ type: 'failed', id: m.id }); return; }
     while (mat.warm?.());          // its tables now (0.6 s, once), not in the first catch
-    ropes = m.seeds.map((s) => wallRope(mat, m.kg, s));
+    ropes = m.seeds.map((s) => (m.taut ? tautRope : wallRope)(mat, m.kg, s));
     post({ type: 'made', id: m.id });
     return;
   }

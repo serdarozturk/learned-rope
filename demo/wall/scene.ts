@@ -4,12 +4,13 @@
 import * as THREE from 'three/webgpu';
 import { weightSide } from '../rope/chain';
 import type { GpuContext } from '../rope/gpuChain';
+import { CLEARLY } from '../rope/trial';
 import type { RopeMaterial } from '../rope/materials';
 import { RopeMesh, lookOf } from '../rope/ropeMesh';
 import { perf } from '../perf';
 import { chips, num, syncChips } from '../ui';
 import type { MassPlates, Workshop } from '../workshop';
-import { CpuWall, GpuWall, threads, type WallEngine, type Where } from './engines';
+import { CpuWall, GpuWall, threads, trial, type WallEngine, type Where } from './engines';
 import { WALL, WALL_DT, wallRope } from './setup';
 
 const N = WALL.nodes, M = N - 1;
@@ -69,7 +70,7 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
     <div id="wb"></div><div id="wt"></div><div id="wh"></div>
     <details><summary>How is it computed?</summary><p>All ropes are the same product and get the same weight, let go half a metre above the point where the 1 m rope comes taut. The catch is over in a fraction of a second, so it can be shown slower than it is. The steps of the physics stay the same, and so do the breaks; in real time a picture just needs four times as many of them.
       Each piece of a rope has its own random strength, as in real rope, and the rope breaks where the load first passes it. A rope that held is weaker in the next drop: it has lost some of its give, so the weight is stopped more abruptly.
-      The physics is the same on both computers. The graphics card takes all ropes at once; the processor shares them among ${threads()} threads. The times are for the ropes alone, the mean of the last second; they change with what the ropes do. To show 60 pictures per second they have to stay under ${num(PICTURE)} ms; otherwise the ropes move slower than they should, but break the same.</p></details>`;
+      The physics is the same on both computers. The graphics card takes all ropes at once; the processor shares them among ${threads()} threads. The times are for the ropes alone, the mean of the last second; they change with what the ropes do. To show 60 pictures per second they have to stay under ${num(PICTURE)} ms; otherwise the ropes move slower than they should, but break the same.<span id="wq"></span></p></details>`;
   const $ = <T extends HTMLElement>(id: string) => ui.querySelector<T>('#' + id)!;
   const nSel = $<HTMLSelectElement>('wn'), whereSel = $<HTMLSelectElement>('ww'), speedSel = $<HTMLSelectElement>('wv'), kgIn = $<HTMLInputElement>('wk'), heatIn = $<HTMLInputElement>('wc');
   for (const n of COUNTS) nSel.add(new Option(String(n), String(n)));
@@ -97,8 +98,24 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
     return [((i % PER_ROW) - (inRow - 1) / 2) * DX, ROWS[row]];
   });
 
+  // the first visit starts on the faster computer; from then on it is the visitor's choice
+  let tried: Record<Where, number> | null = null, trying = false, chosen = false;
+  async function tryBoth() {
+    trying = true;
+    try {
+      await ctx!.ready;
+      tried = await trial(ctx!, mats.find((m) => m.key === `${key}_learned`)!, kg, count, PICTURE / 4);
+      if (!chosen) { whereSel.value = tried.CPU < CLEARLY * tried.GPU ? 'CPU' : 'GPU'; syncChips(); }
+      $('wq').textContent = ` The scene opens on the graphics card unless the processor is clearly faster with ${count} ropes in a short trial; on this computer it ${tried.CPU < CLEARLY * tried.GPU ? 'is' : 'is not'}.`;
+      if (import.meta.env.DEV) console.info(`trial, wall of ${count}: CPU ${tried.CPU.toFixed(1)}, GPU ${tried.GPU.toFixed(1)} ms a step`);      // (Infinity: not tried)
+    } catch (e) { console.error('wall trial', e); }
+    trying = false;
+    if (active) build();
+  }
+
   /** Hangs up the ropes and lets go after HOLD; the same ropes again unless `first` was raised. */
   function build() {
+    if (trying) return;
     engine?.destroy();
     count = Number(nSel.value);
     mat = mats.find((m) => m.key === `${key}_learned`)!;
@@ -194,11 +211,13 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
         (v === undefined ? '<small>pick it above to measure</small>' : late ? `<small>longer than a picture lasts</small>` : '') + '</div>';
     };
     let say = '';
+    const here = engine?.where ?? 'GPU', other: Where = here === 'GPU' ? 'CPU' : 'GPU', a = took[here], b = took[other];
+    const better = !!ctx && (a !== undefined && b !== undefined ? b < a : !tried || tried[other] < 1.2 * tried[here]);
     if (engine?.failed) say = `<p class="say bad">The ropes could not be computed on the ${engine.where}.</p>`;
     else if (engine && !engine.ready) say = '<p class="say dim">Preparing the processor’s threads…</p>';
     else if (slowFor > 1.2) {
       const fit = COUNTS.filter((c) => c < count && c <= count * speed).pop();
-      say = `<p class="say warn">The ropes move at ${Math.round(100 * speed)}% of their speed: this computer cannot keep up${fit ? `. Try ${fit} rope${fit > 1 ? 's' : ''}${ctx && engine?.where === 'CPU' ? ', the GPU' : ''}${per > 1 ? ' or slow motion' : ''}` : per > 1 ? '. Try slow motion' : ''}.</p>`;
+      say = `<p class="say warn">The ropes move at ${Math.round(100 * speed)}% of their speed: this computer cannot keep up${fit ? `. Try ${fit} rope${fit > 1 ? 's' : ''}${better ? `, the ${other}` : ''}${per > 1 ? ' or slow motion' : ''}` : per > 1 ? '. Try slow motion' : ''}.</p>`;
     }
     put('wt', `<div class="dim" style="margin-top:10px">Time to compute one picture (line: ${num(PICTURE)} ms)</div>${who.map(row).join('')}${say}`);
   }
@@ -221,7 +240,7 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
   for (const b of pickers) b.onclick = () => { if (key === b.dataset.v) return; key = b.dataset.v!; took = {}; range(); press(); build(); };
   range(); press();
   nSel.onchange = () => { took = {}; build(); };
-  whereSel.onchange = () => build();
+  whereSel.onchange = () => { chosen = true; build(); };
   speedSel.onchange = () => { per = Number(speedSel.value); took = {}; recent = []; slowFor = 0; };      // goes on where it is
   kgIn.oninput = () => { $('wkv').textContent = `${kgIn.value} kg`; };
   kgIn.onchange = () => { kg = Number(kgIn.value); build(); };
@@ -231,8 +250,8 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
 
   let nextShow = 0;
   return {
-    get ready() { return !engine || engine.ready || engine.failed; },
-    enter() { active = true; group.visible = true; syncChips(); build(); },
+    get ready() { return !trying && (!engine || engine.ready || engine.failed); },
+    enter() { active = true; group.visible = true; syncChips(); if (ctx && !tried && !trying) void tryBoth(); else build(); },
     leave() {
       if (!active) return;
       active = false; group.visible = false;

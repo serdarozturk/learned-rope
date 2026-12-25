@@ -5,7 +5,8 @@ import { ChainGPU } from '../../src/gpu/chainGPU';
 import type { Chain } from '../rope/chain';
 import { ROPE, type GpuContext } from '../rope/gpuChain';
 import type { RopeMaterial } from '../rope/materials';
-import { WALL, wallRope } from './setup';
+import { WAKE } from '../rope/trial';
+import { WALL, WALL_DT, tautRope, wallRope } from './setup';
 import type { FromWall, ToWall } from './worker';
 
 const N = WALL.nodes, M = N - 1;
@@ -47,7 +48,7 @@ export class CpuWall implements WallEngine {
   private id = ++jobs;
   private team: typeof crew;
 
-  constructor(mat: RopeMaterial, kg: number, seeds: number[]) {
+  constructor(mat: RopeMaterial, kg: number, seeds: number[], taut = false) {
     const R = seeds.length, n = Math.min(R, threads());
     this.team = hire(n);
     this.state = { x: new Float32Array(3 * N * R), tension: new Float32Array(M * R), broken: new Uint8Array(M * R), peak: new Float32Array(R) };
@@ -73,7 +74,7 @@ export class CpuWall implements WallEngine {
         q.ms = Math.max(q.ms, m.ms);
         if (--q.left === 0) { open.shift(); first++; this.busy--; this.done?.(q.ms); }
       };
-      this.send(w, { type: 'make', id: this.id, key: mat.key, kg, seeds: mine.map((r) => seeds[r]) });
+      this.send(w, { type: 'make', id: this.id, key: mat.key, kg, seeds: mine.map((r) => seeds[r]), taut });
     });
   }
 
@@ -93,9 +94,9 @@ export class GpuWall implements WallEngine {
   private gpu: ChainGPU; private one: Chain; private start: Float64Array;
   private gone = false; private queue = Promise.resolve();
 
-  constructor(ctx: GpuContext, mat: RopeMaterial, kg: number, seeds: number[], strengths: Float64Array[]) {
+  constructor(ctx: GpuContext, mat: RopeMaterial, kg: number, seeds: number[], strengths: Float64Array[], taut = false) {
     const net = ROPE[mat.key.replace(/_learned$/, '')];
-    this.one = wallRope(mat, kg, seeds[0]);
+    this.one = (taut ? tautRope : wallRope)(mat, kg, seeds[0]);
     this.start = Float64Array.from(this.one.x);
     this.gpu = new ChainGPU(ctx.device, ctx.net, this.one, ctx.model.nets[net],
       { ropes: seeds.length, netKey: net, family: ctx.model.index.families.indexOf(net), strengths, timing: true });
@@ -122,4 +123,29 @@ export class GpuWall implements WallEngine {
   lift() { const w = this.whole(); this.gpu.place(this.start, 0, w); this.pin(true, w); }
   release() { this.pin(false, this.whole()); }
   destroy() { this.gone = true; void this.queue.then(() => this.gpu.destroy()); }
+}
+
+/** ms that a step of n such ropes takes on each computer while they catch their weights. A graphics card that
+ *  needs less than `enough` settles it: the processor's threads take a second to start, and are not tried. */
+export async function trial(ctx: GpuContext, mat: RopeMaterial, kg: number, n: number, enough: number): Promise<Record<Where, number>> {
+  const seeds = Array.from({ length: n }, (_, r) => 1 + r), wait = () => new Promise((r) => setTimeout(r, 5));
+  const time = async (e: WallEngine, more: (least: number, batches: number, ms: number) => boolean) => {
+    let least = Infinity;
+    try {
+      for (const until = performance.now() + 8000; !e.ready; await wait()) if (e.failed || performance.now() > until) return Infinity;
+      for (let b = 0, start = performance.now(); more(least, b, performance.now() - start); b++) {
+        const ms = await new Promise<number>((r) => {
+          const late = setTimeout(() => r(Infinity), 3000);
+          e.done = (t) => { clearTimeout(late); r(t); };
+          e.step(WALL_DT, 2);
+        });
+        least = Math.min(least, ms / 2);
+      }
+    } finally { e.destroy(); }
+    return least;
+  };
+  const GPU = await time(new GpuWall(ctx, mat, kg, seeds, seeds.map((q) => tautRope(mat, kg, q).strength), true),
+    (least, _, ms) => least > enough && ms < WAKE);
+  if (GPU < enough) return { GPU, CPU: Infinity };
+  return { GPU, CPU: await time(new CpuWall(mat, kg, seeds, true), (_, b) => b < 5) };       // (the first ones compile the code)
 }

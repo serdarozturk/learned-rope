@@ -8,6 +8,7 @@ import { Chain, G, weakest, weightSide } from './rope/chain';
 import { CUTS, MATERIALS, RopeMaterial, bendEfficiency } from './rope/materials';
 import { loadLearnedMaterials } from './rope/learned';
 import { GpuChain, initGpu } from './rope/gpuChain';
+import { processorIsFaster } from './rope/trial';
 import { stepTogether } from './rope/ropeContacts';
 import { RopeMesh, lookOf } from './rope/ropeMesh';
 import { dropShape } from './rope/dropShape';
@@ -483,11 +484,23 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     for (const until = performance.now() + 30e3; !ready() && performance.now() < until;) { await wait(15); if (gone()) return; }
     if (scenario !== 'bungee') await renderer.compileAsync(scene, camera).catch(() => { /* then the first picture does it */ });
     if (gone()) return;
+    if (scenario !== 'bungee' && scenario !== 'wall') { await pickComputer(); if (gone()) return; }
     if (scenario !== 'bungee' && scenario !== 'wall') for (const r of ropes) if (r.chain instanceof GpuChain) r.chain.prepare();
     pause = 'pictures'; pictures = 0;
     while (pictures < 3) { await wait(10); if (gone()) return; }
     pause = 'no';
     veil.lift();
+  }
+  // The faster computer for this many ropes, unless the visitor has picked one. The drop always goes to the
+  // graphics card: in real time its four ropes need four steps a picture, too much for the page's thread.
+  let picked = false;
+  const onCpu = new Map<number, boolean>();
+  async function pickComputer() {
+    if (!gpuCtx || picked || scenario === 'classic') return;
+    const n = ropes.length;
+    if (scenario !== 'drop' && !onCpu.has(n)) onCpu.set(n, await processorIsFaster(gpuCtx, ropes.map((r) => r.mat), ropes[0].chain.n).catch(() => false));
+    const gpu = scenario === 'drop' || !onCpu.get(n);
+    if (gpu !== gpuIn.checked && !picked) { gpuIn.checked = gpu; build(); }
   }
   function build() { rebuild(); showLabels(); frameView(); if (fitNext) { fitView(fitNext); fitNext = null; } }
   let fitNext: number[][] | null = null, endTaken = false;
@@ -654,6 +667,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     };
   }
 
+  gpuIn.addEventListener('change', () => { picked = true; });
   matSel.onchange = scnSel.onchange = gpuIn.onchange = barSel.onchange = barHSel.onchange = fallSel.onchange = cutSel.onchange = speedSel.onchange = () => build();
   // the drop and tow scenes start again with the new weight
   kgIn.onchange = () => { if (DROPS(scenario) || scenario === 'tow') build(); };
@@ -1013,7 +1027,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       // (a card that cannot keep up gets no longer queue: the ropes move slower, the picture stays smooth)
       const lead = ropes[0].chain;
       while (acc >= h) {
-        if (each > 1 && lead instanceof GpuChain && lead.waiting >= 2 * each) { acc = Math.min(acc, h); break; }
+        if (lead instanceof GpuChain && lead.waiting >= Math.max(4, 2 * each)) { acc = Math.min(acc, h); break; }
         for (let i = 0; i < each; i++) {
           stepHook?.(simT); moveHand(hs);
           if (scenario === 'tow') driveVehicle(hs);

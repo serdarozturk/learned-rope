@@ -3165,3 +3165,28 @@ each kind of scene compiled the whole program anew, and `createComputePipeline` 
 
 After the cover lifts no gap over 40 ms was left in these changes, nor when choosing 64 ropes or another rope. A first close-up, the first use of the tension
 colours and "Start over" with four ropes still cost one gap of 50-120 ms.
+
+### The faster computer (2026-12-25)
+
+The break wall on a MacBook Air M2, in real time (four steps a picture; ms per picture, read off the panel by the user; the limit is 16.7):
+
+| Ropes | M2 GPU | M2 CPU | RTX 4060 Ti | desktop CPU, 10 threads |
+|---|---|---|---|---|
+| 16 | 54 | 28 | 9.5 | - |
+| 32 | 78 | 58 | - | - |
+| 64 | 150 | 105 | 16 | 70 |
+
+There the processor wins at every number of ropes, and only slow motion (a quarter of the work) keeps up with 16. The laboratory opened on the GPU
+everywhere, so a short trial now picks the computer, under the cover of the scene change:
+
+- `demo/wall/engines.ts`, `trial`: 16 ropes that are just catching their weights. If the GPU does a step in 4.2 ms it stays; else the processor's
+  threads are tried too, and taken if they need less than 0.7 of the GPU's time.
+- `demo/rope/trial.ts`, for the other scenes, by the number of ropes: the processor if it needs less than 0.7 of the GPU's time and at most 8 ms a step,
+  since there it works on the page's own thread. So scenes with 3-4 ropes stay on the GPU; the drop always does (real time is four steps a picture).
+- An idle RTX 4060 Ti needs some 300 ms of work to raise its clock and is up to ten times slower until then; the first version of the trial took the
+  processor for faster there. The GPU therefore gets up to 600 ms.
+- What the visitor picks by hand stays. The panel no longer advises the slower computer.
+
+Checked on the desktop (GPU chosen for the wall, 1 and 2 ropes) and with the GPU slowed down on purpose (CPU chosen for the same). First visit to the wall
+covered for 0.7 s (GPU) or 2.2 s (both tried), later ones for 0.2 s. Not yet seen on the M2. Also new: the ropes slow down instead of filling the
+card's queue at one step a picture too, not only at two or four.
