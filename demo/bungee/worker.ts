@@ -7,32 +7,34 @@ import { BungeeSim, lockedCord } from '../rope/bungeeSim';
 import { weakest } from '../rope/chain';
 import { BLOCK, FRAME_HZ, HEAD, LEAD, stride } from './frames';
 
-export type ToWorker = { type: 'jump'; id: number; kg: number; cords: number; seed: number; stick: boolean; rest: boolean } | { type: 'played'; id: number; frame: number };
+export type ToWorker = { type: 'jump'; id: number; rope: string; kg: number; cords: number; seed: number; stick: boolean; rest: boolean } | { type: 'played'; id: number; frame: number };
 export type FromWorker = { type: 'ready' } | { type: 'failed' } | { type: 'frames'; id: number; first: number; count: number; data: Float32Array; ms: number; substeps: number };
 
 const post = (m: FromWorker, t: Transferable[] = []) => (self as unknown as Worker).postMessage(m, t);
-const mat = loadLearnedMaterials().then((l) => l.find((m) => m.key === 'shockcord_learned'));
-mat.then((m) => post({ type: m ? 'ready' : 'failed' }));
+const mats = loadLearnedMaterials();
+const matOf = (rope: string) => mats.then((l) => { const m = l.find((q) => q.key === `${rope}_learned`); return m && rope === 'shockcord' ? lockedCord(m) : m; });
+mats.then((l) => post({ type: l.length ? 'ready' : 'failed' }));
 
 let job = 0, played = 0, wake: (() => void) | null = null;
 self.onmessage = (ev: MessageEvent<ToWorker>) => {
   const m = ev.data;
   if (m.type === 'played') { if (m.id === job) { played = m.frame; wake?.(); } return; }
   job = m.id; played = 0; wake?.();
-  void run(m.id, m.kg, m.cords, m.seed, m.stick, m.rest);
+  void run(m.id, m.rope, m.kg, m.cords, m.seed, m.stick, m.rest);
 };
 
-async function run(id: number, kg: number, cords: number, seed: number, stick: boolean, rest: boolean) {
-  const m = await mat;
+async function run(id: number, rope: string, kg: number, cords: number, seed: number, stick: boolean, rest: boolean) {
+  const m = await matOf(rope);
   if (!m || id !== job) return;
-  const sim = new BungeeSim(lockedCord(m), kg, cords, seed, stick), n = sim.chain.n, S = stride(n);
+  const sim = new BungeeSim(m, kg, cords, seed, stick), n = sim.chain.n, S = stride(n);
   const last = sim.body.q.slice();
   // near a break the steps are 16 times finer, for the slow motion there
   let fine = false, cut = -1;
   const put = (d: Float32Array, o: number) => {
     const c = sim.chain;
-    d[o] = sim.t; d[o + 1] = sim.force; d[o + 2] = sim.emax; d[o + 3] = c.brokeAt; d[o + 4] = sim.held ? 1 : 0; d[o + 5] = sim.wet;
+    d[o] = sim.t; d[o + 1] = sim.shown; d[o + 2] = sim.emax; d[o + 3] = c.brokeAt; d[o + 4] = sim.held ? 1 : 0; d[o + 5] = sim.wet;
     [d[o + 6], d[o + 7]] = weakest(c);
+    d[o + 8] = sim.peak;
     if (c.brokeAt >= 0 && cut < 0) cut = sim.t;
     fine = c.brokeAt < 0 ? d[o + 7] > 0.85 : sim.t < cut + 0.13;
     d.set(c.x, o + HEAD);
@@ -58,7 +60,9 @@ async function run(id: number, kg: number, cords: number, seed: number, stick: b
   while (id === job) {
     const data = new Float32Array(S * BLOCK), t0 = performance.now();
     for (let i = 0; i < BLOCK; i++, made++) { if (made) sim.step(1 / FRAME_HZ / (fine ? 16 : 1)); put(data, i * S); }
-    post({ type: 'frames', id, first: made - BLOCK, count: BLOCK, data, ms: performance.now() - t0, substeps: sim.chain.substeps }, [data.buffer]);
+    post({ type: 'frames', id, first: made - BLOCK, count: BLOCK, data, ms: performance.now() - t0, substeps: sim.work }, [data.buffer]);
+    // ahead of the picture: some time to prepare the other ropes' tables (0.7 s in all for steel, which its first jump would lack)
+    if (made - played > LEAD / 5) for (const l = await mats, until = performance.now() + 12; performance.now() < until && l.some((q) => q.warm?.()););
     if (made - played > LEAD) await new Promise<void>((r) => { wake = r; });
     else await new Promise((r) => setTimeout(r, 0));      // lets a new jump's message in
   }

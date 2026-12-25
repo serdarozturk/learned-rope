@@ -7,7 +7,7 @@ export type Scenario = 'hang' | 'span' | 'bar' | 'pole' | 'free' | 'compare' | '
 const box = (x: number, y: number, s: number) => `<rect class="f" x="${x - s / 2}" y="${y}" width="${s}" height="${s}" rx="1"/>`;
 
 export const LABELS: (Label & { key: Scenario; title: string; lead: string })[] = [
-  { key: 'bungee', name: 'Bungee', title: 'Bungee jump', lead: '50 metres down from the bridge. How many cords hold you, how few break?',
+  { key: 'bungee', name: 'Bungee', title: 'Bungee jump', lead: '50 metres down from the bridge. How many cords hold you, how few break? And what would a rope that hardly stretches do?',
     icon: '<path d="M2 6h28M4 6q12 -1 22 0M6 6v5M14 6v3M22 6v5M3 14q12 -9 24 0"/><path class="r" d="M30 6q5 6 3 14"/><circle class="f" cx="33" cy="29" r="2"/><path d="M33 26.500v-5M33 24l-4 3M33 24l4 3"/>' },
   { key: 'drop', name: 'Drop', title: 'Catch a falling weight', lead: 'The same weight falls on four ropes. A stretchy rope catches it softly, a stiff one breaks.',
     icon: `<path d="M8 3h28"/><path class="r" d="M22 3q-10 14 -5 14t5 -6"/>${box(22, 12, 9)}<path d="M15 25l7 5 7 -5M22 23v7"/>` },

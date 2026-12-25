@@ -12,7 +12,9 @@ fibre.
 
 - **Bungee jump** (the page it opens with): a jointed body leaps 50 m above a river on a bundle of shock
   cords. Choose the jumper's weight, the number of cords and the camera, or skip to the end, where the
-  jumper hangs still. Too few cords break, with a close-up of the weakest spot in slow motion.
+  jumper hangs still. Too few cords break, with a close-up of the weakest spot in slow motion. The same leap
+  on nylon, polyester or steel shows why bungees are made of rubber: the panel compares each rope's largest pull with
+  the limit for a fall-arrest harness.
 - **Rope laboratory**: eleven test scenes in a workshop. Weights caught by four ropes, a wall of up to
   64 copies of one rope of which some break and some hold (computed on the GPU or the CPU, with both times shown), towing with a slack
   rope, cut ropes, ropes over a bar, round a bollard and between posts, a free rope on the floor, and the

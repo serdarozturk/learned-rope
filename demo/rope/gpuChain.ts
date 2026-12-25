@@ -39,6 +39,9 @@ export class GpuChain {
   peak = 0;
   brokeAt = -1;
   private pending = false;
+  private since = 0;
+  /** Steps sent since the last state that came back was asked for: how far the graphics card is behind. */
+  get waiting() { return this.group[0].pending ? this.group[0].since : 0; }
   private ctx: GpuContext;
   private net: string;
 
@@ -131,8 +134,9 @@ export class GpuChain {
     if (this.part > 0) return;
     const gpu = this.gpu ?? this.make();
     gpu.step(dt);
+    this.since++;
     if (this.pending) return;
-    this.pending = true;
+    this.pending = true; this.since = 0;
     const gens = this.group.map((r) => r.gen);
     gpu.readAll().then((all) => {
       this.pending = false;

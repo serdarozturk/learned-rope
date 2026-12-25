@@ -3106,3 +3106,38 @@ between 0.07 and 0.78 kN, for the 10-16 s computed; it does not grow, and the we
 dies down in 2-10 s, as it should. Something feeds the small loops about as much as the damping takes; what, was not looked into.
 
 The rack is `testrack()` in `art/workshop/workshop.py`.
+
+### The bungee jump on other ropes, and the speed of the drops (2026-12-25)
+
+**Other ropes.** The same leap (15 m, 75 kg by default) on 1, 2 or 4 ropes of nylon, polyester or steel, with their learned laws as they are.
+Nothing in the laws or the chain changed; the shock cord's jump takes the same steps as before (75 kg on 50 cords: 126 %, 2.70 kN).
+A stiff rope needs finer steps, because rope and body exchange their force once a step and the ring between them is light: with 8 steps of
+24 substeps per 1/60 s one steel rope stretched 10 % and two out of three bundles went wild. `BungeeSim` now takes 8 steps of 4 substeps while the
+rope is slack, 48 of 4 from 93 % of its length until 0.6 s after it comes taut, and 12 of 4 later. Largest pull on the jumper (every small step counts),
+`tools/bungee_scene.ts` with `BS_ROPE`:
+
+| Jump | 48 steps | finer (96; steel 128) |
+|---|---|---|
+| 75 kg, 1 nylon | 7.08 kN (9.6 g) | 7.11 |
+| 50 kg, 1 polyester | 8.55 kN (17 g) | 8.62 |
+| 50 kg, 1 steel | 22.1 kN (45 g) | 22.5 |
+| 75 kg, 1 steel | 22.5 kN, breaks | 22.5, breaks |
+| 75 kg, 4 steel | 71.9 kN (98 g) | 72.9 |
+
+Weight per rope that held and that broke (weakest place at the mean break load, as for the bundle): nylon 90 / 105 kg, polyester 50 / 65 (55: one
+rope held, two broke), steel 50 / 65 (55: the same). In between the panel says "borderline".
+
+No force record of a person falling 15 m on such ropes was found, so the numbers are the model's alone. The limit in the panel is OSHA 29 CFR
+1926.502(d)(16)(ii): at most 1,800 lbf (8 kN) on a worker in a body harness
+(https://www.osha.gov/laws-regs/regulations/standardnumber/1926/1926.502). It is not a limit for ankles, and the panel says that the jumper hangs by them.
+The body model knows no injuries; none are shown.
+
+A stiff rope's jump is shown once 120 frames are ready (about 1 s), because its catch takes longer to compute than to watch. The worker prepares the
+other ropes' set tables while it is ahead. In the demo no picture had to wait any more (steel, first jump after loading; before: 52).
+
+**Speed.** The drop and the classic / learned scene can be shown 4x slower (as before), 2x slower or in real time. As in the break wall the step stays
+1/240 s and a faster picture has more of them: classic 6.02 / 6.02 kN and learned 5.71 / 5.71 kN for nylon at 4x and in real time. In real time
+the automatic slow motion near a break is off.
+Measured with the browser pane in view: the classic scene (CPU) keeps up at 60 pictures per second. The four ropes of the drop scene that can touch
+(GPU) do not: four steps per picture filled the card's queue and the page fell to 11 pictures per second. `GpuChain.waiting` now holds back new
+steps, the picture stays at 60, the ropes run at about 80 % of real time on the RTX 4060 Ti, and the panel says so.

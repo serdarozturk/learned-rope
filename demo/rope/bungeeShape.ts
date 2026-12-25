@@ -20,8 +20,8 @@ export const BUNGEE = {
   leap: [1.7, 1.1],                  // m/s of the centre of mass at take-off: out, up
 } as const;
 
-/** Radius of a bundle at rest: round cords packed at ~0.8. */
-export const bundleRadius = (cords: number) => 0.004 * Math.sqrt(cords / 0.8);
+/** Radius of a bundle at rest: round cords of diameter d packed at ~0.8. */
+export const bundleRadius = (cords: number, d = 0.008) => (cords === 1 ? d / 2 : d / 2 * Math.sqrt(cords / 0.8));
 
 /** Cords in the bundle for a body weight: at most ~1.55 kg on each, which keeps the largest stretch
  *  about inside the learned cord's trained range (142 %), see tools/bungee_scene.ts. */

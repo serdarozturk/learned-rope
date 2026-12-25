@@ -64,10 +64,9 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
     <span class="dim">Speed</span><select id="wv"></select>
     <div class="slide"><div><span class="dim">Weight on each</span><b id="wkv"></b></div><input id="wk" type="range" step="1" aria-label="Weight on each rope"></div>
     <div class="act"><button id="wd" class="go" type="button" title="lift the weights of the ropes that held and drop them again; the ropes keep their loading history">Drop again</button><button id="wr" type="button" title="hang up new ropes, with other weak places">New ropes</button></div>
+    <div class="tint"><label title="colour the ropes by tension over local strength"><input id="wc" type="checkbox"> Show tension in colour</label>
+      <div class="legend" id="wl" style="display:none"><span>no load</span><span class="bar"></span><span>break</span></div></div>
     <div id="wb"></div><div id="wt"></div><div id="wh"></div>
-    <details><summary>View</summary><div class="sw-list">
-      <label title="colour the ropes by tension over local strength"><input id="wc" type="checkbox"> Show tension in colour</label>
-      <div class="legend" id="wl" style="display:none"><span>no load</span><span class="bar"></span><span>break</span></div></div></details>
     <details><summary>How is it computed?</summary><p>All ropes are the same product and get the same weight, let go half a metre above the point where the 1 m rope comes taut. The catch is over in a fraction of a second, so it can be shown slower than it is. The steps of the physics stay the same, and so do the breaks; in real time a picture just needs four times as many of them.
       Each piece of a rope has its own random strength, as in real rope, and the rope breaks where the load first passes it. A rope that held is weaker in the next drop: it has lost some of its give, so the weight is stopped more abruptly.
       The physics is the same on both computers. The graphics card takes all ropes at once; the processor shares them among ${threads()} threads. The times are for the ropes alone, the mean of the last second; they change with what the ropes do. To show 60 pictures per second they have to stay under ${num(PICTURE)} ms; otherwise the ropes move slower than they should, but break the same.</p></details>`;

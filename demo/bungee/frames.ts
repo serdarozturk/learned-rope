@@ -6,7 +6,7 @@ import { NB } from './ragdoll';
 export const FRAME_HZ = 60;
 export const BLOCK = 6;                // frames per message
 export const LEAD = 8 * FRAME_HZ;      // frames made ahead of the picture at most
-export const HEAD = 8;                 // t, force, emax, brokeAt, held, wet, weakest segment, its load / strength
+export const HEAD = 9;                 // t, force, emax, brokeAt, held, wet, weakest segment, its load / strength, peak force
 export const BODY = 6 + 4 * NB;        // pelvis part's centre, centre of mass, the parts' quaternions
 export const stride = (n: number) => HEAD + 3 * n + (n - 1) + BODY;
 
@@ -16,14 +16,15 @@ export class Jump {
   readonly body = new Float64Array(BODY);
   t = 0; force = 0; emax = 0; brokeAt = -1; held = true;
   wet = -1;                            // s, when the jumper's head met the water (-1: dry)
-  weak = 0; ratio = 0;
+  weak = 0; ratio = 0; peak = 0;
   breakT = Infinity; breakK = -1;      // the break, known some seconds before it is shown
   at = 0;                              // the time shown, in frames
   made = 0;                            // frames received
   stalls = 0;                          // pictures that had to wait for the physics
   private readonly blocks = new Map<number, Float32Array>();
 
-  constructor(readonly id: number, readonly n: number) {
+  /** first: frames to have before the jump is shown. */
+  constructor(readonly id: number, readonly n: number, private readonly first = 2 * BLOCK) {
     this.x = new Float64Array(3 * n);
     this.broken = new Uint8Array(n - 1);
   }
@@ -34,7 +35,7 @@ export class Jump {
     if (this.breakK < 0) for (let i = 0, S = stride(this.n); i < count; i++) if (data[i * S + 3] >= 0) { this.breakT = data[i * S]; this.breakK = data[i * S + 3]; break; }
   }
 
-  get ready() { return this.made >= 2 * BLOCK; }
+  get ready() { return this.made >= this.first; }
 
   /** Moves the picture on by s seconds of the jump; returns the time it really moved. */
   advance(s: number) {
@@ -75,6 +76,6 @@ export class Jump {
     for (let k = 0; k < BODY; k++) this.body[k] = wa * a[oa + B + k] + wb * b[ob + B + k] + wc * c[oc + B + k] + wd * d[od + B + k];
     this.t = b[ob] + (c[oc] - b[ob]) * f;
     this.force = b[ob + 1] + (c[oc + 1] - b[ob + 1]) * f;
-    this.emax = b[ob + 2]; this.brokeAt = b[ob + 3]; this.held = b[ob + 4] > 0; this.wet = b[ob + 5]; this.weak = b[ob + 6]; this.ratio = b[ob + 7];
+    this.emax = b[ob + 2]; this.brokeAt = b[ob + 3]; this.held = b[ob + 4] > 0; this.wet = b[ob + 5]; this.weak = b[ob + 6]; this.ratio = b[ob + 7]; this.peak = b[ob + 8];
   }
 }

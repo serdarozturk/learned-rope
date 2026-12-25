@@ -12,7 +12,7 @@ import { perf } from '../perf';
 import { chips, kv, loadBar, num, syncChips } from '../ui';
 import { G } from '../rope/chain';
 import type { RopeMaterial } from '../rope/materials';
-import { LOOKS, RopeMesh } from '../rope/ropeMesh';
+import { LOOKS, RopeMesh, lookOf } from '../rope/ropeMesh';
 import { BUNGEE, cordsFor, bundleRadius } from '../rope/bungeeShape';
 import { SUN, loadValley } from './valley';
 import { Jumper } from './jumper';
@@ -32,16 +32,26 @@ const KG: [number, number] = [45, 200];
 const BUNDLES = [100, 75, 50, 40, 30, 25, 20, 15, 10];
 const HOLDS = 9, BREAKS = 10;
 const cordsToBreak = (kg: number) => Math.floor(kg / 10.5);
+// The same leap on other ropes (tools/bungee_scene.ts, BS_ROPE): kg per rope that each held, and broke at.
+const ROPES: Record<string, { name: string; holds: number; breaks: number }> = {
+  shockcord: { name: 'Shock cord', holds: HOLDS, breaks: BREAKS },
+  nylon: { name: 'Nylon', holds: 90, breaks: 105 }, polyester: { name: 'Polyester', holds: 50, breaks: 65 }, steel: { name: 'Steel', holds: 50, breaks: 65 },
+};
+const STIFF_COUNTS = [1, 2, 4];
+// The most a fall-arrest body harness may put on a person: OSHA 29 CFR 1926.502(d)(16)(ii), 1,800 lbf
+const LIMIT = 8000;                // N
 const EXPOSURE = 0.62;
 
 // slow motion round a break: 1 / speed, and s of the jump before and after it
 const SLOW = 16, BEFORE = 0.07, AFTER = 0.11;
 
+const BODY_NOTE = 'The body is 14 jointed parts; how strong the muscles are and what they try to do is an estimate. "Hang still" runs the jump unseen and brakes the bounces, which would take about a minute to die out. This is a demonstration, not a safety calculation.';
+
 export interface Bungee { enter(): void; leave(): void; render(dt: number): void; resize(): void }
 
 const ease = (x: number) => { const t = Math.min(Math.max(x, 0), 1); return t * t * (3 - 2 * t); };
 
-export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLElement, mat: RopeMaterial): Promise<Bungee> {
+export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLElement, mats: RopeMaterial[]): Promise<Bungee> {
   const [valley, jumper] = await Promise.all([loadValley(), Jumper.load()]);
   const scene = new THREE.Scene();
   scene.add(valley.group, jumper.group);
@@ -76,10 +86,12 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   ui.innerHTML = `
     <span class="dim">Camera</span><select id="bv"></select>
     <div class="slide"><div><span class="dim">Jumper</span><b id="bkv"></b></div><input id="bk" type="range" min="${KG[0]}" max="${KG[1]}" value="75" aria-label="The jumper's weight"></div>
-    <span class="dim">Bundle of cords</span><select id="bb" style="width:100%;margin:4px 0 6px" aria-label="Bundle of cords"></select>
+    <div class="chips ropes" role="group" aria-label="Rope">${Object.entries(ROPES).map(([k, r]) => `<button type="button" data-v="${k}"><span class="sw sw-${k}"></span>${r.name}</button>`).join('')}</div>
+    <span class="dim" id="bbl"></span><select id="bb" style="width:100%;margin:4px 0 6px" aria-label="Bundle of cords"></select>
     <div id="bw" style="line-height:1.35"></div>
     <div class="act"><button id="bj" class="go" type="button">Jump</button><button id="bh" type="button" title="the end of the jump: the bounces have died out and the jumper hangs still">Hang still</button></div>
     <div id="bst"></div>
+    <div id="btr"></div>
     <canvas id="bc" width="640" height="300" style="margin-top:10px"></canvas>
     <details><summary>View</summary><div class="sw-list">
       <label title="plays at a quarter of the speed"><input id="bs" type="checkbox"> Slow motion ×4</label>
@@ -88,9 +100,24 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     <details><summary>How is it computed?</summary><p id="bn"></p></details>`;
   const $ = <T extends HTMLElement>(id: string) => ui.querySelector<T>('#' + id)!;
   const viewSel = $<HTMLSelectElement>('bv'), kgIn = $<HTMLInputElement>('bk'), slowIn = $<HTMLInputElement>('bs'), closeIn = $<HTMLInputElement>('bz'), breakIn = $<HTMLInputElement>('bx'), bunSel = $<HTMLSelectElement>('bb');
-  bunSel.add(new Option('', 'auto'));
-  bunSel.add(new Option('', 'break'));
-  for (const n of BUNDLES) bunSel.add(new Option(`${n} cords`, String(n)));
+  let rope = 'shockcord', mat = mats[0];
+  const isCord = () => rope === 'shockcord';
+  function pickRope(k: string) {
+    rope = k; mat = mats.find((m) => m.key === `${k}_learned`)!;
+    bunSel.replaceChildren(...(isCord() ? ['auto', 'break', ...BUNDLES] : STIFF_COUNTS).map((v) => new Option('', String(v))));
+    $('bbl').textContent = isCord() ? 'Bundle of cords' : 'Ropes side by side';
+    for (const b of pickers) b.setAttribute('aria-pressed', String(b.dataset.v === k));
+    $('bn').innerHTML = isCord()
+      ? `The bundle: 8 mm shock cords side by side, ${BUNGEE.length} m long. Parallel cords share the load evenly; one is computed with its share of the weight ` +
+        'and the learned model, and the force is multiplied by their number. The loss on later bounces comes from the fibre simulation, air drag is an estimate. ' +
+        'Stretch beyond 142% is not learned: to 187% the load follows the fibre simulation, then a straight line to the maker\'s break load (1.11 kN). ' + BODY_NOTE
+      : `The same leap on ${BUNGEE.length} m of ${mat.label}, with the learned model the other scenes use. The fall is the same as on the bungee, but this rope has to stop it over ` +
+        `${k === 'nylon' ? 'a few metres' : k === 'polyester' ? 'little more than a metre' : 'some centimetres'} instead of about 18 m, so the force is many times larger. Its catch is computed in much finer steps. ` +
+        'The model knows nothing about injuries, so none are shown: the panel compares the pull with the limit for a harness instead. ' + BODY_NOTE;
+  }
+  const pickers = Array.from(ui.querySelectorAll<HTMLButtonElement>('.ropes button'));
+  for (const b of pickers) b.onclick = () => { if (b.dataset.v === rope) return; pickRope(b.dataset.v!); restart(); };
+  pickRope(rope);
   for (const [k, l] of VIEWS) viewSel.add(new Option(l, k));
   chips(viewSel, 'Camera', 'wrap');
   const plot = $<HTMLCanvasElement>('bc').getContext('2d')!;
@@ -111,6 +138,9 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   let hist: number[] = [];         // t, height of the head, load (g) at 20 Hz
   const ring = new THREE.Vector3(), prev = new THREE.Vector3(), vel = new THREE.Vector3();
   const look = new THREE.Vector3(), focus = new THREE.Vector3();
+  let gMax = 0;                    // largest load (g) since the last point of the plot
+  // the ropes tried with this jumper: the largest pull of each
+  let tried = new Map<string, { rope: string; n: number; peak: number; broke: boolean }>();
   let force = 0, moved = 0, slowBy = 1, cut = true;       // cut: the camera jumps to its view in the next frame
 
   const chosen = (w: number) => (bunSel.value === 'auto' ? cordsFor(w) : bunSel.value === 'break' ? cordsToBreak(w) : Number(bunSel.value));
@@ -118,7 +148,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   let rest: Jump | null = null, resting = false, lastId = 0;
   function hangStill() {
     rest = new Jump(++lastId, BUNGEE.nodes);
-    send({ type: 'jump', id: rest.id, kg, cords, seed: seed++, stick, rest: true });
+    send({ type: 'jump', id: rest.id, rope, kg, cords, seed: seed++, stick, rest: true });
     describe();
   }
   function showRest() {
@@ -129,16 +159,20 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   }
   function restart() {
     rest = null; resting = false;
+    if (kg !== Number(kgIn.value)) tried = new Map();
     kg = Number(kgIn.value); cords = chosen(kg);
-    jump = new Jump(++lastId, BUNGEE.nodes);
+    // (the catch of a stiff rope takes longer to compute than to watch: a longer start)
+    jump = new Jump(++lastId, BUNGEE.nodes, isCord() ? undefined : 120);
     stick = viewSel.value === 'selfie';
     jumper.holdStick(stick, stick);
-    send({ type: 'jump', id: jump.id, kg, cords, seed: seed++, stick, rest: false });
+    send({ type: 'jump', id: jump.id, rope, kg, cords, seed: seed++, stick, rest: false });
     describe();
     begun = false; sent = 0;
-    visR = bundleRadius(cords);
-    cord.setLook(LOOKS.bundle, 1);
-    fray.setLook(LOOKS.bundle);
+    // (a single rope is drawn thicker than it is, to be seen from the cameras)
+    visR = isCord() ? bundleRadius(cords) : Math.max(bundleRadius(cords, mat.diameter), 0.014);
+    const skin = isCord() ? LOOKS.bundle : lookOf(rope);
+    cord.setLook(skin, isCord() ? 1 : visR / (mat.diameter / 2));
+    fray.setLook(skin);
     closeup.show(false);
     cord.mesh.castShadow = true;
     jumper.setWeight(kg);
@@ -147,7 +181,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   /** The new jump's first picture, once the worker has made it. */
   function begin() {
     begun = true;
-    low = Infinity; peakF = vMax = tFree = 0; hist = [];
+    low = Infinity; peakF = vMax = tFree = gMax = 0; hist = [];
     jumper.load = 0;
     jump.advance(0);
     readJump();
@@ -175,26 +209,30 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     vel.copy(jumper.com).sub(prev).divideScalar(h); prev.copy(jumper.com);
     if (t > BUNGEE.push) {
       low = Math.min(low, jumper.head.y);
-      peakF = Math.max(peakF, force); vMax = Math.max(vMax, vel.length());
+      peakF = jump.peak; vMax = Math.max(vMax, vel.length());
       // (the cord's first tug, right after the leap, is not the catch)
       if (tFree === 0 && t > BUNGEE.push + 0.6 && force > 0.25 * kg * G) tFree = t;
     }
-    if (t < 40 && (hist.length === 0 || t - hist[hist.length - 3] >= 0.05)) hist.push(t, jumper.head.y, jump.held ? 1 : force / (kg * G));
+    gMax = Math.max(gMax, jump.held ? 1 : force / (kg * G));
+    if (t < 40 && (hist.length === 0 || t - hist[hist.length - 3] >= 0.05)) { hist.push(t, jumper.head.y, gMax); gMax = 0; }
   }
 
   /** What the chosen weight and bundle will do, before the jump. */
   function describe() {
     const w = Number(kgIn.value), n = chosen(w);
-    const fate = (c: number) => (w / c <= HOLDS ? 'holds' : w / c >= BREAKS ? 'BREAKS' : 'borderline');
+    const { holds, breaks, name } = ROPES[rope], things = (c: number) => (isCord() ? `${c} cords` : `${c} rope${c > 1 ? 's' : ''}`);
+    const fate = (c: number) => (w / c <= holds ? 'holds' : w / c >= breaks ? 'BREAKS' : 'borderline');
     $('bkv').textContent = `${w} kg`;
     for (const o of Array.from(bunSel.options)) {
-      o.textContent = o.value === 'auto' ? `safe: ${cordsFor(w)} cords` : o.value === 'break' ? `thin enough to break: ${cordsToBreak(w)} cords` : `${o.value} cords: ${fate(Number(o.value))}`;
+      o.textContent = o.value === 'auto' ? `safe: ${cordsFor(w)} cords` : o.value === 'break' ? `thin enough to break: ${cordsToBreak(w)} cords` : `${things(Number(o.value))}: ${fate(Number(o.value))}`;
     }
-    const f = fate(n), most = Math.floor(HOLDS * n / 5) * 5;
-    $('bw').innerHTML = `<span class="${f === 'holds' ? (w / n > 1.6 ? 'warn' : 'dim') : 'bad'}">` + (f === 'BREAKS'
-      ? `${n} cords hold a jumper of up to ${most} kg: at ${w} kg they <b>break</b>.`
-      : f === 'borderline' ? `${w} kg is <b>borderline</b> for ${n} cords: they may break or hold.`
-      : `${n} cords <b>hold</b> up to about ${most} kg in this jump, so ${w} kg is fine.`) + '</span>';
+    const f = fate(n), most = Math.floor(holds * n / 5) * 5, one = !isCord() && n === 1, s = one ? 's' : '', it = one ? 'it' : 'they';
+    const these = isCord() ? `${n} cords` : `${one ? 'One' : n} ${name.toLowerCase()} rope${one ? '' : 's'}`;
+    $('bw').innerHTML = `<span class="${f === 'holds' ? (isCord() && w / n > 1.6 ? 'warn' : 'dim') : 'bad'}">` + (f === 'BREAKS'
+      ? `${these} hold${s} a jumper of up to ${most} kg: at ${w} kg ${it} <b>break${s}</b>.`
+      : f === 'borderline' ? `${w} kg is <b>borderline</b> for ${these.toLowerCase()}: ${it} may break or hold.`
+      : isCord() ? `${these} <b>hold</b> up to about ${most} kg in this jump, so ${w} kg is fine.`
+      : `${these} hold${s} ${w} kg in this jump. What ${it} do${one ? 'es' : ''} to the jumper is shown below.`) + '</span>';
     const hb = $<HTMLButtonElement>('bh');
     hb.disabled = f === 'BREAKS' || rest !== null; hb.textContent = rest ? 'Settling…' : 'Hang still';
   }
@@ -280,6 +318,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     // the stick is in the hand from the start of a jump or not at all
     if (viewSel.value === 'selfie' && !stick) restart(); else jumper.holdStick(stick, viewSel.value === 'selfie');
   };
+  // (the slider alone clears nothing: a new weight starts a new jump, and a new list)
   kgIn.oninput = () => { describe(); jumper.setWeight(Number(kgIn.value)); };
   bunSel.onchange = () => { describe(); restart(); };
   kgIn.onchange = () => restart();
@@ -307,21 +346,37 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     const now = performance.now();
     if (now < nextUi) return;
     nextUi = now + 90;
+    const pcD = isCord() ? 0 : 1;
     let L = 0;
     for (let k = 0, x = jump.x; k < jump.n - 1; k++) L += Math.hypot(x[3 * k + 3] - x[3 * k], x[3 * k + 4] - x[3 * k + 1], x[3 * k + 5] - x[3 * k + 2]);
     const eps = L / BUNGEE.length - 1, taut = force > 0.02 * kg * G, emax = jump.emax, broke = jump.brokeAt >= 0;
-    const state = jump.wet >= 0 ? 'In the water' : broke ? 'Cord broke' : t < 0 ? `Leaps in ${num(-t)} s` : t < BUNGEE.push ? 'Leaping' : tFree === 0 ? 'Free fall' : vel.length() < 0.35 && Math.abs(force / (kg * G) - 1) < 0.08 ? 'Hanging' : force > kg * G ? 'Cord slows the fall' : vel.y > 0.3 ? 'Flung upwards' : 'Bouncing';
+    const state = jump.wet >= 0 ? 'In the water' : broke ? `${isCord() ? 'Cord' : 'Rope'} broke` : t < 0 ? `Leaps in ${num(-t)} s` : t < BUNGEE.push ? 'Leaping' : tFree === 0 ? 'Free fall' : vel.length() < 0.35 && Math.abs(force / (kg * G) - 1) < 0.08 ? 'Hanging' : force > kg * G ? `${isCord() ? 'Cord' : 'Rope'} slows the fall` : vel.y > 0.3 ? 'Flung upwards' : 'Bouncing';
     $('bst').innerHTML = `<div class="big"><b>${num(force / 1e3, 2)}</b><span>kN</span><span class="r${broke ? ' bad' : ''}">${state}</span></div>` + loadBar(broke ? 0 : jump.ratio) +
       kv([['speed', `${num(vel.length() * 3.6, 0)} km/h` + (resting ? '' : ` <span class="dim">top ${num(vMax * 3.6, 0)}</span>`)],
-        ['cord stretch', `${taut ? `${num(100 * eps, 0)}%` : 'slack'} <span class="dim">most ${num(100 * emax, 0)}%</span>`],
-        ['cord length', `${num(taut ? L : BUNGEE.length, 1)} m <span class="dim">${BUNGEE.length} m at rest</span>`],
+        [isCord() ? 'cord stretch' : 'rope stretch', `${taut ? `${num(100 * eps, pcD)}%` : 'slack'} <span class="dim">most ${num(100 * emax, pcD)}%</span>`],
+        [isCord() ? 'cord length' : 'rope length', `${num(taut ? L : BUNGEE.length, 1)} m <span class="dim">${BUNGEE.length} m at rest</span>`],
         ...(resting ? [] : [['largest pull', `${num(peakF / 1e3, 2)} kN <span class="dim">${num(peakF / (kg * G))} g</span>`] as [string, string]]),
         ['head above the water', `${num(jumper.head.y, 1)} m` + (Number.isFinite(low) && !resting ? ` <span class="dim">least ${num(low, 1)}</span>` : '')]]) +
-      (emax > 1.87 ? '<p class="say warn">Past 187% stretch the load is an estimate: a straight line to the maker\'s break load.</p>'
+      (!isCord() ? '' : emax > 1.87 ? '<p class="say warn">Past 187% stretch the load is an estimate: a straight line to the maker\'s break load.</p>'
         : mat.trainedStrain && emax > mat.trainedStrain + 0.03 ? '<p class="say">Past 142% stretch the load comes straight from the fibre simulation, not from the learned model.</p>' : '');
+    // (when the fall has been stopped)
+    if (!resting && tFree > 0 && (broke || vel.y > 0)) tried.set(`${rope} ${cords}`, { rope, n: cords, peak: peakF, broke });
+    showTried();
     plot.clearRect(0, 0, plot.canvas.width, plot.canvas.height);
     strip(32, 108, 1, 0, 53, '#8fd0e8', 'height (0–40 s)', `${num(jumper.head.y, 0)} m`);
-    strip(180, 108, 2, 0, peakF > 4.5 * kg * G ? 14 : 4.5, '#f5d328', 'cord load / weight', `${num(force / (kg * G), 1)} g`, 1);
+    strip(180, 108, 2, 0, [4.5, 14, 30, 60].find((v) => peakF <= v * kg * G) ?? 100, '#f5d328', 'pull / weight', `${num(force / (kg * G), 1)} g`, 1);
+  }
+
+  let triedNow = '';
+  function showTried() {
+    const all = [...tried.values()], top = Math.max(1.25 * LIMIT, ...all.map((q) => 1.05 * q.peak));
+    const last = tried.get(`${rope} ${cords}`), x = last ? last.peak / LIMIT : 0;
+    const html = !all.length ? '' : `<div class="dim" style="margin-top:10px">Largest pull on this jumper, ${kg} kg</div>` + all.map((q) =>
+      `<div class="rope"><div><span class="sw sw-${q.rope}"></span><span>${q.n} ${q.rope === 'shockcord' ? 'cords' : ROPES[q.rope].name.toLowerCase()}</span><span class="v">${num(q.peak / 1e3)} kN</span></div>` +
+      `<div class="load"><i style="width:${100 * q.peak / top}%;background:var(--${q.peak > LIMIT ? 'bad' : q.peak > 0.75 * LIMIT ? 'warn' : 'ok'})"></i><u style="left:${100 * LIMIT / top}%"></u></div>` +
+      `<small><span>${num(q.peak / (kg * G))} times the body weight</span><span>${q.broke ? '<span class="bad">broke</span>' : 'held'}</span></small></div>`).join('') +
+      `<p class="say ${x > 1 ? 'bad' : 'dim'}">${x > 1 ? `${num(x)} times the limit: never catch a person with a rope like this. ` : ''}Line: 8 kN, the most a fall-arrest harness may put on a worker (US rule, OSHA). This jumper hangs by the ankles.</p>`;
+    if (html !== triedNow) { triedNow = html; $('btr').innerHTML = html; }
   }
 
   function draw() {
@@ -335,6 +390,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
   }
   /** Rubber keeps its volume: a stretched bundle is thinner. */
   function thin(k: number) {
+    if (!isCord()) return 1;
     const x = jump.x, o = 3 * k, l = Math.hypot(x[o + 3] - x[o], x[o + 4] - x[o + 1], x[o + 5] - x[o + 2]);
     return 1 / Math.sqrt(Math.max(l / L0[k], 1));
   }
@@ -346,14 +402,10 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     closeup.show(active && closeIn.checked && (broke ? jump.wet < 0 || t < jump.wet + 0.6 : jump.ratio > (closeup.on ? 0.04 : 0.1)));
     if (!closeup.on) return;
     const k = broke ? jump.brokeAt : jump.breakK >= 0 ? jump.breakK : jump.weak;
-    closeup.aim(String(jump.id), jump, k, broke ? 0.75 * visR : visR * thin(k), camera.position, jump.ratio, broke, `bundle of ${cords} cords`, slowBy * (slowIn.checked ? 4 : 1), dt);
+    closeup.aim(String(jump.id), jump, k, broke ? 0.75 * visR : visR * thin(k), camera.position, jump.ratio, broke, isCord() ? `bundle of ${cords} cords` : `${rope} rope`, slowBy * (slowIn.checked ? 4 : 1), dt);
     closeup.render(renderer, scene);
   }
 
-  $('bn').innerHTML = `The bundle: 8 mm shock cords side by side, ${BUNGEE.length} m long. Parallel cords share the load evenly; one is computed with its share of the weight ` +
-    'and the learned model, and the force is multiplied by their number. The loss on later bounces comes from the fibre simulation, air drag is an estimate. ' +
-    'Stretch beyond 142% is not learned: to 187% the load follows the fibre simulation, then a straight line to the maker\'s break load (1.11 kN). ' +
-    'The body is 14 jointed parts; how strong the muscles are and what they try to do is an estimate. "Hang still" runs the jump unseen and brakes the bounces, which would take about a minute to die out. This is a demonstration, not a safety calculation.';
   describe();
   restart();
   while (!jump.ready && !failed) await new Promise((r) => setTimeout(r, 20));

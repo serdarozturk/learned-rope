@@ -11,6 +11,10 @@
 //    almost nothing on a repeated full cycle, where the fibre model it was trained on loses 17 %.
 //  * Contact of cord and body with the bridge (solids.ts), from the bridge model's own beams.
 //  * The sheath lock past the trained range, up to the break (lockedCord). NOT learned.
+//
+// The same jump on another rope (nylon, polyester, steel: the learned laws as they are, 1 .. n ropes side
+// by side) needs none of the cord's extras, but finer steps: a stiff rope stops the jumper in hundredths
+// of a second.
 import { Chain, G } from './chain';
 import type { SegmentLaw } from './learned';
 import type { RopeMaterial } from './materials';
@@ -62,6 +66,10 @@ export class BungeeSim {
   readonly chain: Chain;
   t = -BUNGEE.hold;                    // s since the push-off started
   force = 0;                           // N, the bundle on the jumper
+  shown = 0;                           // N, for the panel: the largest in the last step while a rope catches (that is
+                                       // over within a picture), else the mean (a hanging steel rope trembles)
+  peak = 0;                            // N, the largest since the leap
+  work = 24;                           // solver steps in the last step
   turned = false;                      // past the lowest point of the first fall
   emax = 0;
   wet = -1;                            // s, when the head met the water after a break (-1: dry)
@@ -70,7 +78,17 @@ export class BungeeSim {
   private readonly e: number;
   private readonly r: number;
 
+  readonly isCord: boolean;
+  /** While a stiff rope is taut: steps each 1/60 s is made in, and the chain's substeps in each. Rope and
+   *  body meet once a step, so a stiff rope on the light ring needs many steps, not many substeps. */
+  fine = 48;
+  fineSub = 4;
+  /** The same after the first catch, which has the largest force: the later, softer ones and the hanging. */
+  late = 12;
+  private caught = Infinity;           // s, when the rope first came taut
+
   constructor(readonly mat: RopeMaterial, readonly kg: number, readonly cords: number, seed: number, stick = false) {
+    this.isCord = mat.key.startsWith('shockcord');
     const c = this.chain = new Chain(mat, bungeeStart(), seed);
     this.e = c.n - 1;
     rigBungee(c, kg, cords);
@@ -84,7 +102,7 @@ export class BungeeSim {
     for (let k = 0; k < c.strength.length; k++) c.strength[k] *= mat.mbl / weak;
     c.grab(this.e);
     this.body = new Ragdoll(kg, undefined, stick);
-    const r = bundleRadius(cords), L = c.L0[0];
+    const r = bundleRadius(cords, mat.diameter), L = c.L0[0];
     this.r = r;
     c.solids = (x, p, w) => this.bridge.contact(x, p, w, c.broken, c.n, r, L);
   }
@@ -92,6 +110,19 @@ export class BungeeSim {
   get held() { return this.chain.held >= 0; }
 
   step(h: number) {
+    if (this.isCord) { this.tick(h); this.shown = this.force; this.work = this.chain.substeps; return; }
+    // (from when the rope is nearly straight: its catch must not begin with a long step)
+    const c = this.chain, o = 3 * this.e, d = Math.hypot(c.x[o] - c.x[0], c.x[o + 1] - c.x[1], c.x[o + 2] - c.x[2]);
+    const taut = c.brokeAt < 0 && d > 0.93 * BUNGEE.length, n = Math.max(1, Math.round((taut ? (this.t < this.caught + 0.6 ? this.fine : this.late) : c.brokeAt < 0 ? 8 : 1) * h * 60));
+    if (taut && this.t > BUNGEE.push + 1 && this.caught === Infinity) this.caught = this.t;
+    c.substeps = c.brokeAt < 0 ? this.fineSub : Math.max(4, Math.round(24 * h * 60));
+    let top = 0, sum = 0;
+    for (let i = 0; i < n; i++) { this.tick(h / n); top = Math.max(top, this.force); sum += this.force; }
+    this.shown = this.t < this.caught + 0.6 ? top : sum / n;
+    this.work = n * c.substeps;
+  }
+
+  private tick(h: number) {
     const c = this.chain, o = 3 * this.e, { x, v } = c, { body } = this;
     this.bridge.prepare(x, v, c.n, this.r, h);
     // (the feet leave from the platform: the body meets the bridge only once it is clear of it)
@@ -112,7 +143,7 @@ export class BungeeSim {
       // friction inside the cord, against stretching and shortening, after the first turn
       if (!this.turned && this.t > BUNGEE.push + 1 && v[o + 1] > 0) this.turned = true;
       let fric = 0;
-      if (T > 0 && this.turned) fric = CORD_FRICTION * T * Math.tanh(-(v0[0] * d[0] + v0[1] * d[1] + v0[2] * d[2]) / (0.3 * l));
+      if (this.isCord && T > 0 && this.turned) fric = CORD_FRICTION * T * Math.tanh(-(v0[0] * d[0] + v0[1] * d[1] + v0[2] * d[2]) / (0.3 * l));
       c.step(h);
       this.t += h;
       // The cord's force on the ring, from the speed it gave the chain's end (the body's mass there).
@@ -121,6 +152,7 @@ export class BungeeSim {
       const M = c.mass[this.e], cut = c.brokeAt >= 0;
       const f = [0, 1, 2].map((a) => (cut ? 0 : this.cords * ((M * (v[o + a] - v0[a] + (a === 1 ? G * h : 0))) / h + (fric * d[a]) / l)));
       this.force = Math.hypot(f[0], f[1], f[2]);
+      this.peak = Math.max(this.peak, this.force);
       body.step(h, f, this.force / (this.kg * G));
       for (let a = 0; a < 3; a++) { x[o + a] = body.x[3 * NB + a]; v[o + a] = body.v[3 * NB + a]; }
       if (body.wet && this.wet < 0) this.wet = this.t;
