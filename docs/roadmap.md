@@ -172,8 +172,9 @@ scale with the full fiber simulation.
    quasi-static pull speed rule, solver iterations for stiff ropes, recalibration
    (notes.md), cut tests at the QS speed, several pins incl. reverse bending, rate and
    creep (as rope-level terms, no simulation). Imposed twist is still open.
-   **Phase 2c:** shock cord only up to 140 % strain (notes, open item 1); cases to 175 % are being
-   generated since 2026-12-23 (notes, "Shock cord to 175 %"), then the shock cord is trained again, once.
+   **Phase 2c:** shock cord only up to 142 % strain. Cases to 175 % were generated 2026-12-23/24 and a new model
+   trained on them; it rounded off the sheath lock and was not taken over (notes, "Shock cord to 175 %: training").
+   **Frozen 2026-12-25:** phases 1-4 are done; model and solver change only for a visible error.
 3. Phase 2b: validate each extension against published data (targets with sources in
    [literature.md](literature.md)).
 4. Phase 2c: decide the items in "Decisions" and generate the dataset

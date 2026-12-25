@@ -32,5 +32,6 @@ export const LABELS: (Label & { key: Scenario; title: string; lead: string })[] 
 ];
 
 /** The fibre-level reference simulation (its own viewer, tensile.ts): where the learned law comes from. */
-export const FIBRE: Label = { key: 'tensile', name: 'Fibre simulation',
+export const FIBRE: Label & { title: string; lead: string } = { key: 'tensile', name: 'Fibre simulation', title: 'Inside the rope',
+  lead: 'The same ropes, fibre by fibre, pulled apart. The model learned from simulations like this one.',
   icon: '<circle cx="22" cy="9" r="6.500"/><circle cx="15" cy="21" r="6.500"/><circle cx="29" cy="21" r="6.500"/><g class="f"><circle cx="22" cy="6.500" r="1.500"/><circle cx="19.500" cy="10.500" r="1.500"/><circle cx="24.500" cy="10.500" r="1.500"/><circle cx="15" cy="18.500" r="1.500"/><circle cx="12.500" cy="22.500" r="1.500"/><circle cx="17.500" cy="22.500" r="1.500"/><circle cx="29" cy="18.500" r="1.500"/><circle cx="26.500" cy="22.500" r="1.500"/><circle cx="31.500" cy="22.500" r="1.500"/></g>' };

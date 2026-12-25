@@ -2586,7 +2586,7 @@ braid (55/45) and shock cord (75/25) are assumptions.
 Solver: `ml/rope_sim/solver.py`, XPBD Cosserat rods on Warp, red/black Gauss-Seidel per fiber,
 capsule contact with friction, mass scaling for quasi-static tests (omega*dt = 0.5).
 6 cm specimens, 3 mm clamps, ~1-1.2 mm segments.
-Run: `cd ml && uv run python scripts/tensile.py && uv run python scripts/export_web.py`
+Run: `cd ml && uv run python scripts/tensile.py` (the demo's recordings: `scripts/replay.py` since 2026-12-25)
 (`ROPE_ITERS=4` for more solver iterations, `ROPE_SEED=n` for another strength draw).
 
 ![tensile](tensile.png)
@@ -2991,6 +2991,62 @@ First loading of the held-out case 9, N:
   fibres 92-93 / 96-98 / 106-118 N.
 - The control on the old data (`cord_ctrl`) trained but was not saved: fold 9 holds out no old case, and the report fails on it.
 
-**Next, one round:** take the lock out of the targets as a fixed curve of strain fitted to the fibre data (165-175 %), train the
-network on the rest with `N_SCALE`, and add the curve back in the law. If that does not beat v14 at 140-165 %, keep v14
-and only refit `LOCK` to the fibre data.
+**Decided 2026-12-25: no further round.** The bungee's usual jump stays below 142 %, so a better law there would hardly be
+seen. v14 stays and only `LOCK` was refitted (next section).
+
+### The bungee's lock curve, refitted (2026-12-25)
+
+**The two fibre data sets do not disagree, their strains do.** The pulls of `shockcord_converge` gave 145-148 N at 175 %, the
+`axlk` cases 106-118 N. The first strain is clamp travel over gauge, the second the mean over the free length, which stretches
+more than the ends near the clamps: 1.766 when the clamps are at 1.75. At the same clamp travel the `axlk` cases read
+133-136 N. A chain segment's strain is the cord's own, so `LOCK` must be over that; it was over clamp travel.
+
+- **Now:** mean of the seven `axlk` cases to 177 %, then the 8 and 16 iteration pulls with their strain moved by the same
+  1.8 points (assumed constant, not measured above 177 %), then as before straight to 1.11 kN at 213 %.
+
+| own strain | 160 % | 170 % | 173 % | 175 % | 176.6 % | 179.8 % | 183.8 % | 186.8 % |
+|---|---|---|---|---|---|---|---|---|
+| fibres, N | 77 | 86 | 97 | 112 | 135 | 207 | 310 | 395 |
+| demo before | 78 | 89 | 123 | 146 | 182 | 254 | 364 | 443 |
+| demo now | 78 | 86 | 96 | 111 | 135 | 208 | 310 | 395 |
+
+- **The jump:** 75 kg on 40 cords unchanged (151 %, 3.29 g); on 20 cords 185 -> 188 %. Bundles of 10 and more hold at 9.0-9.25 kg per
+  cord and break from 10.0 (two strength seeds each; before from 10.5), so the panel's limits (9 / 10) stay.
+- **A break near the bridge comes early** (203 instead of 215 % for 75 kg on 7 cords, old and new curve alike): where the weakest segment
+  is next to the anchor, the stretch wave running up the cord meets it first.
+- In the laboratory the shock cord is still the plain v14: past the trained strain `makeForce` goes on linearly with at least half the break
+  load per reference strain, so that overloaded segments stiffen until they break. For the cord that is far too stiff (214 N at 170 %,
+  fibres 86 N). Its weights there are limited to 5 kg (91 % when hanging) and the panel warns past the range. `lockedCord` clamps the strain, so the
+  bungee does not see this.
+
+### A pass through all scenes before the freeze (2026-12-25)
+
+Every scene opened, loaded and, where it can be, pulled by hand: no console errors, nothing broke by itself, the coil round the pole
+comes to rest. Three things a viewer would notice, fixed:
+
+- The menu at the top could not be read in front of the bright windows (tow scene).
+- The free rope began behind the panel.
+- **The fibre recordings were of the first test ropes of 2026-12-13**, not of the products: nylon broke at 4.5 kN there and at 8.9 kN in every
+  other scene. `ml/scripts/replay.py` now pulls the products (15 cm, solver settings of the training data) and replaces
+  `export_web.py`; the scene got the same panel as the others.
+  Largest loads of these single pulls, mean of five sections: nylon 7.98 kN (the demo's break load is 8.90), polyester 8.75 (9.00), steel
+  23.09 (23.10). The shock cord stops at 175 % clamp travel with 161 N; the 25 cm pulls of the lock study read 145-148 N there
+  (probably the larger share of the clamps in a 15 cm piece; not checked).
+
+**A rope over a thin bar held more than its panel said** (nylon 8.1 kN against 6.6, steel 20.0 against 17.5, 1 cm bar). Partly this rope's
+luck, partly an error: the size correction of the few segments on the bar ((run / m)^(1/M), "What the chain does" above) grew
+with the wrap up to 180 degrees, and the demo's rope wraps 107-120. It is now in full from 45 degrees (`Chain.bend` and
+`chainGPU.ts`). `tools/bar_test.ts` got `BAR_WRAP`, `BAR_MU`, `BAR_SEED` and `BAR_ONLY`. Break over the bar / MBL, 81 nodes:
+
+| Rope | D/d | wrap | friction | ropes | before | now | table |
+|---|---|---|---|---|---|---|---|
+| Nylon | 1.67 | 110 | 0.25 (the demo) | 10 | 0.87 | 0.79 | 0.73 |
+| Steel | 2 | 118 | 0.25 (the demo) | 10 | 0.86 | 0.82 | 0.76 |
+| Nylon | 1.67 | 110 | 0 | 6 | 0.75 | 0.69 | 0.73 |
+| Steel | 2 | 120 | 0 | 6 | 0.80 | 0.76 | 0.75 |
+| Polyester | 8 | 110 | 0 | 6 | 0.91 | 0.89 | 0.98 |
+
+Without friction the rope slides as it stretches and more of its segments pass over the bar, so a weaker one is found there; the
+correction only knows the segments on the bar at one moment. Nothing changes at 180 degrees or off a bar.
+
+**Frozen.** From here on the model (v14), the chain and the fibre simulation are only touched for an error that shows.

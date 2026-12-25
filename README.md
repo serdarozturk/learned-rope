@@ -16,7 +16,8 @@ fibre.
 - **Rope laboratory**: ten test scenes in a workshop. Weights caught by four ropes, towing with a slack
   rope, cut ropes, ropes over a bar, round a bollard and between posts, a free rope on the floor, and the
   learned law next to a classic one. In most scenes the rope can be grabbed, pulled and thrown.
-- **Fibre simulation**: recorded pulls to breaking, the kind of data the model learned from.
+- **Fibre simulation**, the last entry of the laboratory's menu: recorded pulls of the same four ropes, fibre by
+  fibre, the kind of data the model learned from.
 
 ![Four ropes after catching the same falling weight: nylon holds, polyester and steel broke, the shock cord let it down to the floor](docs/media/drop.jpg)
 
@@ -50,9 +51,13 @@ not work from another device. The demo was developed on an RTX 4060 Ti; other gr
    of ropes with themselves and each other come from the solver, not from training. It runs on the graphics card (WGSL
    compute) or on the CPU; the two are checked against each other. The bungee jump uses the CPU.
 
-Added by hand, not learned: the extra force of nylon in its first fast loading, creep, the strength lost in a sharp bend (a table
-from the fibre simulation), and in the bungee jump the cord's loss on later bounces and its force beyond
-the stretch it was trained on.
+Added by hand, not learned:
+
+- the extra force of nylon in its first fast loading, and creep;
+- the strength lost in a sharp bend (a table from the fibre simulation);
+- in the bungee jump, the cord's loss on later bounces, and its force beyond 142 % stretch: a curve through the
+  fibre simulation up to 187 %, then a straight line to the maker's break load. The jump the page opens with
+  stays below 142 %.
 
 ## How accurate is it
 
@@ -71,9 +76,17 @@ loading applies to nylon only.
 fibre simulation, including set and energy loss, but no published test found so far can tell the two apart.
 No measured drop on thin steel rope and no force record of a real bungee jump was found either.
 
-Known gaps: no knots or splices, ropes do not touch the
-workshop's stands or the canyon walls, and no wear, fatigue, temperature or water. The shock cord is
-trained up to 140 % stretch.
+**Known limits**
+
+- No knots or splices, and no wear, fatigue, temperature or water.
+- Ropes do not touch the workshop's stands or the canyon walls.
+- The shock cord is trained up to 142 % stretch. Its way to the break is an estimate: the fibre simulation breaks
+  at the clamps there, not in the cord.
+- After its first drop nylon gives back less energy than measured (24 % against 35 %).
+- One specimen's strength is random, as in reality: the same drop can break one rope and not the next.
+
+**Status:** finished as a demonstration. The model and the solver are frozen; only visible errors get fixed. Knots and
+nets would be a separate version.
 
 Details, sources and failed attempts: [calibration](docs/calibration.md), [literature](docs/literature.md),
 [working notes](docs/notes.md), [scope and roadmap](docs/roadmap.md).

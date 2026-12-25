@@ -559,7 +559,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       camera.position.set(p[0], p[1], p[2]);
       controls.target.set(t[0], t[1], t[2]);
       controls.update();
-      fitNext = scenario === 'pole' ? POLE_FRAME : scenario === 'bar' ? [[-0.5, BAR.y + 0.15, 0], [0.5, BAR.y + 0.15, 0], [-1.45, 0, 0], [0.6, 0, 0.3]] : null;
+      fitNext = scenario === 'pole' ? POLE_FRAME : scenario === 'free' ? [[-1.05, 0, 0], [1.05, 0, 0]] : scenario === 'bar' ? [[-0.5, BAR.y + 0.15, 0], [0.5, BAR.y + 0.15, 0], [-1.45, 0, 0], [0.6, 0, 0.3]] : null;
     }
     lastScenario = scenario;
 
@@ -880,7 +880,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       rows.push(['pull of the hand', `${kN(F)} kN`]);
       if (F >= 0.98 * chain.handMaxForce) more += '<p class="say">The rope slips through the hand: a person pulls no harder than this.</p>';
     }
-    if (gone) more += `<p class="say bad">The rope broke ${pc((chain.brokeAt + 0.5) / (chain.n - 1))} of its length from the ${scenario === 'hang' ? 'top' : 'tied'} end.</p>`;
+    if (gone) more += `<p class="say bad">The rope broke ${pc((chain.brokeAt + 0.5) / (chain.n - 1))} of its length from the ${scenario === 'hang' ? 'top' : 'tied'} end.${scenario === 'bar' ? ' The expected break is the mean of many ropes; each single one is a little stronger or weaker.' : ''}</p>`;
     if (mat.branch && mat.trainedStrain) {
       // learned law: say when a segment has gone past the strains seen in training
       let emax = 0;

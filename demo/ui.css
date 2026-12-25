@@ -11,6 +11,8 @@ canvas { display: block; }
 button, select, input { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
 
+/* the menu stays readable over a bright picture */
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: 84px; background: linear-gradient(#0b1519d9, #0b151980 45%, #0b151900); pointer-events: none; z-index: 1; }
 #hud { position: fixed; top: 12px; left: 14px; display: flex; align-items: baseline; gap: 12px; text-shadow: 0 1px 6px #000a; z-index: 3; }
 #hud .mark { font-size: 21px; font-weight: 700; letter-spacing: -0.01em; }
 #hud nav { display: flex; gap: 16px; }
@@ -29,6 +31,9 @@ button, select, input { font: inherit; color: inherit; }
 #panel .lead { color: var(--dim); margin: 3px 0 10px; line-height: 1.35; text-wrap: pretty; }
 #panel .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
 #panel .row input[type=range] { flex: 1 0 100% !important; }
+#panel .player { flex-wrap: nowrap; margin: 4px 0 8px; }
+#panel .player button { flex: 0 0 68px; }
+#panel .player input[type=range] { flex: 1 1 0 !important; }
 #panel .fold { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; padding: 0; border: 0; background: none; color: var(--dim); font-size: 18px; line-height: 1; cursor: pointer; }
 #panel .fold:hover { color: var(--hot); }
 #panel.shut { width: auto; padding-right: 48px; }
