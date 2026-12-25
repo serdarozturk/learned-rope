@@ -21,6 +21,7 @@ const LOADS: Record<string, [number, number, number]> = { nylon: [60, 250, 150],
 const NAMES: [string, string][] = [['nylon', 'Nylon'], ['polyester', 'Polyester'], ['steel', 'Steel']];
 const HOLD = 0.8;                 // s on the screen before the weights are let go
 const drawnRadius = (mat: RopeMaterial) => Math.max(mat.diameter, 0.009);   // seen from farther away than in the other scenes
+const SLOW = Math.round(1 / WALL_DT / 60);   // times slower than it is
 const PICTURE = 1000 / 60;        // ms
 const AHEAD = 4;                  // steps under way at once, at most
 
@@ -66,7 +67,7 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
     <details><summary>View</summary><div class="sw-list">
       <label title="colour the ropes by tension over local strength"><input id="wc" type="checkbox"> Show tension in colour</label>
       <div class="legend" id="wl" style="display:none"><span>no load</span><span class="bar"></span><span>break</span></div></div></details>
-    <details><summary>How is it computed?</summary><p>All ropes are the same product and get the same weight, let go half a metre above the point where the 1 m rope comes taut; shown ${1 / WALL_DT / 60}× slower than it is.
+    <details><summary>How is it computed?</summary><p>All ropes are the same product and get the same weight, let go half a metre above the point where the 1 m rope comes taut; shown ${SLOW}× slower than it is, because the catch is over in a fraction of a second.
       Each piece of a rope has its own random strength, as in real rope, and the rope breaks where the load first passes it. A rope that held is weaker in the next drop: it has lost some of its give, so the weight is stopped more abruptly.
       The physics is the same on both computers. The graphics card takes all ropes at once; the processor shares them among ${threads()} threads. The times are for the ropes alone, the mean over the drop, for the ${1000 * WALL_DT < 10 ? num(1000 * WALL_DT) : ''} ms of rope time in one picture. To show 60 pictures per second they have to stay under ${num(PICTURE)} ms; otherwise the ropes move slower than they should, but break the same.</p></details>`;
   const $ = <T extends HTMLElement>(id: string) => ui.querySelector<T>('#' + id)!;
@@ -174,7 +175,7 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
   function show() {
     $('wkv').textContent = `${kgIn.value} kg`;
     const n = broke.length, now = drops[drops.length - 1];
-    put('wb', `<div class="big"><b>${n}</b><span>of ${count} broke</span><span class="r">${hold > 0 ? `drop ${drop}…` : `drop ${drop}: ${now}`}</span></div>`);
+    put('wb', `<div class="big"><b>${n}</b><span>of ${count} broke</span><span class="r">${hold > 0 ? `drop ${drop}…` : `drop ${drop}: ${now}`}</span></div><div class="dim">${SLOW}× slow motion</div>`);
     put('wh', `<div class="dim" style="margin-top:8px">Load at the break, kN</div>${dots()}`);
     // both computers on one scale, with the time of a picture marked
     const top = Math.max(2 * PICTURE, ...Object.values(took).map((v) => 1.05 * v)), who: Where[] = ctx ? ['GPU', 'CPU'] : ['CPU'];
