@@ -22,6 +22,10 @@ const only = process.argv[2] ?? 'learned';
 const DDS = (process.argv[3] ?? '4,8').split(',').map(Number);
 const SEEDS = Number(process.argv[4] ?? 1);
 const N = Number(process.argv[5] ?? 161), dt = 1 / 60, RAMP = 12;   // s to 1.3 x MBL
+const WRAP = Number(process.env.BAR_WRAP ?? 180) * Math.PI / 180;   // wrap angle, degrees
+const SEED0 = Number(process.env.BAR_SEED ?? 1);
+const MU = Number(process.env.BAR_MU ?? 0);
+const STRAIGHT = !process.env.BAR_ONLY;                              // BAR_ONLY=1: without the straight pulls
 
 function polyline(P: number[][]) {
   return (t: number) => {
@@ -79,25 +83,26 @@ for (const mat of learned.filter((m) => m.key.includes(only))) {
   for (const Dd of DDS) {
     const effs: number[] = [], toMbl: number[] = [];
     let line = '';
-    for (let seed = 1; seed <= SEEDS; seed++) {
-      const bar = { x: 0, y: 2.6, r: Dd * rr, z0: -0.6, z1: 0.6, mu: 0 };
-      // left leg up from (-R, 1.6), half a turn over the bar, right leg down 1 m
-      const R = bar.r + rr + 0.001, P: number[][] = [[-R, bar.y - 1], [-R, bar.y]];
-      for (let a = 1; a <= 48; a++) { const th = Math.PI - Math.PI * a / 48; P.push([R * Math.cos(th), bar.y + R * Math.sin(th)]); }
+    for (let seed = SEED0; seed < SEED0 + SEEDS; seed++) {
+      const bar = { x: 0, y: 2.6, r: Dd * rr, z0: -0.6, z1: 0.6, mu: MU };
+      // 1 m of leg up to the bar, half a turn over it (or WRAP), right leg down 1 m
+      const R = bar.r + rr + 0.001, s = Math.sin(WRAP), q = Math.cos(WRAP);
+      const P: number[][] = [[R * q - s, bar.y + R * s + q], [R * q, bar.y + R * s]];
+      for (let a = 1; a <= 48; a++) { const th = WRAP * (1 - a / 48); P.push([R * Math.cos(th), bar.y + R * Math.sin(th)]); }
       P.push([R, bar.y - 1]);
-      const len = 2 + Math.PI * R, f = polyline(P);
+      const len = 2 + WRAP * R, f = polyline(P);
       const bc = new Chain(mat, Array.from({ length: N }, (_, i) => f(i * len / (N - 1))), seed);
       bc.addBar(bar); bc.pin(0);
       const [Tb, kb, bf, bfk] = pull(bc, N - 1, mat);
       const hc = new Chain(mat, Array.from({ length: N }, (_, i) => [0, 3.2 - i * len / (N - 1), 0]), seed);
       hc.pin(0);
-      const [Th, kh] = pull(hc, N - 1, mat);
+      const [Th, kh] = STRAIGHT ? pull(hc, N - 1, mat) : [NaN, -1];
       effs.push(Tb / Th); toMbl.push(Tb / mat.mbl);
       line += `\n   seed ${seed}: bar ${(Tb / 1e3).toFixed(2)} kN at seg ${kb} (${bfk < 1 ? `on the bar, factor ${bfk.toFixed(2)}` : 'off the bar'}; ` +
         `smallest factor on the bar ${bf.toFixed(2)}), straight ${(Th / 1e3).toFixed(2)} kN at seg ${kh}`;
     }
     const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / a.length;
-    const tab = mat.bendEff ? bendEfficiency(mat.bendEff, Dd, Math.PI).toFixed(2) : '-';
+    const tab = mat.bendEff ? bendEfficiency(mat.bendEff, Dd, WRAP).toFixed(2) : '-';
     // the straight rope's expected break is the MBL (Chain draws its strengths so), so bar / MBL
     // is the efficiency without the scatter of one straight pull
     console.log(`${mat.key} D/d ${Dd} (bar ${(2000 * Dd * rr).toFixed(0)} mm, segment ${(1000 * 2 / (N - 1)).toFixed(1)} mm): ` +

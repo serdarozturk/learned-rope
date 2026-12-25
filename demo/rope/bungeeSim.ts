@@ -23,13 +23,16 @@ import { NB, Ragdoll } from '../bungee/ragdoll';
  *  it shortens; a full cycle loses 1 - (1 - a) / (1 + a) = 17 %. */
 export const CORD_FRICTION = 0.093;
 
-// Past the trained range: load carried by the locking sheath on top of the rubber (N per cord), from
-// the fibre-level pulls of the 8 mm cord (4 to 32 iterations agree within ~3 % up to 175 %, the
-// sections' mean of 8 and 16 iterations above that), then straight on to the maker's break load
-// (Robline 8 mm: 1.11 kN). The fibre model does not give the break: its pulls broke at the clamp.
+// Past the trained range: load carried by the locking sheath on top of the rubber (N per cord), over
+// the cord's own strain (the free length between the clamps stretches ~1.5 % more than the clamps move).
+// To 177 %: mean of seven fibre-level pulls of the 8 mm cord. To 187 %: the pulls with 8 and 16
+// iterations. Then straight on to the maker's break load (Robline 8 mm: 1.11 kN): the fibre model does
+// not give the break, its pulls broke at the clamp. (docs/notes.md, "The bungee's lock curve")
 const RUBBER_SLOPE = 45;               // N per unit strain: 140 % -> 160 % of the pulls
 const BREAK_LOAD = 1110;
-const LOCK: [number, number][] = [[1.6, 0], [1.7, 7], [1.75, 62], [1.8, 172], [1.85, 308], [2.13, 1013]];
+const LOCK: [number, number][] = [
+  [1.65, 0], [1.7, 4], [1.73, 13], [1.75, 27], [1.766, 50], [1.798, 121], [1.838, 222], [1.868, 305], [2.13, 1009],
+];
 export function lockLoad(e: number) {
   if (e <= LOCK[0][0]) return 0;
   let i = 1;

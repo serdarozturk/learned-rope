@@ -1131,7 +1131,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       for (var i = k0; i <= k1 + 1u; i++) { wrap += sAng[i]; }
       for (var i = k0; i <= k1; i++) { wrap += sArc[i]; }
       let e = bendEff(2.0 * C(${C.bars}u + 8u * u32(j) + 2u) / C(${C.diam}u), wrap);
-      let size = pow(f32(k1 - k0 + 1u) / f32(mp1), min(1.0, wrap / 3.14159265) / C(${C.weibullM}u));
+      let size = pow(f32(k1 - k0 + 1u) / f32(mp1), min(1.0, 4.0 * wrap / 3.14159265) / C(${C.weibullM}u));
       bf = e * size;
     }
   }

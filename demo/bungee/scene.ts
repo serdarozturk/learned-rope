@@ -317,7 +317,8 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
         ['cord length', `${num(taut ? L : BUNGEE.length, 1)} m <span class="dim">${BUNGEE.length} m at rest</span>`],
         ...(resting ? [] : [['largest pull', `${num(peakF / 1e3, 2)} kN <span class="dim">${num(peakF / (kg * G))} g</span>`] as [string, string]]),
         ['head above the water', `${num(jumper.head.y, 1)} m` + (Number.isFinite(low) && !resting ? ` <span class="dim">least ${num(low, 1)}</span>` : '')]]) +
-      (mat.trainedStrain && emax > mat.trainedStrain + 0.03 ? '<p class="say warn">The stretch has passed the range the model was trained on (142%): from there to the break the curve was added by hand.</p>' : '');
+      (emax > 1.87 ? '<p class="say warn">Past 187% stretch the load is an estimate: a straight line to the maker\'s break load.</p>'
+        : mat.trainedStrain && emax > mat.trainedStrain + 0.03 ? '<p class="say">Past 142% stretch the load comes straight from the fibre simulation, not from the learned model.</p>' : '');
     plot.clearRect(0, 0, plot.canvas.width, plot.canvas.height);
     strip(32, 108, 1, 0, 53, '#8fd0e8', 'height (0–40 s)', `${num(jumper.head.y, 0)} m`);
     strip(180, 108, 2, 0, peakF > 4.5 * kg * G ? 14 : 4.5, '#f5d328', 'cord load / weight', `${num(force / (kg * G), 1)} g`, 1);
@@ -351,7 +352,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
 
   $('bn').innerHTML = `The bundle: 8 mm shock cords side by side, ${BUNGEE.length} m long. Parallel cords share the load evenly; one is computed with its share of the weight ` +
     'and the learned model, and the force is multiplied by their number. The loss on later bounces comes from the fibre simulation, air drag is an estimate. ' +
-    'Stretch beyond 142% and the break are not learned: they follow the curve of the fibre simulation, then the maker\'s break load (1.11 kN). ' +
+    'Stretch beyond 142% is not learned: to 187% the load follows the fibre simulation, then a straight line to the maker\'s break load (1.11 kN). ' +
     'The body is 14 jointed parts; how strong the muscles are and what they try to do is an estimate. "Hang still" runs the jump unseen and brakes the bounces, which would take about a minute to die out. This is a demonstration, not a safety calculation.';
   describe();
   restart();

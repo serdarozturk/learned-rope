@@ -1149,9 +1149,10 @@ export class Chain {
       // (weakest link), which would let a rope over a bar hold ~25 % more than the reference
       // says. Scaled back so the run's expected break is efficiency x MBL. (A bar with
       // efficiency ~1 then competes with the rest of the rope and lowers the break ~4 %.)
-      // With the wrap: a rope that only touches a bar is not weakened.
+      // In full from 45 degrees of wrap (180 let a rope at 107 degrees hold 12 % more than the
+      // reference), and nothing for a rope that only touches a bar.
       const e = bendEfficiency(tab, 2 * this.bars[j].r / this.mat.diameter, wrap);
-      const size = Math.pow((k1 - k0 + 1) / m, Math.min(1, wrap / Math.PI) / this.mat.weibullM);
+      const size = Math.pow((k1 - k0 + 1) / m, Math.min(1, 4 * wrap / Math.PI) / this.mat.weibullM);
       for (let k = k0; k <= k1; k++) bf[k] = e * size;
       k0 = k1 + 1;
     }
