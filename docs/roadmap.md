@@ -23,15 +23,15 @@ solver if the local behaviour is right, and they are used for **validation**.
 | Tensile test to failure | local | yes | done (phase 1) |
 | Rope bent over a bar / edge / sheave at different radii and wrap angles (strength loss with D/d, contact pressure) | local | **yes**: cylinder radius x wrap angle x tension | single pin, 180 deg: done (phase 2a, fitted bend term) |
 | Rope over several bars: same-direction bends (U, L shapes) and reverse bending (S shape); bars closer than ~a lay length interact | local, but spans several contacts when the bars are close | **yes**: pin count, spacing (in lay lengths), bend direction | reference sim done (phase 2a, notes "Several bars"); U against S depends on rope type and spacing; no measured data to validate it (Feyrer, "Wire Ropes" still wanted) |
-| A few fibers/wires cut (residual strength, where it breaks next) | local, damage state | **yes**: pre-cut fibers at varied fractions and positions | sim supports it, no data yet |
-| Twist / torque (unlaying of twisted ropes under load) | local | yes | todo |
+| A few fibers/wires cut (residual strength, where it breaks next) | local, damage state | **yes**: pre-cut fibers at varied fractions and positions | done: in the data and the model; the demo's cut-rope scene |
+| Twist / torque (unlaying of twisted ropes under load) | local | no: twist is recorded, not imposed | open; the real-time chain carries no twist |
 | Cyclic loading, hysteresis (energy loss; bungee oscillation decay) | local, history | **yes** | done: unloading and hysteresis of all four ropes in the data and the model |
-| Fast / shock loading (snatch when towing, bungee catch) | local, rate | **yes** | rate and creep are closed-form rope-level terms (`time_effects.py`, decided 2026-12-16), inertia comes from the real-time solver; no fiber-level dynamic mode. Check: drop test in phase 4 |
+| Fast / shock loading (snatch when towing, bungee catch) | local, rate | **yes** | rate and creep are closed-form rope-level terms (`time_effects.py`, decided 2026-12-16), inertia comes from the real-time solver; no fiber-level dynamic mode. Checked against measured drops (notes, literature) |
 | Rope wrapped around a pole holds or slips (capstan friction) | global solver + local friction | partly: effective rope-on-surface friction | done: bars and poles with friction (`capstan_test`, `pole_scene`) |
-| Throwing a rope at a pole: wraps or falls back, depending on weight and speed | global | no | phase 4 demo |
-| Bungee jump with different body masses | global + hysteresis + rate | no (validation) | phase 4 demo |
-| Vehicle towing another vehicle; does the rope survive | global + rate + damage | no (validation) | phase 4 demo |
-| Dragging, hanging weights, interactive grab | global | no | phase 4 demo |
+| Throwing a rope at a pole: wraps or falls back, depending on weight and speed | global | no | done: the pole scene, by hand |
+| Bungee jump with different body masses | global + hysteresis + rate | no | done: the bungee scene; no measured jump was found to check it |
+| Vehicle towing a load on a slack rope; does the rope survive | global + rate + damage | no | done: the towing scene; no measured snatch to check it |
+| Dragging, hanging weights, interactive grab | global | no | done |
 | Wind / water drag | global external force | no | optional |
 
 **External forces vs material effects.** Forces acting on the rope from outside (gravity,
@@ -41,7 +41,7 @@ itself (loading rate, wetness, temperature) belong to the training data as input
 Wind drag: per segment, from the velocity relative to the air and the rope diameter
 (cylinder drag). Wind-induced cable vibration ("singing") is out of scope.
 
-Out of scope for now (can be added later): fatigue over many cycles, abrasion and wear,
+Out of scope (could be added later): fatigue over many cycles, abrasion and wear,
 UV/ageing, temperature, wet strength loss, long-term creep, knots (40-60 % strength loss;
 a local scenario that could be added as training data), splices and terminations.
 **Not a safety tool**: results must not be used to decide whether a real rope, bungee or

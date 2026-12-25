@@ -1,4 +1,4 @@
-// A single rope as a chain of point masses (classic physics preview).
+// A single rope as a chain of point masses: the solver on the CPU.
 //
 // Each substep: predict with gravity, then solve all segment constraints of the chain at once
 // (XPBD with compliance = 1 / secant stiffness of the material law, assembled into a
@@ -7,7 +7,7 @@
 // plain Gauss-Seidel XPBD cannot do at these mass ratios. Ropes only pull: slack segments are
 // inactive. Segments break when their tension exceeds a Weibull-distributed strength.
 //
-// Later the material law is replaced by the learned model and the solver moves to WebGPU.
+// The material is a classic law (materials.ts) or the learned one (learned.ts); src/gpu/chainGPU.ts is the same solver in WGSL.
 import { RopeMaterial, bendEfficiency, bendMoment, gamma, mulberry32 } from './materials';
 import { creepStep, relaxForce } from '../../src/material/timeEffects';
 

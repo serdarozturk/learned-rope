@@ -82,6 +82,7 @@ No measured drop on thin steel rope and no force record of a real bungee jump wa
 **Known limits**
 
 - No knots or splices, and no wear, fatigue, temperature or water.
+- The real-time rope does not carry twist: it cannot kink or unlay, although the networks have an input for it.
 - Ropes do not touch the workshop's stands or the canyon walls.
 - The shock cord is trained up to 142 % stretch. Its way to the break is an estimate: the fibre simulation breaks
   at the clamps there, not in the cord.
@@ -111,7 +112,7 @@ them (about four minutes).
 
 ## Train it again
 
-Needs an NVIDIA card and [uv](https://docs.astral.sh/uv/). The training data is not in the repository; it
+Needs an NVIDIA card, [uv](https://docs.astral.sh/uv/) and, for the last step, Node.js 22.18 or newer. The training data is not in the repository; it
 has to be generated first, which takes hours for nylon and steel and days for all four ropes.
 
 ```bash

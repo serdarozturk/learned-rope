@@ -15,19 +15,30 @@ const renderer = new THREE.WebGPURenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(devicePixelRatio);
 document.body.appendChild(renderer.domElement);
-await renderer.init();
+/** Says over the picture, for good, what keeps the demo from working as meant. */
+const notice = (text: string) => {
+  const p = document.createElement('p');
+  p.id = 'lost'; p.setAttribute('role', 'alert'); p.textContent = text;
+  document.body.append(p);
+  return p;
+};
+const NEEDS = 'The demo is made for WebGPU: use a current Chrome or Edge, or Safari 26.';
+await renderer.init().catch((e) => { veil.lift(); notice(`This browser cannot draw the scene. ${NEEDS}`); throw e; });
 
 const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2 (fallback)';
 // the fibre viewer or the scenes; going from one to the other reloads the page, so each starts clean
 const nav = navigation(hud);
-if (backend !== 'WebGPU') hud.querySelector('.be')!.textContent = backend;
+if (backend !== 'WebGPU') {
+  hud.querySelector('.be')!.textContent = backend;
+  const p = notice(`This browser has no WebGPU, so the demo may be slow or look wrong. ${NEEDS} `), ok = document.createElement('button');
+  ok.textContent = 'Go on anyway'; ok.onclick = () => p.remove();
+  p.append(ok);
+}
 // a driver reset takes the picture away for good; say so instead of leaving an empty page
 const lost = renderer.onDeviceLost.bind(renderer);
 renderer.onDeviceLost = (info) => {
   lost(info);
-  const p = document.createElement('p');
-  p.id = 'lost'; p.setAttribute('role', 'alert'); p.textContent = 'The connection to the graphics card was lost. Reload the page to go on.';
-  document.body.append(p);
+  notice('The connection to the graphics card was lost. Reload the page to go on.');
 };
 const fibres = hashKey() === FIBRE.key;
 const leaves = () => (hashKey() === FIBRE.key) !== fibres;

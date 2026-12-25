@@ -1,5 +1,8 @@
 # Notes
 
+A working log in the order things were done: later sections correct earlier ones, and numbers in an early section may be out of date.
+The current state is in the [README](../README.md) and under "Open items".
+
 Scope, scenario list and the model design decisions: [roadmap.md](roadmap.md).
 
 ## Phase 2a: bending over a pin, cut fibers (2026-12-13)
@@ -119,8 +122,8 @@ NOT verified (draft text not accessible); a pass/fail check at most.
 
 ### Cut-fiber diagnosis: the clamps, not the strength statistics (after the commit above)
 
-6 mm nylon, 0.6 m, one whole strand of 3 cut at mid length (`cut_diag.py` in the session
-scratchpad; peak force, first breaks):
+6 mm nylon, 0.6 m, one whole strand of 3 cut at mid length (a one-off
+script; peak force, first breaks):
 
 | Strength model | Intact | One strand cut | Where it breaks |
 | --- | --- | --- | --- |
@@ -625,7 +628,7 @@ nylon bends unchanged.
 
 ### Rate and creep as rope-level terms (2026-12-16)
 
-Decided with the user for the rate, same reasoning for creep: no fiber-level simulation, a
+Decided for the rate, same reasoning for creep: no fiber-level simulation, a
 closed-form factor per rope family on top of the learned law (`ml/rope_sim/time_effects.py`).
 The effects are small, the fiber simulator could only return the coefficient put into it, and
 the mass-scaled solver cannot do real dynamics anyway. Shock loads come mostly from the masses,
@@ -1718,7 +1721,7 @@ lengths (`FOLD_GAP_SEG`, ~143 deg), CPU and GPU.
 
 ### Drop scene (2026-12-19)
 
-"Düşme (dört ip)": the four learned ropes, 1 m each, the weight (81 kg by default) held for
+"Drop": the four learned ropes, 1 m each, the weight (81 kg by default) held for
 0.8 s at 0.25 / 0.5 / 1 m above the point where its rope comes taut, the rope hanging below it in
 a loop (`demo/rope/dropShape.ts`), then let go. The table gives the peak anchor force, peak /
 weight and whether the rope held.
@@ -1751,10 +1754,10 @@ weight and whether the rope held.
 
 ### Classic and learned side by side (2026-12-21)
 
-Scene "Klasik / öğrenilmiş (düşme)": the picked rope twice in the drop set-up, the classic
+Scene "Classic / learned": the picked rope twice in the drop set-up, the classic
 rope-level law (`demo/rope/materials.ts`: a curve fitted to the same product, set a fixed
 fraction of the peak strain, no bending stiffness or rate) on the left, the learned one on the
-right. "Tekrar bırak" lifts the weights back to the start shape and drops them again with the
+right. "Drop again" lifts the weights back to the start shape and drops them again with the
 history kept (`Chain.place`, `ChainGPU.place`; the GPU rope's peak restarts and a readback in
 flight is dropped); it works in the four-rope drop scene too. The table gives the peak of this
 drop, the earlier peaks and the rebound of the weight. `tools/redrop.ts` gives the same on the
@@ -1896,7 +1899,7 @@ on each end, so its block (and its contacts and lift) came from either end at ra
 2.1:1 held on the GPU (0 mm) and slid on the CPU (869 mm), leg ratios 0.52 against 1.93. The CPU
 now tells the GPU which node (Chain.boxNode, rope word 7); capstan and pole lines agree again.
 
-**The pole scene** ("Direğe dolama"): a 3 m rope tied to a stake on the ground, a 10 cm pole
+**The pole scene** ("Round a pole"): a 3 m rope tied to a stake on the ground, a 10 cm pole
 (mu 0.25); the hand moves on a level plane 0.5 m up and carries the free end round the pole or
 swings it. The panel shows the turn on the pole, the tensions on the stake side and the hand side
 and e^(mu phi). Scripted run (tools/pole_scene.ts; the demo with ?debug drives the hand in
@@ -1992,8 +1995,8 @@ is blocked by the shock cord gap (open item 1) had never been measured and was w
 - **CPU chain, not GPU:** the camera travels with the jumper at up to 18 m/s, and the GPU chain's
   positions arrive one or two frames late, unevenly. The chain itself was not changed.
 
-**Second version, same day** (`demo/rope/bungeeSim.ts`). The user saw the figure lag in the following
-camera as the cord tightened, and asked whether the bounces are those of a real jump. They were not:
+**Second version, same day** (`demo/rope/bungeeSim.ts`). The figure lagged in the following
+camera as the cord tightened, and the bounces were not those of a real jump:
 
 - **Drag.** The chain's general velocity drag (0.3 /s, a stand-in for rope damping) acted on the
   jumper: 0.5 g at 17 m/s, three to four times real air drag. It is 0 here; the body has quadratic
@@ -2024,9 +2027,9 @@ camera as the cord tightened, and asked whether the bounces are those of a real 
   the bundle, where the cords' scatter averages out. With a single cord's random strength the same
   bundle broke under anything from 60 to 110 kg, depending on the seed.
 
-**Third version, same day: a jointed body** (`demo/bungee/ragdoll.ts`). The user: the arms and trunk
-look like a statue's, the body flaps to and fro like a fish, and 180 kg on 20 cords does not break
-although the panel says "about 10 kg". All three were right:
+**Third version, same day: a jointed body** (`demo/bungee/ragdoll.ts`). Three faults: the arms and trunk
+looked like a statue's, the body flapped to and fro like a fish, and 180 kg on 20 cords did not break
+although the panel said "about 10 kg":
 
 - The figure was one rigid bar turned about the ankles by the cord force, with a hand-made pose on
   top. It swung +-15 to 25 degrees about the cord at ~1 Hz and still did after 20 s: a bar on a
@@ -2188,7 +2191,7 @@ steps, ~2.5 min on the 4060 Ti.
 64 wide gave 0.8 / 1.2 / 2.9 / 4.6 %: no gain for 3.6x the size (55 kB vs 197 kB).
 Monotone in strain on the whole test grid (no decreasing step).
 
-**In the browser** (`demo/rope/learned.ts`; "öğrenilmiş (deneme)" entries in the rope menu,
+**In the browser** (`demo/rope/learned.ts`; "learned (trial)" entries in the rope menu,
 next to the classic laws). 80-segment rope, 2 m, weight ramped on over 2 s, averages over the
 last second:
 - Tension = weight within 1 % for all four ropes; no early breaks.
@@ -3168,7 +3171,7 @@ colours and "Start over" with four ropes still cost one gap of 50-120 ms.
 
 ### The faster computer (2026-12-25)
 
-The break wall on a MacBook Air M2, in real time (four steps a picture; ms per picture, read off the panel by the user; the limit is 16.7):
+The break wall on a MacBook Air M2, in real time (four steps a picture; ms per picture, read off the panel; the limit is 16.7):
 
 | Ropes | M2 GPU | M2 CPU | RTX 4060 Ti | desktop CPU, 10 threads |
 |---|---|---|---|---|
