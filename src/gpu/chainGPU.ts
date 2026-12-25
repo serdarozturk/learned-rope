@@ -41,6 +41,7 @@ const C = {
   setTab: 32, setExp: 100, bars: 164, bendTab: 232,
   bmOn: 239, bmKdMax: 240, bmEI0: 241, bmSweeps: 242, bmTab: 243, breakJ: 256, selfGap: 257, selfSkip: 258,
   nParts: 259, first: 260, partN: 261, starts: 262,   // starts: first node of each part (4)
+  cap: 266,      // item capacity per part
 } as const;
 const N_CONST = 288;   // floats of constants per part (72 vec4)
 export const MAX_PARTS = 4;
@@ -78,7 +79,6 @@ fn partOf(i: u32) -> u32 {
 
 const WGSL_STEP = WGSL_COMMON + /* wgsl */ `
 const WG = 256u;
-const CAP = CAPu;   // item capacity
 const NF = ${NF}u;
 const NU = ${NU}u;
 const NIN = ${NIN}u;
@@ -92,7 +92,7 @@ struct Rope {
   ob: array<vec4f, ${MAX_OB}>,                 // (Chain.obstacles): centre, half the side
   hold: f32, pad5: u32, pad6: u32, pad7: u32,  // s until the rope may break again (Chain.breakHold)
 }
-struct Items { count: array<atomic<u32>, ${MAX_PARTS}>, valid: array<atomic<u32>, ${MAX_PARTS}>, info: array<vec4u> }   // CAP items per part
+struct Items { count: array<atomic<u32>, ${MAX_PARTS}>, valid: array<atomic<u32>, ${MAX_PARTS}>, info: array<vec4u> }   // C.cap items per part
 
 @group(0) @binding(0) var<storage, read_write> nodes: array<Node>;
 @group(0) @binding(1) var<storage, read_write> segs: array<Seg>;
@@ -317,7 +317,7 @@ fn anchor(gk: u32) {
 }
 
 fn writeItem(at: u32, e: f32, em: f32, er: f32, dir: f32, gk: u32, slot: u32, extra: f32) {
-  let idx = pt * CAP + at;
+  let idx = pt * u32(C(${C.cap}u)) + at;
   let o = idx * NIN; let rf = C(${C.ref}u);
   for (var i = 0u; i < NIN; i++) { netIn[o + i] = 0.0; }
   let emc = min(em, C(${C.eTop}u));
@@ -1198,7 +1198,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       // (a request that does not fit in the item buffer keeps the old key and comes again)
       if (fk != sg.firstKey) {
         let base = atomicAdd(&items.count[pt], NF + 1u);
-        if (base + NF + 1u <= CAP) {
+        if (base + NF + 1u <= u32(C(${C.cap}u))) {
           atomicMax(&items.valid[pt], base + NF + 1u);
           sg.firstKey = fk;
           let eTop = C(${C.eTop}u);
@@ -1212,7 +1212,7 @@ fn stepMain(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) t
       let stale = sg.dir != sg.uDir || !(abs(emN - sg.uEm) <= band * 0.5) || !(abs(sg.epsRev - sg.uEr) * qk <= 0.5);
       if (stale && (sg.dir < 0.0 || eps < emN - 0.5 * band)) {
         let base = atomicAdd(&items.count[pt], NU + 1u);
-        if (base + NU + 1u <= CAP) {
+        if (base + NU + 1u <= u32(C(${C.cap}u))) {
           atomicMax(&items.valid[pt], base + NU + 1u);
           sg.uEm = emN; sg.uEr = sg.epsRev; sg.uDir = sg.dir;
           let emq = round(emN / band) * band; let erq = round(sg.epsRev * qk) / qk;
@@ -1257,7 +1257,8 @@ struct Items { count: array<atomic<u32>, ${MAX_PARTS}>, valid: array<atomic<u32>
 @compute @workgroup_size(1)
 fn main() {
   // per part 8 words: network dispatch (3), items, -, -, end of its items in the buffers, running
-  // total (profiling); last the gather dispatch, for the part with the most items
+  // total (profiling); then the gather dispatch, for the part with the most items; last, from the CPU,
+  // the item capacity per part
   var most = 0u;
   for (var q = 0u; q < ${MAX_PARTS}u; q++) {
     // requests are contiguous from 0 up to the first that did not fit: valid = end of the last fitting
@@ -1267,7 +1268,7 @@ fn main() {
     let o = 8u * q;
     args[o] = (n + BATCHu - 1u) / BATCHu; args[o + 1u] = 1u; args[o + 2u] = 1u;
     args[o + 3u] = n;
-    args[o + 6u] = q * CAPu + n;
+    args[o + 6u] = q * args[${8 * MAX_PARTS + 3}] + n;
     args[o + 7u] += n;
     most = max(most, n);
   }
@@ -1285,7 +1286,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   for (var q = 0u; q < u32(CP(0u, ${C.nParts}u)); q++) {
     if (id.x >= args[8u * q + 3u]) { continue; }
     pt = q;
-    let i = q * CAPu + id.x;
+    let i = q * args[${8 * MAX_PARTS + 3}] + id.x;
     let inf = info[2u + i];
     segs[inf.x].tab[inf.y] = max(0.0, netOut[i * ${NET_OUT}u + 1u] * C(${C.mbl}u) + C(${C.kMin}u) * bitcast<f32>(inf.z));
   }
@@ -1302,6 +1303,38 @@ export interface ChainGPUOptions {
   timing?: boolean;            // time the steps on the graphics card, where the device has timestamp-query
 }
 
+interface Pipes { step: GPUComputePipeline; args: GPUComputePipeline; gather: GPUComputePipeline }
+// the programs are the same for all chains: compiled once per device (one network, so one batch size). It
+// takes a second or two, in which the page and its pictures stand still unless prepareChainGPU did it before
+const compiled = new WeakMap<GPUDevice, Pipes>();
+
+function programs(device: GPUDevice, batch: number): [keyof Pipes, GPUComputePipelineDescriptor][] {
+  const mod = (code: string) => {
+    const m = device.createShaderModule({ code });
+    // a shader error otherwise only shows as zeros from an invalid pipeline
+    void m.getCompilationInfo().then((ci) => {
+      for (const msg of ci.messages) {
+        if (msg.type !== 'error') continue;
+        const line = `chainGPU WGSL ${msg.lineNum}:${msg.linePos}: ${msg.message} | ${code.split('\n')[msg.lineNum - 1]?.trim()}`;
+        console.error(line);
+        ((globalThis as unknown as { chainGpuErrors?: string[] }).chainGpuErrors ??= []).push(line);
+      }
+    });
+    return m;
+  };
+  return [
+    ['step', { layout: 'auto', compute: { module: mod(WGSL_STEP), entryPoint: 'stepMain' } }],
+    ['args', { layout: 'auto', compute: { module: mod(WGSL_ARGS.replace(/BATCHu/g, `${batch}u`)), entryPoint: 'main' } }],
+    ['gather', { layout: 'auto', compute: { module: mod(WGSL_GATHER), entryPoint: 'main' } }],
+  ];
+}
+
+/** Compiles the programs in the background; without it the first chain does, and everything waits. */
+export async function prepareChainGPU(device: GPUDevice, net: RopeNetGPU) {
+  const made = await Promise.all(programs(device, net.batch).map(async ([k, d]) => [k, await device.createComputePipelineAsync(d)] as const));
+  if (!compiled.has(device)) compiled.set(device, Object.fromEntries(made) as unknown as Pipes);
+}
+
 /** Many copies of one CPU chain (same material, nodes, pins, weights), stepped on the GPU; or of up
  *  to MAX_PARTS different chains that touch each other (parts, 256 nodes together). */
 export class ChainGPU {
@@ -1311,7 +1344,7 @@ export class ChainGPU {
   private first: number[]; private count: number[];   // each part's first node, nodes
   private net: RopeNetGPU;
   private bufs: Record<'nodes' | 'segs' | 'ropes' | 'items' | 'netIn' | 'netOut' | 'args' | 'cst', GPUBuffer>;
-  private pipes: { step: GPUComputePipeline; args: GPUComputePipeline; gather: GPUComputePipeline };
+  private pipes: Pipes;
   private binds: { step: GPUBindGroup; args: GPUBindGroup; gather: GPUBindGroup; net: GPUBindGroup[] };
   private ropeCtrl: ArrayBuffer;
   private frame = 0;
@@ -1347,6 +1380,7 @@ export class ChainGPU {
     // (12 MB of inputs); more requests wait for the next substep
     const maxItems = Math.min(R, 16) * m * (NF + 1 + NU + 1);
     this.cap = Math.min(maxItems, 1 << 17);
+    for (let q = 0; q < MAX_PARTS; q++) consts[q * N_CONST + C.cap] = this.cap;
     this.bufs = {
       nodes: mk(nodeData.byteLength), segs: mk(segData.byteLength), ropes: mk(R * P * ROPE_WORDS * 4),
       items: mk(32 + P * this.cap * 16), netIn: mk(P * this.cap * NIN * 4), netOut: mk(P * this.cap * NET_OUT * 4),
@@ -1355,29 +1389,18 @@ export class ChainGPU {
     device.queue.writeBuffer(this.bufs.nodes, 0, nodeData);
     device.queue.writeBuffer(this.bufs.segs, 0, segData);
     device.queue.writeBuffer(this.bufs.cst, 0, consts);
+    device.queue.writeBuffer(this.bufs.args, 4 * (ARG_WORDS - 1), new Uint32Array([this.cap]));
     this.ropeCtrl = new ArrayBuffer(R * P * ROPE_WORDS * 4);
     const ri = new Int32Array(this.ropeCtrl);
     for (let e = 0; e < R * P; e++) { ri[e * ROPE_WORDS + 1] = -2; ri[e * ROPE_WORDS + 7] = cpus[e % P].boxNode; }   // nobody has held the rope yet; the box
     device.queue.writeBuffer(this.bufs.ropes, 0, this.ropeCtrl);
 
-    const mod = (code: string) => {
-      const m = device.createShaderModule({ code });
-      // a shader error otherwise only shows as zeros from an invalid pipeline
-      void m.getCompilationInfo().then((ci) => {
-        for (const msg of ci.messages) {
-          if (msg.type !== 'error') continue;
-          const line = `chainGPU WGSL ${msg.lineNum}:${msg.linePos}: ${msg.message} | ${code.split('\n')[msg.lineNum - 1]?.trim()}`;
-          console.error(line);
-          ((globalThis as unknown as { chainGpuErrors?: string[] }).chainGpuErrors ??= []).push(line);
-        }
-      });
-      return m;
-    };
-    this.pipes = {
-      step: device.createComputePipeline({ layout: 'auto', compute: { module: mod(WGSL_STEP.replace(/CAPu/g, `${this.cap}u`)), entryPoint: 'stepMain' } }),
-      args: device.createComputePipeline({ layout: 'auto', compute: { module: mod(WGSL_ARGS.replace(/BATCHu/g, `${net.batch}u`).replace(/CAPu/g, `${this.cap}u`)), entryPoint: 'main' } }),
-      gather: device.createComputePipeline({ layout: 'auto', compute: { module: mod(WGSL_GATHER.replace(/CAPu/g, `${this.cap}u`)), entryPoint: 'main' } }),
-    };
+    let pipes = compiled.get(device);
+    if (!pipes) {
+      pipes = Object.fromEntries(programs(device, net.batch).map(([k, d]) => [k, device.createComputePipeline(d)])) as unknown as Pipes;
+      compiled.set(device, pipes);
+    }
+    this.pipes = pipes;
     const b = this.bufs;
     const bg = (p: GPUComputePipeline, list: GPUBuffer[], at: number[] = list.map((_, i) => i)) => device.createBindGroup({
       layout: p.getBindGroupLayout(0), entries: list.map((buffer, i) => ({ binding: at[i], resource: { buffer } })),

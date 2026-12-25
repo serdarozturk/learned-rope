@@ -3,13 +3,13 @@
 // by an asynchronous readback, so what is drawn and shown is one or two frames old; the
 // simulation itself never waits for it.
 import { Chain } from './chain';
-import { CHAIN_MAX_NODES, ChainGPU, MAX_PARTS } from '../../src/gpu/chainGPU';
+import { CHAIN_MAX_NODES, ChainGPU, MAX_PARTS, prepareChainGPU } from '../../src/gpu/chainGPU';
 import { RopeNetGPU } from '../../src/gpu/ropeNetGPU';
 import { loadRopeModel, type RopeModel } from '../../src/material/ropeNet';
 
 export const ROPE: Record<string, string> = { nylon: 'rope3', polyester: 'braid', steel: 'steel', shockcord: 'elastic' };
 
-export interface GpuContext { device: GPUDevice; net: RopeNetGPU; model: RopeModel }
+export interface GpuContext { device: GPUDevice; net: RopeNetGPU; model: RopeModel; ready: Promise<void> }   // ready: the chain's programs are compiled
 
 /** A WebGPU device that allows the chain kernel's workgroup storage, and the networks on it;
  *  null when WebGPU or the limit is not there (the CPU chain is used then). */
@@ -22,7 +22,8 @@ export async function initGpu(): Promise<GpuContext | null> {
     const requiredFeatures: GPUFeatureName[] = adapter.features.has('timestamp-query') ? ['timestamp-query'] : [];
     const device = await adapter.requestDevice({ requiredFeatures, requiredLimits: { maxComputeWorkgroupStorageSize: Math.min(32768, adapter.limits.maxComputeWorkgroupStorageSize) } });
     const model = await loadRopeModel(import.meta.env.BASE_URL + 'model/');
-    return { device, net: new RopeNetGPU(device, model.index, model.weights), model };
+    const net = new RopeNetGPU(device, model.index, model.weights);
+    return { device, net, model, ready: prepareChainGPU(device, net).catch(() => { /* the first chain compiles them, and says what is wrong */ }) };
   } catch (e) {
     console.warn('GPU chain unavailable, using the CPU chain:', e);
     return null;
@@ -59,6 +60,8 @@ export class GpuChain {
     return true;
   }
 
+  /** Sets the ropes up on the graphics card now, not at the first step. */
+  prepare() { if (this.part === 0 && !this.gpu) this.make(); }
   private make() {
     const { device, net, model } = this.ctx, g = this.group;
     const gpu = new ChainGPU(device, net, g.map((r) => r.cpu), g.map((r) => model.nets[r.net]), {

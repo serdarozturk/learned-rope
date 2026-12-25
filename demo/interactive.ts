@@ -18,6 +18,7 @@ import { createWall } from './wall/scene';
 import { LABELS, type Scenario } from './labels';
 import { hashKey, type Nav } from './nav';
 import { perf } from './perf';
+import { veil } from './veil';
 import { MassPlates, keepInside, loadWorkshop, type Stand, type Workshop } from './workshop';
 import { chips, kv, loadBar, num, ropePicker, syncChips } from './ui';
 
@@ -189,7 +190,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     return { meshes, weight, fray };
   });
   // the workshop: loaded with the first scene that shows it (the bungee jump does without)
-  let shop: Workshop | null = null, shopLoading = false;
+  let shop: Workshop | null = null, shopLoading = false, shopFailed = false;
   let stand: Stand = null, tiedAt: number[] = [];
   function needShop() {
     shop?.show(stand, tiedAt); shop?.tug(towX); shop?.raiseBar(BAR.y - BAR_MODEL_Y);
@@ -201,7 +202,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
       for (const q of pool) { q.weight.clear(); q.weight.add(w.weight.clone(), massPlates.plates()); }
       w.show(stand, tiedAt); w.tug(towX); w.raiseBar(BAR.y - BAR_MODEL_Y);
       wall.dress(w, massPlates);
-    }).catch((e) => { console.error('workshop', e); });      // the ropes work without it
+    }).catch((e) => { shopFailed = true; console.error('workshop', e); });      // the ropes work without it
   }
   const grabMark = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12),
     new THREE.MeshBasicMaterial({ color: 0xe0b060 }));
@@ -236,6 +237,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   const ALL = [...MATERIALS, ...(await loadLearnedMaterials())];
   // learned materials run on the GPU when it allows the chain kernel (else the CPU chain)
   const gpuCtx = await initGpu();
+  let gpuReady = !gpuCtx;
+  void gpuCtx?.ready.then(() => { gpuReady = true; });
   const gpuIn = ui.querySelector<HTMLInputElement>('#gpu')!;
   if (!gpuCtx) ui.querySelector<HTMLElement>('#gpuRow')!.style.display = 'none';
   for (const m of ALL) matSel.add(new Option(m.label, m.key));
@@ -388,7 +391,7 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
 
   // The bungee jump has a world of its own (demo/bungee/): its scene, camera, panel and clock. It is
   // loaded when it is first picked, and this file's scene rests while it runs.
-  let bungee: Bungee | null = null, bungeeLoading = false;
+  let bungee: Bungee | null = null, bungeeLoading = false, bungeeFailed = false;
   const empty = new THREE.Scene();                  // shown while it loads
   empty.background = new THREE.Color(0x0e1a1e);
   const bungeeUi = ui.querySelector<HTMLDivElement>('#bungeeUi')!, stdUi = ui.querySelector<HTMLDivElement>('#std')!;
@@ -401,12 +404,12 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     if (!on) { bungee?.leave(); return; }
     if (bungee) { bungee.enter(); return; }
     if (bungeeLoading) return;
-    bungeeLoading = true;
+    bungeeLoading = true; bungeeFailed = false;
     bungeeUi.textContent = 'Loading the canyon…';
     createBungee(renderer, bungeeUi, ALL).then((b) => {
       bungee = b;
       if (scenario === 'bungee') b.enter();
-    }).catch((e) => { bungeeLoading = false; bungeeUi.textContent = `The bungee scene could not be loaded: ${e}`; });
+    }).catch((e) => { bungeeLoading = false; bungeeFailed = true; bungeeUi.textContent = `The bungee scene could not be loaded: ${e}`; });
   }
 
   // the break wall: many ropes with a solver and a panel of their own (demo/wall/), in this file's workshop
@@ -465,6 +468,27 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
     controls.update();
   }
 
+  /** Goes to a scene: under the cover until everything it needs is loaded and compiled and its first
+   *  pictures are drawn. Its clock stands still until then, so nothing is missed. */
+  let goal = '', trip = 0, pause: 'no' | 'pictures' | 'all' = 'all', pictures = 0;
+  async function go(key: string) {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), id = ++trip, gone = () => id !== trip;
+    goal = key;
+    await veil.cover(key);
+    if (gone()) return;
+    pause = 'all';
+    scnSel.value = key;
+    build();
+    const ready = () => (scenario === 'bungee' ? bungeeFailed || !!bungee?.ready : gpuReady && (!!shop || shopFailed) && (scenario !== 'wall' || wall.ready));
+    for (const until = performance.now() + 30e3; !ready() && performance.now() < until;) { await wait(15); if (gone()) return; }
+    if (scenario !== 'bungee') await renderer.compileAsync(scene, camera).catch(() => { /* then the first picture does it */ });
+    if (gone()) return;
+    if (scenario !== 'bungee' && scenario !== 'wall') for (const r of ropes) if (r.chain instanceof GpuChain) r.chain.prepare();
+    pause = 'pictures'; pictures = 0;
+    while (pictures < 3) { await wait(10); if (gone()) return; }
+    pause = 'no';
+    veil.lift();
+  }
   function build() { rebuild(); showLabels(); frameView(); if (fitNext) { fitView(fitNext); fitNext = null; } }
   let fitNext: number[][] | null = null, endTaken = false;
   const tied = new Set<number>();   // nodes of the pole scene's coil held on the ground
@@ -638,13 +662,12 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
   // the interface's own controls mirror the selects
   ropePicker(matSel, () => scenario === 'classic');
   chips(barSel, 'Bar diameter'); chips(barHSel, 'Bar height'); chips(fallSel, 'Fall height'); chips(paceSel, 'Speed'); chips(speedSel, 'Speed of the tug');
-  addEventListener('hashchange', () => { const k = hashKey(); if (k && k !== 'tensile' && k !== scnSel.value) { scnSel.value = k; build(); } });
+  addEventListener('hashchange', () => { const k = hashKey(); if (k && k !== 'tensile' && k !== goal) void go(k); });
   const foldBtn = ui.querySelector<HTMLButtonElement>('.fold')!;
   foldBtn.onclick = () => { foldBtn.textContent = ui.classList.toggle('shut') ? '+' : '–'; frameView(); };
   const learnedToo = ALL.some((m) => m.key === 'nylon_learned');
   matSel.value = learnedToo ? 'nylon_learned' : 'nylon';
-  scnSel.value = learnedToo ? hashKey() || 'bungee' : 'hang';
-  build();
+  void go(learnedToo ? hashKey() || 'bungee' : 'hang');
 
   // the learned laws' tables, piece by piece while the page has time
   const idle = (f: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(f, { timeout: 200 }) : setTimeout(f, 60));
@@ -942,6 +965,8 @@ export async function startInteractive(renderer: THREE.WebGPURenderer, ui: HTMLE
 
   return {
     render(dt: number) {
+      if (pause === 'all') return;
+      if (pause === 'pictures') { dt = 0; pictures++; }
       if (scenario === 'bungee') {
         if (bungee) bungee.render(dt); else renderer.render(empty, camera);
         return;

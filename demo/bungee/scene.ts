@@ -47,7 +47,7 @@ const SLOW = 16, BEFORE = 0.07, AFTER = 0.11;
 
 const BODY_NOTE = 'The body is 14 jointed parts; how strong the muscles are and what they try to do is an estimate. "Hang still" runs the jump unseen and brakes the bounces, which would take about a minute to die out. This is a demonstration, not a safety calculation.';
 
-export interface Bungee { enter(): void; leave(): void; render(dt: number): void; resize(): void }
+export interface Bungee { readonly ready: boolean; enter(): void; leave(): void; render(dt: number): void; resize(): void }
 
 const ease = (x: number) => { const t = Math.min(Math.max(x, 0), 1); return t * t * (3 - 2 * t); };
 
@@ -435,6 +435,7 @@ export async function createBungee(renderer: THREE.WebGPURenderer, ui: HTMLEleme
     };
   }
   return {
+    get ready() { return jump.ready || failed; },
     enter() {
       syncChips();
       old.exposure = renderer.toneMappingExposure;

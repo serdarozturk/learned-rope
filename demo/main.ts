@@ -5,7 +5,9 @@ import { FIBRE } from './labels';
 import { hashKey, navigation } from './nav';
 import { perf, speedReadout } from './perf';
 import { AutoResolution } from './resolution';
+import { veil } from './veil';
 
+void veil.cover(hashKey() || 'bungee');
 const hud = document.getElementById('hud')!;
 const panel = document.getElementById('panel')!;
 
@@ -28,7 +30,8 @@ renderer.onDeviceLost = (info) => {
   document.body.append(p);
 };
 const fibres = hashKey() === FIBRE.key;
-addEventListener('hashchange', () => { if ((hashKey() === FIBRE.key) !== fibres) location.reload(); });
+const leaves = () => (hashKey() === FIBRE.key) !== fibres;
+addEventListener('hashchange', async () => { if (leaves()) { await veil.cover(hashKey() || 'bungee'); if (leaves()) location.reload(); } });
 if (fibres) nav.set(FIBRE.key);
 
 const viewer = fibres ? await startTensileViewer(renderer, panel) : await startInteractive(renderer, panel, nav);
@@ -37,7 +40,7 @@ const clock = new THREE.Clock();
 // fewer pixels where the machine cannot keep up
 const auto = new AutoResolution(() => devicePixelRatio, (r) => { renderer.setPixelRatio(r); perf.scale = auto.scale; });
 auto.restart(performance.now());
-addEventListener('hashchange', () => auto.restart(performance.now()));
+addEventListener('sceneshown', () => auto.restart(performance.now(), 1000));
 addEventListener('visibilitychange', () => auto.restart(performance.now(), 1000));
 
 addEventListener('resize', () => {
@@ -47,4 +50,10 @@ addEventListener('resize', () => {
   viewer.resize();
 });
 const speed = speedReadout(hud.querySelector('.fps')!);
-renderer.setAnimationLoop(() => { viewer.render(Math.min(clock.getDelta(), 0.1)); speed(); auto.frame(performance.now()); });
+let pictures = 0;
+renderer.setAnimationLoop(() => {
+  viewer.render(Math.min(clock.getDelta(), 0.1));
+  speed();
+  if (!veil.on) auto.frame(performance.now());
+  else if (fibres && !leaves() && ++pictures > 2) veil.lift();      // (the other scenes know themselves when they are ready)
+});

@@ -3141,3 +3141,27 @@ the automatic slow motion near a break is off.
 Measured with the browser pane in view: the classic scene (CPU) keeps up at 60 pictures per second. The four ropes of the drop scene that can touch
 (GPU) do not: four steps per picture filled the card's queue and the page fell to 11 pictures per second. `GpuChain.waiting` now holds back new
 steps, the picture stays at 60, the ropes run at about 80 % of real time on the RTX 4060 Ti, and the panel says so.
+
+### Going from scene to scene (2026-12-25)
+
+The picture stood still for 1.6-2.1 s when a scene with another number of ropes was opened for the first time (hang, drop, tow, cut, compare;
+RTX 4060 Ti, longest gap between two pictures). The chain's WGSL had the item capacity written into it, which depends on the number of segments, so
+each kind of scene compiled the whole program anew, and `createComputePipeline` holds the page up meanwhile.
+
+- The capacity is now a constant in the uniform buffer (and the last word of `args`): one program for all chains, compiled once per device.
+  `prepareChainGPU` does it in the background when the page starts. `gpu-check.html`: GPU as CPU, no shader errors. Old and
+  new program side by side take the same time (1 / 64 / 1024 ropes: 2.6 / 10.6 / 154 ms per 1/60 s for both).
+- `stiffnessFloor` is computed once per rope kind, not for every chain (7 ms each: 64 ropes in the break wall took 0.5 s). Same values.
+- `demo/veil.ts`: the picture fades out, the scene is loaded, compiled (`compileAsync`) and set up under a cover with its name, and fades in
+  after three pictures. The scene's clock stands still until then. The menu and the panel stay usable. The cover also hides the page's start and the
+  reload between the scenes and the fibre viewer.
+
+| Opening | before | now |
+|---|---|---|
+| a laboratory scene for the first time | still for 1.6-2.1 s | covered for 0.2-0.5 s |
+| again, or the bungee jump | short stumbles | covered for 0.2-0.4 s |
+| the fibre viewer, and back (reloads the page) | not measured | about 1 s and 2.5 s |
+| the page itself (development server) | not measured | 2.6 s (bungee), 4.5 s (drop) |
+
+After the cover lifts no gap over 40 ms was left in these changes, nor when choosing 64 ropes or another rope. A first close-up, the first use of the tension
+colours and "Start over" with four ropes still cost one gap of 50-120 ms.

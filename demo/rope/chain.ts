@@ -37,6 +37,7 @@ export interface Bar { x: number; y: number; r: number; z0: number; z1: number; 
 export const barAxes = (b: Bar): [number, number] => (b.vertical ? [2, 1] : [1, 2]);
 const wrapPi = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));   // to [-pi, pi]
 
+const floors = new WeakMap<RopeMaterial, number>();     // of each rope kind once: it takes some 7 ms, and the wall has 64 ropes
 /** Stiffness floor of a learned law (N per unit strain): the smallest secant of its first-loading
  * curve from the strain where the force reaches 0.1 % of the mbl up to 30 % of the mbl. The
  * secant at that first strain alone (as before) is the floor of a stiffening rope (steel), but on
@@ -44,6 +45,8 @@ const wrapPi = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));  
  * sheath still slack), its secant at 20 % strain is ~1/10 of the small-strain one, and the
  * floored chain held a 225 kg block at 0.35 kN where the law gives 0.03 kN. */
 export function stiffnessFloor(mat: RopeMaterial) {
+  const had = floors.get(mat);
+  if (had !== undefined) return had;
   let e = 1e-3;
   while (mat.tension(e) < 1e-3 * mat.mbl && e < 1) e *= 2;
   let k = mat.tension(e) / e;
@@ -51,6 +54,7 @@ export function stiffnessFloor(mat: RopeMaterial) {
     e *= 1.25;
     k = Math.min(k, mat.tension(e) / e);
   }
+  floors.set(mat, k);
   return k;
 }
 

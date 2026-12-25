@@ -25,7 +25,7 @@ const SPEEDS: [number, string][] = [[1, '4× slower'], [2, '2× slower'], [4, 'R
 const PICTURE = 1000 / 60;        // ms
 const AHEAD = 4;                  // steps under way at once, at most
 
-export interface Wall { enter(): void; leave(): void; render(dt: number): void; dress(shop: Workshop, plates: MassPlates): void }
+export interface Wall { readonly ready: boolean; enter(): void; leave(): void; render(dt: number): void; dress(shop: Workshop, plates: MassPlates): void }
 
 /** Many copies of a prop: an instanced mesh for each of its meshes. */
 class Copies {
@@ -231,6 +231,7 @@ export function createWall(scene: THREE.Scene, ui: HTMLElement, mats: RopeMateri
 
   let nextShow = 0;
   return {
+    get ready() { return !engine || engine.ready || engine.failed; },
     enter() { active = true; group.visible = true; syncChips(); build(); },
     leave() {
       if (!active) return;
